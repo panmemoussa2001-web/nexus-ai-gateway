@@ -1,0 +1,11 @@
+# Cloudflare Pages + Functions + D1 Configuration for NEXUS AI GATEWAY
+name = "nexus-ai-gateway"
+compatibility_date = "2025-11-01"
+pages_build_output_dir = "dist"
+
+# After running `npx wrangler d1 create nexus-auth-db`, replace database_id below
+[[d1_databases]]
+binding = "DB"
+database_name = "nexus-auth-db"
+database_id = "REPLACE_WITH_YOUR_CLOUDFLARE_D1_DATABASE_ID"
+migrations_dir = "migrations"

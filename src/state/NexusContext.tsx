@@ -16,6 +16,15 @@ import {
 } from '../engine/policyEngine';
 import { TRANSLATIONS, TranslationPack } from '../i18n/translations';
 import {
+  apiRequest,
+  BackendHealthStatus,
+  checkBackendHealth,
+  setInMemorySessionToken,
+} from '../lib/apiClient';
+import {
+  ActiveSessionInfo,
+  AdminStatusInfo,
+  AdminUserSummary,
   AgentCategory,
   AppSettings,
   AuditLogEntry,
@@ -26,6 +35,7 @@ import {
   PageId,
   PolicyConfig,
   SimulationInput,
+  UserStatus,
   WorkspaceMode,
 } from '../types/nexus';
 
@@ -72,9 +82,13 @@ function loadDemoState(): PersistedWorkspace {
   };
 }
 
-interface AuthResult {
+export interface AuthActionResult {
   ok: boolean;
   error?: string;
+  code?: string;
+  requiresEmailVerification?: boolean;
+  emailDelivery?: 'resend' | 'preview';
+  previewCode?: string;
 }
 
 interface NexusContextValue {
@@ -82,16 +96,32 @@ interface NexusContextValue {
   navigate: (page: PageId) => void;
   user: AuthUser | null;
   authReady: boolean;
+  backendHealth: BackendHealthStatus | null;
+  adminStatus: AdminStatusInfo | null;
+  refreshBackendHealth: () => Promise<BackendHealthStatus>;
   workspaceMode: WorkspaceMode;
   switchMode: (mode: WorkspaceMode) => void;
-  login: (email: string, password: string) => Promise<AuthResult>;
+  login: (email: string, password: string) => Promise<AuthActionResult>;
   register: (input: {
     fullName: string;
     email: string;
     organization?: string;
     password: string;
-  }) => Promise<AuthResult>;
+  }) => Promise<AuthActionResult>;
+  verifyEmail: (email: string, code: string) => Promise<AuthActionResult>;
+  resendVerification: (email: string) => Promise<AuthActionResult>;
+  forgotPassword: (email: string) => Promise<AuthActionResult>;
+  resetPassword: (input: {
+    email: string;
+    code: string;
+    newPassword: string;
+  }) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
+  listSessions: () => Promise<{ ok: boolean; sessions?: ActiveSessionInfo[]; error?: string }>;
+  revokeSession: (sessionId: string) => Promise<AuthActionResult>;
+  claimAdmin: (adminSecret?: string) => Promise<AuthActionResult>;
+  listAdminUsers: () => Promise<{ ok: boolean; users?: AdminUserSummary[]; error?: string }>;
+  setUserAccountStatus: (userId: string, status: UserStatus) => Promise<AuthActionResult>;
   loadStarterTemplatesInAccount: () => void;
   agents: DemoAgent[];
   policy: PolicyConfig;
@@ -119,6 +149,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [accountState, setAccountState] = useState<PersistedWorkspace | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
+  const [adminStatus, setAdminStatus] = useState<AdminStatusInfo | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('demo');
 
   const skipNextAccountSyncRef = useRef(false);
@@ -151,39 +183,60 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'landing';
   });
 
-  const fetchAccountWorkspace = useCallback(async () => {
-    const wsRes = await fetch('/api/workspace', { credentials: 'include' });
-    if (wsRes.ok) {
-      const data = (await wsRes.json()) as { workspace?: PersistedWorkspace };
-      if (data.workspace) {
-        skipNextAccountSyncRef.current = true;
-        setAccountState({
-          agents: data.workspace.agents ?? [],
-          policy: data.workspace.policy ?? DEFAULT_POLICY,
-          approvals: data.workspace.approvals ?? [],
-          auditLogs: data.workspace.auditLogs ?? [],
-          settings: data.workspace.settings ?? DEFAULT_SETTINGS,
-        });
-      }
-    }
-  }, []);
+  const activeWorkspace: PersistedWorkspace =
+    workspaceMode === 'account' && user && accountState ? accountState : demoState;
+  const activeLanguage = activeWorkspace.settings.language;
 
-  // Bootstrap authentication state on load
+  const fetchAccountWorkspace = useCallback(async () => {
+    const wsRes = await apiRequest<{ workspace?: PersistedWorkspace }>('/api/workspace', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (wsRes.ok && wsRes.data?.workspace) {
+      skipNextAccountSyncRef.current = true;
+      setAccountState({
+        agents: wsRes.data.workspace.agents ?? [],
+        policy: wsRes.data.workspace.policy ?? DEFAULT_POLICY,
+        approvals: wsRes.data.workspace.approvals ?? [],
+        auditLogs: wsRes.data.workspace.auditLogs ?? [],
+        settings: wsRes.data.workspace.settings ?? DEFAULT_SETTINGS,
+      });
+    }
+  }, [activeLanguage]);
+
+  const refreshBackendHealth = useCallback(async (): Promise<BackendHealthStatus> => {
+    const health = await checkBackendHealth(activeLanguage);
+    setBackendHealth(health);
+    const adminRes = await apiRequest<AdminStatusInfo>('/api/auth/admin-status', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (adminRes.ok && adminRes.data) {
+      setAdminStatus(adminRes.data);
+    }
+    return health;
+  }, [activeLanguage]);
+
+  // Bootstrap authentication state and backend connectivity on load
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/auth/me', { credentials: 'include' });
-        if (res.ok) {
-          const data = (await res.json()) as { user: AuthUser | null };
-          if (active && data.user) {
-            setUser(data.user);
-            await fetchAccountWorkspace();
-            if (active) setWorkspaceMode('account');
-          }
+        const [health, meRes, adminRes] = await Promise.all([
+          checkBackendHealth('fr'),
+          apiRequest<{ user: AuthUser | null }>('/api/auth/me', { method: 'GET', lang: 'fr' }),
+          apiRequest<AdminStatusInfo>('/api/auth/admin-status', { method: 'GET', lang: 'fr' }),
+        ]);
+        if (!active) return;
+        setBackendHealth(health);
+        if (adminRes.ok && adminRes.data) {
+          setAdminStatus(adminRes.data);
         }
-      } catch {
-        // Fallback silently to Demo Mode when offline
+        if (meRes.ok && meRes.data?.user) {
+          setUser(meRes.data.user);
+          await fetchAccountWorkspace();
+          if (active) setWorkspaceMode('account');
+        }
       } finally {
         if (active) setAuthReady(true);
       }
@@ -193,7 +246,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [fetchAccountWorkspace]);
 
-  // Persist Demo Mode changes to browser localStorage
+  // Persist Demo Mode changes strictly to browser localStorage
   useEffect(() => {
     try {
       localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(demoState));
@@ -210,30 +263,30 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
 
-    fetch('/api/workspace', {
+    apiRequest('/api/workspace', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
       keepalive: true,
       body: JSON.stringify(accountState),
+      lang: activeLanguage,
     }).catch(() => {
-      // Keep UI responsive if transient network error
+      // Non-fatal sync warning handled cleanly
     });
-  }, [accountState, user, workspaceMode]);
-
-  const activeWorkspace: PersistedWorkspace =
-    workspaceMode === 'account' && user && accountState ? accountState : demoState;
+  }, [accountState, user, workspaceMode, activeLanguage]);
 
   const setActiveWorkspace = useCallback(
     (updater: (prev: PersistedWorkspace) => PersistedWorkspace) => {
       if (workspaceMode === 'account' && user) {
-        setAccountState((prev) => updater(prev ?? {
-          agents: [],
-          policy: DEFAULT_POLICY,
-          approvals: [],
-          auditLogs: [],
-          settings: DEFAULT_SETTINGS,
-        }));
+        setAccountState((prev) =>
+          updater(
+            prev ?? {
+              agents: [],
+              policy: DEFAULT_POLICY,
+              approvals: [],
+              auditLogs: [],
+              settings: DEFAULT_SETTINGS,
+            }
+          )
+        );
       } else {
         setDemoState((prev) => updater(prev));
       }
@@ -276,25 +329,25 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWorkspaceMode(mode);
   };
 
-  const login = async (email: string, password: string): Promise<AuthResult> => {
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email, password }),
-      });
-      const data = (await res.json()) as { user?: AuthUser; error?: string };
-      if (!res.ok || !data.user) {
-        return { ok: false, error: data.error || 'Authentication failed.' };
-      }
-      setUser(data.user);
-      await fetchAccountWorkspace();
-      setWorkspaceMode('account');
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach authentication server.' };
+  const login = async (email: string, password: string): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser; sessionToken?: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+      lang: activeLanguage,
+    });
+
+    if (!res.ok || !res.data?.user) {
+      return { ok: false, error: res.error, code: res.code };
     }
+
+    if (res.data.sessionToken) {
+      setInMemorySessionToken(res.data.sessionToken);
+    }
+    setUser(res.data.user);
+    await fetchAccountWorkspace();
+    await refreshBackendHealth();
+    setWorkspaceMode('account');
+    return { ok: true };
   };
 
   const register = async (input: {
@@ -302,36 +355,183 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     email: string;
     organization?: string;
     password: string;
-  }): Promise<AuthResult> => {
-    try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(input),
-      });
-      const data = (await res.json()) as { user?: AuthUser; error?: string };
-      if (!res.ok || !data.user) {
-        return { ok: false, error: data.error || 'Registration failed.' };
-      }
-      setUser(data.user);
-      await fetchAccountWorkspace();
-      setWorkspaceMode('account');
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach registration server.' };
+  }): Promise<AuthActionResult> => {
+    const res = await apiRequest<{
+      user?: AuthUser;
+      requiresEmailVerification?: boolean;
+      emailDelivery?: 'resend' | 'preview';
+      verificationPreviewCode?: string;
+    }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      lang: activeLanguage,
+    });
+
+    if (!res.ok || !res.data?.user) {
+      return { ok: false, error: res.error, code: res.code };
     }
+
+    return {
+      ok: true,
+      requiresEmailVerification: Boolean(res.data.requiresEmailVerification ?? true),
+      emailDelivery: res.data.emailDelivery,
+      previewCode: res.data.verificationPreviewCode,
+    };
   };
 
-  const logout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
-    } catch {
-      // Ignore
+  const verifyEmail = async (email: string, code: string): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser; sessionToken?: string }>(
+      '/api/auth/verify-email',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, code }),
+        lang: activeLanguage,
+      }
+    );
+
+    if (!res.ok || !res.data?.user) {
+      return { ok: false, error: res.error, code: res.code };
     }
+
+    if (res.data.sessionToken) {
+      setInMemorySessionToken(res.data.sessionToken);
+    }
+    setUser(res.data.user);
+    await fetchAccountWorkspace();
+    await refreshBackendHealth();
+    setWorkspaceMode('account');
+    return { ok: true };
+  };
+
+  const resendVerification = async (email: string): Promise<AuthActionResult> => {
+    const res = await apiRequest<{
+      ok?: boolean;
+      emailDelivery?: 'resend' | 'preview';
+      verificationPreviewCode?: string;
+    }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+      lang: activeLanguage,
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+
+    return {
+      ok: true,
+      emailDelivery: res.data?.emailDelivery,
+      previewCode: res.data?.verificationPreviewCode,
+    };
+  };
+
+  const forgotPassword = async (email: string): Promise<AuthActionResult> => {
+    const res = await apiRequest<{
+      ok?: boolean;
+      emailDelivery?: 'resend' | 'preview';
+      resetPreviewCode?: string;
+    }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+      lang: activeLanguage,
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+
+    return {
+      ok: true,
+      emailDelivery: res.data?.emailDelivery,
+      previewCode: res.data?.resetPreviewCode,
+    };
+  };
+
+  const resetPassword = async (input: {
+    email: string;
+    code: string;
+    newPassword: string;
+  }): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ ok?: boolean }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      lang: activeLanguage,
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+
+    setInMemorySessionToken(null);
     setUser(null);
     setAccountState(null);
     setWorkspaceMode('demo');
+    return { ok: true };
+  };
+
+  const logout = async () => {
+    await apiRequest('/api/auth/logout', { method: 'POST', lang: activeLanguage });
+    setInMemorySessionToken(null);
+    setUser(null);
+    setAccountState(null);
+    setWorkspaceMode('demo');
+  };
+
+  const listSessions = async () => {
+    const res = await apiRequest<{ sessions?: ActiveSessionInfo[] }>('/api/auth/sessions', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true, sessions: res.data?.sessions ?? [] };
+  };
+
+  const revokeSession = async (sessionId: string): Promise<AuthActionResult> => {
+    const res = await apiRequest(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      lang: activeLanguage,
+    });
+    if (!res.ok) return { ok: false, error: res.error, code: res.code };
+    return { ok: true };
+  };
+
+  const claimAdmin = async (adminSecret?: string): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser }>('/api/auth/claim-admin', {
+      method: 'POST',
+      body: JSON.stringify({ adminSecret }),
+      lang: activeLanguage,
+    });
+    if (!res.ok || !res.data?.user) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    setUser(res.data.user);
+    await refreshBackendHealth();
+    return { ok: true };
+  };
+
+  const listAdminUsers = async () => {
+    const res = await apiRequest<{ users?: AdminUserSummary[] }>('/api/admin/users', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true, users: res.data?.users ?? [] };
+  };
+
+  const setUserAccountStatus = async (
+    userId: string,
+    status: UserStatus
+  ): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok) return { ok: false, error: res.error, code: res.code };
+    return { ok: true };
   };
 
   const loadStarterTemplatesInAccount = () => {
@@ -499,11 +699,23 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         navigate,
         user,
         authReady,
+        backendHealth,
+        adminStatus,
+        refreshBackendHealth,
         workspaceMode,
         switchMode,
         login,
         register,
+        verifyEmail,
+        resendVerification,
+        forgotPassword,
+        resetPassword,
         logout,
+        listSessions,
+        revokeSession,
+        claimAdmin,
+        listAdminUsers,
+        setUserAccountStatus,
         loadStarterTemplatesInAccount,
         agents: activeWorkspace.agents,
         policy: activeWorkspace.policy,

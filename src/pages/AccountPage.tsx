@@ -1,27 +1,48 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Check,
+  CheckCircle2,
   Database,
+  KeyRound,
+  Laptop,
   LogIn,
   LogOut,
+  MailCheck,
+  RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { computeDashboardMetrics } from '../engine/analytics';
 import { useNexus } from '../state/NexusContext';
+import type { ActiveSessionInfo, AdminUserSummary } from '../types/nexus';
 
-type AuthTab = 'login' | 'register';
+type AuthView = 'login' | 'register' | 'verify' | 'forgot';
 
 export const AccountPage: React.FC = () => {
   const {
     user,
+    backendHealth,
+    adminStatus,
+    refreshBackendHealth,
     workspaceMode,
     switchMode,
     login,
     register,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
     logout,
+    listSessions,
+    revokeSession,
+    claimAdmin,
+    listAdminUsers,
+    setUserAccountStatus,
     loadStarterTemplatesInAccount,
     agents,
     approvals,
@@ -31,28 +52,81 @@ export const AccountPage: React.FC = () => {
     t,
   } = useNexus();
 
-  const [tab, setTab] = useState<AuthTab>('login');
+  const [view, setView] = useState<AuthView>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [organization, setOrganization] = useState('');
   const [password, setPassword] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [resetRequested, setResetRequested] = useState(false);
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [previewCodeHint, setPreviewCodeHint] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [seededNotice, setSeededNotice] = useState(false);
+
+  const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [adminSecretInput, setAdminSecretInput] = useState('');
+  const [adminUsers, setAdminUsers] = useState<AdminUserSummary[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
 
   const metrics = useMemo(
     () => computeDashboardMetrics(auditLogs, approvals, agents),
     [auditLogs, approvals, agents]
   );
 
+  const loadSessionsList = useCallback(async () => {
+    if (!user) return;
+    setSessionsLoading(true);
+    const res = await listSessions();
+    setSessionsLoading(false);
+    if (res.ok && res.sessions) {
+      setSessions(res.sessions);
+    }
+  }, [user, listSessions]);
+
+  const loadAdminDirectory = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    setAdminLoading(true);
+    setAdminError(null);
+    const res = await listAdminUsers();
+    setAdminLoading(false);
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Impossible de charger les comptes clients.');
+      return;
+    }
+    setAdminUsers(res.users ?? []);
+  }, [user, listAdminUsers]);
+
+  useEffect(() => {
+    if (user) {
+      void loadSessionsList();
+      if (user.role === 'admin') {
+        void loadAdminDirectory();
+      }
+    } else {
+      setSessions([]);
+      setAdminUsers([]);
+    }
+  }, [user, loadSessionsList, loadAdminDirectory]);
+
+  const clearBanners = () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    clearBanners();
     if (!email.includes('@') || !email.includes('.')) {
       setErrorMsg(t.account.errEmail);
       return;
     }
-    if (password.length < 8) {
+    if (!password) {
       setErrorMsg(t.account.errPassword);
       return;
     }
@@ -60,16 +134,23 @@ export const AccountPage: React.FC = () => {
     setSubmitting(true);
     const res = await login(email, password);
     setSubmitting(false);
+
     if (!res.ok) {
-      setErrorMsg(res.error ?? 'Authentication failed.');
+      if (res.code === 'EMAIL_NOT_VERIFIED') {
+        setView('verify');
+        setErrorMsg(res.error ?? null);
+        return;
+      }
+      setErrorMsg(res.error ?? 'Échec de connexion.');
       return;
     }
     setPassword('');
+    setPreviewCodeHint(null);
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    clearBanners();
     if (fullName.trim().length < 2) {
       setErrorMsg(t.account.errFullName);
       return;
@@ -78,7 +159,7 @@ export const AccountPage: React.FC = () => {
       setErrorMsg(t.account.errEmail);
       return;
     }
-    if (password.length < 8) {
+    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
       setErrorMsg(t.account.errPassword);
       return;
     }
@@ -87,10 +168,132 @@ export const AccountPage: React.FC = () => {
     const res = await register({ fullName, email, organization, password });
     setSubmitting(false);
     if (!res.ok) {
-      setErrorMsg(res.error ?? 'Registration failed.');
+      setErrorMsg(res.error ?? 'Échec lors de la création du compte.');
       return;
     }
     setPassword('');
+    setVerificationCode('');
+    setPreviewCodeHint(res.previewCode ?? null);
+    setSuccessMsg(res.emailDelivery === 'resend' ? t.account.emailSentNotice : null);
+    setView('verify');
+  };
+
+  const handleVerifyEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearBanners();
+    if (!email.includes('@') || !email.includes('.')) {
+      setErrorMsg(t.account.errEmail);
+      return;
+    }
+    if (!/^\d{6}$/.test(verificationCode.trim())) {
+      setErrorMsg(t.account.errCode);
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await verifyEmail(email, verificationCode.trim());
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Code invalide.');
+      return;
+    }
+    setVerificationCode('');
+    setPreviewCodeHint(null);
+  };
+
+  const handleResendCode = async () => {
+    clearBanners();
+    if (!email.includes('@') || !email.includes('.')) {
+      setErrorMsg(t.account.errEmail);
+      return;
+    }
+    setSubmitting(true);
+    const res = await resendVerification(email);
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Impossible de renvoyer le code.');
+      return;
+    }
+    setPreviewCodeHint(res.previewCode ?? null);
+    setSuccessMsg(t.account.emailSentNotice);
+  };
+
+  const handleRequestResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearBanners();
+    if (!email.includes('@') || !email.includes('.')) {
+      setErrorMsg(t.account.errEmail);
+      return;
+    }
+    setSubmitting(true);
+    const res = await forgotPassword(email);
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Impossible de lancer la réinitialisation.');
+      return;
+    }
+    setResetRequested(true);
+    setPreviewCodeHint(res.previewCode ?? null);
+    setSuccessMsg(t.account.emailSentNotice);
+  };
+
+  const handleCompleteResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearBanners();
+    if (!/^\d{6}$/.test(resetCode.trim())) {
+      setErrorMsg(t.account.errCode);
+      return;
+    }
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setErrorMsg(t.account.errPassword);
+      return;
+    }
+    setSubmitting(true);
+    const res = await resetPassword({ email, code: resetCode.trim(), newPassword });
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Échec de réinitialisation.');
+      return;
+    }
+    setResetCode('');
+    setNewPassword('');
+    setResetRequested(false);
+    setPreviewCodeHint(null);
+    setView('login');
+    setSuccessMsg(t.account.resetSuccessMsg);
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    const res = await revokeSession(sessionId);
+    if (res.ok) {
+      await loadSessionsList();
+    } else {
+      setErrorMsg(res.error ?? 'Impossible de révoquer la session.');
+    }
+  };
+
+  const handleClaimAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearBanners();
+    setSubmitting(true);
+    const res = await claimAdmin(adminSecretInput || undefined);
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Impossible d’activer le rôle administrateur.');
+      return;
+    }
+    setAdminSecretInput('');
+    setSuccessMsg(t.account.roleAdmin);
+  };
+
+  const handleToggleClientStatus = async (target: AdminUserSummary) => {
+    const nextStatus = target.status === 'active' ? 'suspended' : 'active';
+    const res = await setUserAccountStatus(target.id, nextStatus);
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Action refusée.');
+      return;
+    }
+    await loadAdminDirectory();
   };
 
   const handleSeedAccount = () => {
@@ -99,7 +302,7 @@ export const AccountPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 max-w-5xl">
       <div>
         <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
           {t.account.title}
@@ -109,19 +312,56 @@ export const AccountPage: React.FC = () => {
         </p>
       </div>
 
+      {/* Backend Connectivity Diagnostic Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-4 py-3 text-xs">
+        <div className="flex items-start sm:items-center gap-2.5">
+          <Activity
+            className={`h-4 w-4 shrink-0 mt-0.5 sm:mt-0 ${
+              backendHealth?.ok ? 'text-emerald-500' : 'text-rose-500'
+            }`}
+            aria-hidden="true"
+          />
+          <div>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {t.account.backendHealthTitle}:{' '}
+            </span>
+            {backendHealth?.ok ? (
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                {t.account.backendOnline} ({backendHealth.database})
+              </span>
+            ) : (
+              <span className="text-rose-600 dark:text-rose-400 font-medium">
+                {t.account.backendOffline}
+                {backendHealth?.error ? ` — ${backendHealth.error}` : ''}
+              </span>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void refreshBackendHealth();
+          }}
+          className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 self-start sm:self-auto shrink-0"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{t.account.recheckBackendBtn}</span>
+        </button>
+      </div>
+
       {!user ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Login / Registration Card */}
+          {/* Auth Form Card */}
           <section className="lg:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5">
             <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-1">
               <button
                 type="button"
                 onClick={() => {
-                  setTab('login');
-                  setErrorMsg(null);
+                  setView('login');
+                  clearBanners();
                 }}
                 className={`flex-1 rounded px-3 py-2 text-xs font-semibold transition-colors ${
-                  tab === 'login'
+                  view === 'login'
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
@@ -131,29 +371,61 @@ export const AccountPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setTab('register');
-                  setErrorMsg(null);
+                  setView('register');
+                  clearBanners();
                 }}
                 className={`flex-1 rounded px-3 py-2 text-xs font-semibold transition-colors ${
-                  tab === 'register'
+                  view === 'register' || view === 'verify'
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {t.account.registerTab}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('forgot');
+                  clearBanners();
+                }}
+                className={`flex-1 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                  view === 'forgot'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {t.account.forgotTab}
+              </button>
             </div>
 
             {errorMsg && (
               <div
                 role="alert"
-                className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+                className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-rose-700 dark:text-rose-300"
               >
                 {errorMsg}
               </div>
             )}
 
-            {tab === 'login' ? (
+            {successMsg && (
+              <div
+                role="status"
+                className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300"
+              >
+                {successMsg}
+              </div>
+            )}
+
+            {previewCodeHint && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                <div>{t.account.previewCodeNotice}</div>
+                <div className="font-mono text-base font-bold tracking-widest" data-testid="preview-code-value">
+                  {previewCodeHint}
+                </div>
+              </div>
+            )}
+
+            {view === 'login' && (
               <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
                 <div>
                   <label
@@ -174,12 +446,24 @@ export const AccountPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="login-password"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    {t.account.passwordLabel}
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      {t.account.passwordLabel}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setView('forgot');
+                        clearBanners();
+                      }}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {t.account.forgotLink}
+                    </button>
+                  </div>
                   <input
                     id="login-password"
                     type="password"
@@ -199,7 +483,9 @@ export const AccountPage: React.FC = () => {
                   <span>{t.account.submitSignIn}</span>
                 </button>
               </form>
-            ) : (
+            )}
+
+            {view === 'register' && (
               <form onSubmit={handleRegisterSubmit} noValidate className="space-y-4">
                 <div>
                   <label
@@ -286,6 +572,158 @@ export const AccountPage: React.FC = () => {
               </form>
             )}
 
+            {view === 'verify' && (
+              <form onSubmit={handleVerifyEmailSubmit} noValidate className="space-y-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                    <MailCheck className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                    <span>{t.account.verificationTitle}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {t.account.verificationSubtitle}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="verify-email"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {t.account.emailLabel}
+                  </label>
+                  <input
+                    id="verify-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="verify-code"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {t.account.verificationCodeLabel}
+                  </label>
+                  <input
+                    id="verify-code"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={verificationCode}
+                    onChange={(e) => setVerificationCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{t.account.verifyEmailBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleResendCode}
+                    className="rounded-md border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {t.account.resendCodeBtn}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {view === 'forgot' && (
+              <div className="space-y-4">
+                <form onSubmit={handleRequestResetSubmit} noValidate className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="forgot-email"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {t.account.emailLabel}
+                    </label>
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={t.account.emailPlaceholder}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-blue-500/40 bg-blue-600/10 px-4 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-600/20"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.account.sendResetCodeBtn}</span>
+                  </button>
+                </form>
+
+                {resetRequested && (
+                  <form
+                    onSubmit={handleCompleteResetSubmit}
+                    noValidate
+                    className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4"
+                  >
+                    <div>
+                      <label
+                        htmlFor="reset-code"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        {t.account.verificationCodeLabel}
+                      </label>
+                      <input
+                        id="reset-code"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        placeholder="123456"
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="reset-new-password"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        {t.account.newPasswordLabel}
+                      </label>
+                      <input
+                        id="reset-new-password"
+                        type="password"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {t.account.passwordHint}
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+                    >
+                      <span>{t.account.resetPasswordBtn}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
             <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
               <button
                 type="button"
@@ -321,6 +759,23 @@ export const AccountPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-6">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+            >
+              {errorMsg}
+            </div>
+          )}
+          {successMsg && (
+            <div
+              role="status"
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              {successMsg}
+            </div>
+          )}
+
           {/* Personal Account Dashboard */}
           <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
@@ -345,7 +800,7 @@ export const AccountPage: React.FC = () => {
               </button>
             </div>
 
-            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-4 text-sm">
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-6 text-sm">
               <div>
                 <dt className="text-xs text-slate-500 dark:text-slate-400">
                   {t.account.accountIdLabel}
@@ -360,6 +815,28 @@ export const AccountPage: React.FC = () => {
                 </dt>
                 <dd className="mt-1 font-medium text-slate-900 dark:text-white">
                   {user.organization || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.account.roleLabel}
+                </dt>
+                <dd
+                  className={`mt-1 text-xs font-semibold ${
+                    user.role === 'admin'
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {user.role === 'admin' ? t.account.roleAdmin : t.account.roleClient}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.account.emailStatusLabel}
+                </dt>
+                <dd className="mt-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {user.emailVerified ? t.account.emailVerifiedBadge : t.account.emailUnverifiedBadge}
                 </dd>
               </div>
               <div>
@@ -472,21 +949,213 @@ export const AccountPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Backend Disclosure */}
-          <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400">
-              <Database className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{t.account.backendTitle}</span>
+          {/* Multi-device Active Sessions */}
+          <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <Laptop className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                  <span>{t.account.sessionsTitle}</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  {t.account.sessionsSubtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={sessionsLoading}
+                onClick={() => {
+                  void loadSessionsList();
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.account.refreshSessionsBtn}</span>
+              </button>
             </div>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              {t.account.backendBody}
-            </p>
-            <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 list-disc pl-4">
-              {t.account.backendBullets.map((item) => (
-                <li key={item}>{item}</li>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {s.deviceLabel}
+                      </span>
+                      {s.isCurrent && (
+                        <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                          {t.account.currentDeviceBadge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {s.id} · {s.lastSeenAt.slice(0, 16).replace('T', ' ')}
+                    </div>
+                  </div>
+                  {!s.isCurrent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleRevokeSession(s.id);
+                      }}
+                      className="rounded border border-rose-500/40 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 self-start sm:self-auto"
+                    >
+                      {t.account.revokeSessionBtn}
+                    </button>
+                  )}
+                </div>
               ))}
-            </ul>
+            </div>
           </section>
+
+          {/* First-Run Owner Admin Claim (only when zero admin exists or ADMIN_BOOTSTRAP_SECRET is set) */}
+          {user.role !== 'admin' && (!adminStatus?.hasAdmin || adminStatus?.requiresSecret) && (
+            <section className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-5 sm:p-6 space-y-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400">
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                  <span>{t.account.adminClaimTitle}</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  {t.account.adminClaimBody}
+                </p>
+              </div>
+              <form onSubmit={handleClaimAdmin} className="flex flex-col sm:flex-row gap-3">
+                {adminStatus?.requiresSecret && (
+                  <input
+                    type="password"
+                    value={adminSecretInput}
+                    onChange={(e) => setAdminSecretInput(e.target.value)}
+                    placeholder={t.account.adminSecretLabel}
+                    aria-label={t.account.adminSecretLabel}
+                    className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  />
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <span>{t.account.adminClaimBtn}</span>
+                </button>
+              </form>
+            </section>
+          )}
+
+          {/* Admin Console (Visible & Functional strictly for Admin Role) */}
+          {user.role === 'admin' && (
+            <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400">
+                    <Users className="h-4 w-4" aria-hidden="true" />
+                    <span>{t.account.adminPanelTitle}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    {t.account.adminPanelSubtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={adminLoading}
+                  onClick={() => {
+                    void loadAdminDirectory();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.account.refreshSessionsBtn}</span>
+                </button>
+              </div>
+
+              {adminError && (
+                <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-400">
+                  {adminError}
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="py-2 pr-3">{t.account.fullNameLabel}</th>
+                      <th className="py-2 pr-3">{t.account.emailLabel}</th>
+                      <th className="py-2 pr-3">{t.account.roleLabel}</th>
+                      <th className="py-2 pr-3">{t.common.status}</th>
+                      <th className="py-2 pr-3 text-right">{t.nav.agents}</th>
+                      <th className="py-2 pr-3 text-right">{t.account.sessionsTitle}</th>
+                      <th className="py-2 text-right">{t.common.action}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {adminUsers.map((client) => (
+                      <tr key={client.id}>
+                        <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                          {client.fullName}
+                        </td>
+                        <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {client.email}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          <span
+                            className={`font-semibold ${
+                              client.role === 'admin'
+                                ? 'text-blue-600 dark:text-blue-400'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {client.role === 'admin' ? 'Admin' : 'Client'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          <span
+                            className={`font-semibold ${
+                              client.status === 'active'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {client.status === 'active'
+                              ? t.account.statusActive
+                              : t.account.statusSuspended}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                          {client.agentsCount}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                          {client.activeSessionsCount}
+                        </td>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          {client.id !== user.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleToggleClientStatus(client);
+                              }}
+                              className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                client.status === 'active'
+                                  ? 'border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                                  : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                              }`}
+                            >
+                              {client.status === 'active'
+                                ? t.account.adminSuspendBtn
+                                : t.account.adminActivateBtn}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>

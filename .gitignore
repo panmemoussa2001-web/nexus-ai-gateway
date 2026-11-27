@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 /data/
+.wrangler/
+*.db
+*.db-wal
+*.db-shm

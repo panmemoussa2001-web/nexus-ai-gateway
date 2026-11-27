@@ -14,12 +14,41 @@ export type PageId =
 
 export type WorkspaceMode = 'demo' | 'account';
 
+export type UserRole = 'client' | 'admin';
+
+export type UserStatus = 'active' | 'suspended';
+
 export interface AuthUser {
   id: string;
   fullName: string;
   email: string;
   organization: string;
+  role: UserRole;
+  status: UserStatus;
+  emailVerified: boolean;
   createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface ActiveSessionInfo {
+  id: string;
+  deviceLabel: string;
+  ipHint?: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface AdminUserSummary extends AuthUser {
+  agentsCount: number;
+  auditLogsCount: number;
+  activeSessionsCount: number;
+}
+
+export interface AdminStatusInfo {
+  hasAdmin: boolean;
+  requiresSecret: boolean;
 }
 
 export type Language = 'en' | 'fr';

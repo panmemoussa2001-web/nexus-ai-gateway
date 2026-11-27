@@ -267,6 +267,7 @@ export interface TranslationPack {
     subtitle: string;
     signInTab: string;
     registerTab: string;
+    forgotTab: string;
     fullNameLabel: string;
     fullNamePlaceholder: string;
     emailLabel: string;
@@ -275,6 +276,19 @@ export interface TranslationPack {
     orgPlaceholder: string;
     passwordLabel: string;
     passwordHint: string;
+    newPasswordLabel: string;
+    verificationCodeLabel: string;
+    verificationTitle: string;
+    verificationSubtitle: string;
+    verifyEmailBtn: string;
+    resendCodeBtn: string;
+    backToLoginBtn: string;
+    forgotLink: string;
+    sendResetCodeBtn: string;
+    resetPasswordBtn: string;
+    resetSuccessMsg: string;
+    previewCodeNotice: string;
+    emailSentNotice: string;
     submitSignIn: string;
     submitRegister: string;
     continueDemoBtn: string;
@@ -282,18 +296,44 @@ export interface TranslationPack {
     accountIdLabel: string;
     memberSinceLabel: string;
     organizationLabel: string;
+    roleLabel: string;
+    roleAdmin: string;
+    roleClient: string;
+    emailStatusLabel: string;
+    emailVerifiedBadge: string;
+    emailUnverifiedBadge: string;
     activeModeLabel: string;
     usePersonalBtn: string;
     useDemoBtn: string;
     openPersonalDashboard: string;
     seedTemplatesBtn: string;
     seedDone: string;
+    sessionsTitle: string;
+    sessionsSubtitle: string;
+    currentDeviceBadge: string;
+    revokeSessionBtn: string;
+    refreshSessionsBtn: string;
+    adminClaimTitle: string;
+    adminClaimBody: string;
+    adminSecretLabel: string;
+    adminClaimBtn: string;
+    adminPanelTitle: string;
+    adminPanelSubtitle: string;
+    adminSuspendBtn: string;
+    adminActivateBtn: string;
+    statusActive: string;
+    statusSuspended: string;
+    backendHealthTitle: string;
+    backendOnline: string;
+    backendOffline: string;
+    recheckBackendBtn: string;
     backendTitle: string;
     backendBody: string;
     backendBullets: string[];
     errFullName: string;
     errEmail: string;
     errPassword: string;
+    errCode: string;
   };
 }
 
@@ -644,13 +684,13 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
           ],
         },
         {
-          title: '3. Authentication & Database Setup',
-          body: 'NEXUS AI GATEWAY supports both a separate Demo Mode (browser localStorage) and personal user accounts backed by the Express server (server.ts):',
+          title: '3. Authentication & Persistent Database Setup',
+          body: 'NEXUS AI GATEWAY pairs a separated Demo Mode (browser localStorage) with persistent authenticated accounts powered by Express + Node SQLite (server.ts) or Cloudflare Pages Functions + D1 (functions/api/[[path]].ts):',
           items: [
-            'Password Hashing: Uses Node.js crypto.scryptSync with per-user 16-byte random salts and timing-safe comparison.',
-            'Session Management: Issues HMAC-SHA256 signed HttpOnly cookies (configure SESSION_SECRET in production environment variables).',
-            'Current Storage: Account credentials and isolated per-user workspaces are persisted locally in data/nexus-auth-db.json.',
-            'Production Database Upgrade: For multi-instance cloud scale, replace LocalAuthStore with PostgreSQL (e.g., Cloud SQL with Drizzle) or Firebase Auth & Firestore, enforce HTTPS Secure cookies, and add email verification and rate limiting.',
+            'Password Hashing: PBKDF2-SHA256 (100,000 iterations) with per-user 16-byte random salts and constant-time comparison.',
+            'Multi-Device Sessions: Server-persisted sessions in SQLite/D1 verified via HMAC-signed Bearer tokens and HttpOnly cookies, with per-device revocation.',
+            'Email Verification & Password Reset: Single-use 6-digit codes stored as SHA-256 hashes with expiry and brute-force rate limiting.',
+            'Owner Admin Governance: Strict server-side RBAC (role === admin) with first-run owner claim / ADMIN_BOOTSTRAP_SECRET and account suspension.',
           ],
         },
         {
@@ -670,10 +710,11 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       openAccountBtn: 'Personal Account & Access',
     },
     account: {
-      title: 'Account & Access',
-      subtitle: 'Sign in or create a personal NEXUS account to isolate your own agents, policies, and audit logs, or use Demo Mode for testing.',
+      title: 'Account, Sessions & Governance Access',
+      subtitle: 'Create a verified NEXUS account, manage active sessions across devices, or test safely in Demo Mode.',
       signInTab: 'Sign In',
       registerTab: 'Create Account',
+      forgotTab: 'Reset Password',
       fullNameLabel: 'Full Name',
       fullNamePlaceholder: 'e.g., Adama Watt',
       emailLabel: 'Work Email',
@@ -681,7 +722,20 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       orgLabel: 'Company / Organization (Optional)',
       orgPlaceholder: 'e.g., NEXUS',
       passwordLabel: 'Password',
-      passwordHint: 'Minimum 8 characters (hashed server-side with scrypt).',
+      passwordHint: 'Minimum 8 characters including at least 1 letter and 1 digit.',
+      newPasswordLabel: 'New Password',
+      verificationCodeLabel: '6-Digit Verification Code',
+      verificationTitle: 'Verify Your Email Address',
+      verificationSubtitle: 'Enter the 6-digit verification code associated with your email to activate your personal workspace.',
+      verifyEmailBtn: 'Verify Email & Sign In',
+      resendCodeBtn: 'Resend Code',
+      backToLoginBtn: 'Back to Sign In',
+      forgotLink: 'Forgot password?',
+      sendResetCodeBtn: 'Send Reset Code',
+      resetPasswordBtn: 'Update Password & Revoke Old Sessions',
+      resetSuccessMsg: 'Password updated successfully. All prior sessions were revoked—please sign in with your new password.',
+      previewCodeNotice: 'Email provider (RESEND_API_KEY) not configured on this server — preview verification code:',
+      emailSentNotice: 'If the address is eligible, a verification/reset code has been dispatched via transactional email.',
       submitSignIn: 'Sign In to Personal Account',
       submitRegister: 'Create Personal Account',
       continueDemoBtn: 'Continue in Demo Mode (Testing Sandbox)',
@@ -689,23 +743,49 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       accountIdLabel: 'Account ID',
       memberSinceLabel: 'Member Since',
       organizationLabel: 'Organization',
+      roleLabel: 'Access Role',
+      roleAdmin: 'NEXUS Administrator',
+      roleClient: 'Client Account',
+      emailStatusLabel: 'Email Verification',
+      emailVerifiedBadge: 'Verified',
+      emailUnverifiedBadge: 'Unverified',
       activeModeLabel: 'Active Workspace Mode',
       usePersonalBtn: 'Use Personal Account Workspace',
       useDemoBtn: 'Switch to Demo Mode Sandbox',
       openPersonalDashboard: 'Open Governance Dashboard',
       seedTemplatesBtn: 'Populate Starter Agents & Sample History',
       seedDone: 'Starter agents and sample records added to your personal workspace.',
-      backendTitle: 'Backend & Database Architecture Disclosure',
+      sessionsTitle: 'Active Devices & Sessions',
+      sessionsSubtitle: 'Sessions authenticated across browsers or devices for this account.',
+      currentDeviceBadge: 'Current Session',
+      revokeSessionBtn: 'Revoke',
+      refreshSessionsBtn: 'Refresh',
+      adminClaimTitle: 'Owner Admin Setup (NEXUS)',
+      adminClaimBody: 'No owner administrator is assigned yet. Claim the NEXUS Administrator role to manage client accounts.',
+      adminSecretLabel: 'Admin Bootstrap Secret (Optional if first-run)',
+      adminClaimBtn: 'Claim NEXUS Admin Role',
+      adminPanelTitle: 'NEXUS Client Administration',
+      adminPanelSubtitle: 'Review registered client accounts, active sessions, and suspend or restore access.',
+      adminSuspendBtn: 'Suspend',
+      adminActivateBtn: 'Reactivate',
+      statusActive: 'Active',
+      statusSuspended: 'Suspended',
+      backendHealthTitle: 'Authentication Server Status',
+      backendOnline: 'Connected',
+      backendOffline: 'Unreachable',
+      recheckBackendBtn: 'Recheck Connection',
+      backendTitle: 'Backend & Persistent Database Architecture',
       backendBody:
-        'User registration, login, and isolated per-user workspaces are powered by the local Express backend (server.ts) with scrypt password hashing and HMAC-signed HttpOnly session cookies.',
+        'Accounts, sessions, rate limits, and isolated client workspaces run on SQLite/Cloudflare D1 with PBKDF2-SHA256 hashing, Bearer + HttpOnly session validation, and server-side RBAC.',
       backendBullets: [
-        'Local Storage Backend: Account records and isolated workspaces are persisted on disk at data/nexus-auth-db.json (no external cloud DB provisioned).',
-        'Demo Mode Separation: Demo Mode runs strictly in your browser localStorage so testing never alters personal account data.',
-        'Production Requirements: Deploying for external enterprise customers requires migrating to a managed relational or cloud database (PostgreSQL / Cloud SQL or Firebase Auth & Firestore), configuring SESSION_SECRET in a secrets manager, enforcing HTTPS Secure cookies, and adding email verification and password recovery.',
+        'Persistent SQL Database: Stores users, active sessions, brute-force counters, and isolated per-user workspaces.',
+        'Cloudflare Pages + D1 Ready: Compatible with Express (server.ts) and Cloudflare Pages Functions (functions/api/[[path]].ts).',
+        'Demo Mode Separation: Demo Mode operates strictly in browser localStorage and never accesses client database rows.',
       ],
       errFullName: 'Full name must be at least 2 characters.',
       errEmail: 'Please enter a valid email address.',
-      errPassword: 'Password must be at least 8 characters.',
+      errPassword: 'Password must be at least 8 characters and include at least 1 letter and 1 digit.',
+      errCode: 'Please enter the 6-digit verification code.',
     },
   },
   fr: {
@@ -1054,13 +1134,13 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
           ],
         },
         {
-          title: '3. Authentification et base de données',
-          body: 'NEXUS AI GATEWAY propose un Mode Démo séparé (localStorage) et des comptes personnels gérés par le serveur Express (server.ts) :',
+          title: '3. Authentification et base de données persistante',
+          body: 'NEXUS AI GATEWAY sépare le Mode Démo (localStorage) des comptes clients persistants gérés par le serveur Express + SQLite (server.ts) ou Cloudflare Pages Functions + D1 (functions/api/[[path]].ts) :',
           items: [
-            'Hachage des mots de passe : Node.js crypto.scryptSync avec sel aléatoire et comparaison à temps constant.',
-            'Sessions : Cookies HttpOnly signés par HMAC-SHA256 (définir SESSION_SECRET en production).',
-            'Stockage actuel : Comptes et espaces isolés enregistrés localement dans data/nexus-auth-db.json.',
-            'Mise en production : Utiliser une base managée (PostgreSQL / Cloud SQL ou Firebase Auth & Firestore), HTTPS strict, vérification d’e-mail et limitation de débit.',
+            'Hachage des mots de passe : PBKDF2-SHA256 (100 000 itérations) avec sel aléatoire de 16 octets et comparaison à temps constant.',
+            'Sessions multi-appareils : Sessions persistées en base SQLite/D1, jetons signés HMAC + cookies HttpOnly et révocation par appareil.',
+            'Vérification e-mail & réinitialisation : Codes à 6 chiffres à usage unique hachés en SHA-256 avec expiration et limitation anti-force brute.',
+            'Gouvernance Administrateur : Contrôle RBAC strict côté serveur (role === admin) permettant de consulter les clients et suspendre un compte.',
           ],
         },
         {
@@ -1080,10 +1160,11 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       openAccountBtn: 'Compte personnel & Accès',
     },
     account: {
-      title: 'Compte & Accès',
-      subtitle: 'Connectez-vous ou créez un compte personnel NEXUS pour accéder à vos propres données, ou utilisez le Mode Démo pour tester.',
+      title: 'Compte, Sessions & Administration',
+      subtitle: 'Créez un compte NEXUS vérifié, gérez vos appareils connectés ou utilisez le Mode Démo pour tester.',
       signInTab: 'Connexion',
       registerTab: 'Créer un compte',
+      forgotTab: 'Mot de passe oublié',
       fullNameLabel: 'Nom complet',
       fullNamePlaceholder: 'ex. Adama Watt',
       emailLabel: 'E-mail professionnel',
@@ -1091,7 +1172,20 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       orgLabel: 'Entreprise / Organisation (Optionnel)',
       orgPlaceholder: 'ex. NEXUS',
       passwordLabel: 'Mot de passe',
-      passwordHint: 'Minimum 8 caractères (hachage scrypt côté serveur).',
+      passwordHint: 'Minimum 8 caractères dont au moins 1 lettre et 1 chiffre.',
+      newPasswordLabel: 'Nouveau mot de passe',
+      verificationCodeLabel: 'Code de vérification (6 chiffres)',
+      verificationTitle: 'Vérifiez votre adresse e-mail',
+      verificationSubtitle: 'Saisissez le code à 6 chiffres lié à votre adresse e-mail pour activer votre espace personnel.',
+      verifyEmailBtn: 'Vérifier l’e-mail et se connecter',
+      resendCodeBtn: 'Renvoyer le code',
+      backToLoginBtn: 'Retour à la connexion',
+      forgotLink: 'Mot de passe oublié ?',
+      sendResetCodeBtn: 'Envoyer le code de réinitialisation',
+      resetPasswordBtn: 'Mettre à jour et révoquer les anciennes sessions',
+      resetSuccessMsg: 'Mot de passe mis à jour. Toutes vos anciennes sessions ont été révoquées — reconnectez-vous avec votre nouveau mot de passe.',
+      previewCodeNotice: 'Fournisseur e-mail (RESEND_API_KEY) non configuré sur ce serveur — code de vérification (mode aperçu) :',
+      emailSentNotice: 'Si l’adresse est valide, un code de vérification ou de réinitialisation a été envoyé par e-mail.',
       submitSignIn: 'Se connecter au compte personnel',
       submitRegister: 'Créer mon compte personnel',
       continueDemoBtn: 'Continuer en Mode Démo (Bac à sable)',
@@ -1099,23 +1193,49 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       accountIdLabel: 'ID Compte',
       memberSinceLabel: 'Membre depuis',
       organizationLabel: 'Organisation',
+      roleLabel: 'Rôle d’accès',
+      roleAdmin: 'Administrateur NEXUS',
+      roleClient: 'Compte Client',
+      emailStatusLabel: 'Vérification e-mail',
+      emailVerifiedBadge: 'Vérifié',
+      emailUnverifiedBadge: 'Non vérifié',
       activeModeLabel: 'Mode d’espace actif',
       usePersonalBtn: 'Utiliser mon espace personnel',
       useDemoBtn: 'Basculer en Mode Démo',
       openPersonalDashboard: 'Ouvrir le tableau de bord',
       seedTemplatesBtn: 'Charger des agents et exemples de départ',
       seedDone: 'Modèles de départ ajoutés à votre espace personnel.',
-      backendTitle: 'Architecture backend & base de données',
+      sessionsTitle: 'Appareils & sessions actives',
+      sessionsSubtitle: 'Sessions authentifiées sur vos différents navigateurs ou appareils.',
+      currentDeviceBadge: 'Session actuelle',
+      revokeSessionBtn: 'Déconnecter',
+      refreshSessionsBtn: 'Actualiser',
+      adminClaimTitle: 'Configuration Administrateur NEXUS',
+      adminClaimBody: 'Aucun administrateur principal n’est encore configuré. Activez votre compte propriétaire en tant qu’Administrateur NEXUS.',
+      adminSecretLabel: 'Clé secrète administrateur (si configurée côté serveur)',
+      adminClaimBtn: 'Activer le rôle Administrateur NEXUS',
+      adminPanelTitle: 'Console d’administration des clients',
+      adminPanelSubtitle: 'Consultez les comptes inscrits, leur activité et suspendez ou réactivez un accès si nécessaire.',
+      adminSuspendBtn: 'Suspendre',
+      adminActivateBtn: 'Réactiver',
+      statusActive: 'Actif',
+      statusSuspended: 'Suspendu',
+      backendHealthTitle: 'État du serveur d’authentification',
+      backendOnline: 'Connecté',
+      backendOffline: 'Injoignable',
+      recheckBackendBtn: 'Tester la connexion',
+      backendTitle: 'Architecture backend & base de données persistante',
       backendBody:
-        'L’inscription, la connexion et l’isolation des données par utilisateur reposent sur le serveur Express local (server.ts) avec hachage scrypt et cookies HttpOnly signés.',
+        'Les comptes, sessions, limitations anti-force brute et espaces clients isolés reposent sur SQLite / Cloudflare D1 avec hachage PBKDF2-SHA256 et contrôle d’accès serveur.',
       backendBullets: [
-        'Stockage local : Les comptes et espaces isolés sont stockés sur disque dans data/nexus-auth-db.json.',
-        'Séparation du Mode Démo : Le Mode Démo fonctionne uniquement dans localStorage pour ne jamais modifier vos données personnelles.',
-        'Prérequis de production : Migration vers une base managée (PostgreSQL / Cloud SQL ou Firebase Auth & Firestore), gestionnaire de secrets pour SESSION_SECRET, cookies Secure HTTPS et vérification d’e-mail.',
+        'Base SQL persistante : Stocke utilisateurs, sessions multi-appareils, blocages force-brute et espaces isolés par client.',
+        'Prêt pour Cloudflare Pages + D1 : Compatible avec Express (server.ts) et Cloudflare Pages Functions (functions/api/[[path]].ts).',
+        'Séparation du Mode Démo : Le Mode Démo reste uniquement local (localStorage) sans toucher aux comptes clients.',
       ],
       errFullName: 'Le nom complet doit contenir au moins 2 caractères.',
       errEmail: 'Veuillez saisir une adresse e-mail valide.',
-      errPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
+      errPassword: 'Le mot de passe doit contenir au moins 8 caractères dont 1 lettre et 1 chiffre.',
+      errCode: 'Veuillez saisir le code à 6 chiffres.',
     },
   },
 };
