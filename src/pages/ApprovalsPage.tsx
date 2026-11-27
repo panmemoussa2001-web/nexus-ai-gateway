@@ -1,15 +1,41 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Info, XCircle } from 'lucide-react';
 import { useNexus } from '../state/NexusContext';
+import { ApprovalStatus } from '../types/nexus';
+
+type ApprovalFilter = 'all' | ApprovalStatus;
 
 export const ApprovalsPage: React.FC = () => {
   const { approvals, approveRequest, rejectRequest, settings, t } = useNexus();
+  const [filter, setFilter] = useState<ApprovalFilter>('all');
 
-  const statusLabel = (status: 'pending' | 'approved' | 'rejected') => {
+  const counts = useMemo(
+    () => ({
+      all: approvals.length,
+      pending: approvals.filter((a) => a.status === 'pending').length,
+      approved: approvals.filter((a) => a.status === 'approved').length,
+      rejected: approvals.filter((a) => a.status === 'rejected').length,
+    }),
+    [approvals]
+  );
+
+  const visibleApprovals = useMemo(
+    () => (filter === 'all' ? approvals : approvals.filter((a) => a.status === filter)),
+    [approvals, filter]
+  );
+
+  const statusLabel = (status: ApprovalStatus) => {
     if (status === 'pending') return t.common.pending;
     if (status === 'approved') return t.common.approved;
     return t.common.rejected;
   };
+
+  const filterTabs: Array<{ id: ApprovalFilter; label: string; count: number }> = [
+    { id: 'all', label: t.approvals.filterAll, count: counts.all },
+    { id: 'pending', label: t.approvals.filterPending, count: counts.pending },
+    { id: 'approved', label: t.approvals.filterApproved, count: counts.approved },
+    { id: 'rejected', label: t.approvals.filterRejected, count: counts.rejected },
+  ];
 
   return (
     <div className="space-y-6">
@@ -28,7 +54,26 @@ export const ApprovalsPage: React.FC = () => {
         <span>{t.approvals.disclaimer}</span>
       </div>
 
-      {approvals.length === 0 ? (
+      {/* Status Filter Tabs */}
+      <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1">
+        {filterTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setFilter(tab.id)}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              filter === tab.id
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>{tab.label}</span>
+            <span className="font-mono text-[11px] opacity-80 tabular-nums">({tab.count})</span>
+          </button>
+        ))}
+      </div>
+
+      {visibleApprovals.length === 0 ? (
         <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-10 text-center space-y-2">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             {t.approvals.emptyTitle}
@@ -37,7 +82,7 @@ export const ApprovalsPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          {approvals.map((req) => {
+          {visibleApprovals.map((req) => {
             const isPending = req.status === 'pending';
             const reason = settings.language === 'fr' ? req.reasonFr : req.reasonEn;
 
@@ -54,6 +99,8 @@ export const ApprovalsPage: React.FC = () => {
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{req.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{t.categories[req.category]}</span>
                       <span aria-hidden="true">·</span>
                       <span
                         className={`font-semibold ${
@@ -82,6 +129,10 @@ export const ApprovalsPage: React.FC = () => {
                       </h2>
                       <div className="text-xs text-slate-600 dark:text-slate-300">
                         {t.common.agent}: <span className="font-medium">{req.agentName}</span> ({req.agentId})
+                        <span aria-hidden="true"> · </span>
+                        <span className="text-blue-600 dark:text-blue-400 font-medium">
+                          {t.rules[req.triggeredRule].title}
+                        </span>
                       </div>
                     </div>
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, Play, ShieldCheck } from 'lucide-react';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { ACTION_CATEGORY_LIST, validateSimulationInput } from '../engine/policyEngine';
@@ -67,6 +67,16 @@ const DEMO_PRESETS: DemoPreset[] = [
     descriptionEn: 'Query confidential executive compensation records.',
     descriptionFr: 'Interroger des dossiers confidentiels de rémunération.',
   },
+  {
+    labelEn: 'Unclassified webhook',
+    labelFr: 'Webhook non classifié',
+    actionEn: 'Dispatch unverified external webhook payload',
+    actionFr: 'Exécuter un webhook externe non classifié',
+    category: 'unclassified',
+    amount: 0,
+    descriptionEn: 'Unclassified outbound webhook target awaiting manual security verification.',
+    descriptionFr: 'Webhook externe non classifié en attente de vérification manuelle.',
+  },
 ];
 
 export const SimulatorPage: React.FC = () => {
@@ -84,6 +94,14 @@ export const SimulatorPage: React.FC = () => {
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<EvaluationResult | null>(null);
+
+  useEffect(() => {
+    if (agents.length === 0) {
+      setAgentId('');
+    } else if (!agents.some((a) => a.id === agentId)) {
+      setAgentId(agents[0].id);
+    }
+  }, [agents, agentId]);
 
   const applyPreset = (preset: DemoPreset) => {
     setRequestedAction(isFr ? preset.actionFr : preset.actionEn);
@@ -380,6 +398,23 @@ export const SimulatorPage: React.FC = () => {
                   </span>
                 </div>
 
+                <div
+                  role="status"
+                  className={`rounded-md border px-3.5 py-2.5 text-xs ${
+                    result.decision === 'ALLOW'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                      : result.decision === 'BLOCK'
+                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                        : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  {result.decision === 'ALLOW'
+                    ? t.simulator.bannerAllow
+                    : result.decision === 'BLOCK'
+                      ? t.simulator.bannerBlock
+                      : t.simulator.bannerApproval}
+                </div>
+
                 <dl className="space-y-3 text-sm">
                   <div>
                     <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -400,6 +435,18 @@ export const SimulatorPage: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">{t.common.category}</dt>
+                      <dd className="mt-0.5 font-medium text-slate-900 dark:text-white truncate">
+                        {t.categories[result.category]}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">{t.common.amount}</dt>
+                      <dd className="mt-0.5 font-mono text-slate-700 dark:text-slate-300">
+                        ${result.amount.toLocaleString('en-US')}
+                      </dd>
+                    </div>
                     <div>
                       <dt className="text-slate-500 dark:text-slate-400">{t.common.agent}</dt>
                       <dd className="mt-0.5 font-medium text-slate-900 dark:text-white truncate">

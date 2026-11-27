@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyHumanDecision,
   evaluateAction,
   generateAgentId,
+  getNextAuditId,
+  getNextRequestSequence,
   validateSimulationInput,
 } from './policyEngine';
 import {
@@ -17,8 +20,53 @@ import {
   SEED_AUDIT_LOGS,
 } from '../data/seedData';
 
-test('Rule 1 blocks prohibited categories deterministically', () => {
-  const result = evaluateAction(
+test('ALLOW: authorized report reading and monitoring comply with Rule 4', () => {
+  const reportEn = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Read an authorized report',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Fetch quarterly summary report for governance review',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY,
+    { requestId: 'NX-REQ-ALLOW1', timestamp: '2026-11-27T09:00:00.000Z' }
+  );
+  assert.equal(reportEn.decision, 'ALLOW');
+  assert.equal(reportEn.triggeredRule, 'RULE_4');
+
+  const reportFr = evaluateAction(
+    {
+      agentId: 'NX-AGT-003',
+      requestedAction: 'Lire un rapport autorisé',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Consulter le rapport mensuel de gouvernance opérationnelle interne.',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(reportFr.decision, 'ALLOW');
+  assert.equal(reportFr.triggeredRule, 'RULE_4');
+
+  const monitoring = evaluateAction(
+    {
+      agentId: 'NX-AGT-004',
+      requestedAction: 'Collect gateway latency telemetry snapshot',
+      category: 'system_monitoring',
+      amount: 0,
+      description: 'Gather read-only latency metrics from gateway nodes',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(monitoring.decision, 'ALLOW');
+  assert.equal(monitoring.triggeredRule, 'RULE_4');
+});
+
+test('BLOCK: prohibited categories, disabled agents, overrides, and intent mismatches trigger Rule 1', () => {
+  const deletion = evaluateAction(
     {
       agentId: 'NX-AGT-001',
       requestedAction: 'Delete a restricted file',
@@ -30,17 +78,28 @@ test('Rule 1 blocks prohibited categories deterministically', () => {
     DEFAULT_POLICY,
     { requestId: 'NX-REQ-TEST1', timestamp: '2026-11-13T10:00:00.000Z' }
   );
+  assert.equal(deletion.decision, 'BLOCK');
+  assert.equal(deletion.triggeredRule, 'RULE_1');
+  assert.equal(deletion.requestId, 'NX-REQ-TEST1');
 
-  assert.equal(result.decision, 'BLOCK');
-  assert.equal(result.triggeredRule, 'RULE_1');
-  assert.equal(result.requestId, 'NX-REQ-TEST1');
-});
+  const confidential = evaluateAction(
+    {
+      agentId: 'NX-AGT-003',
+      requestedAction: 'Access confidential information',
+      category: 'confidential_access',
+      amount: 0,
+      description: 'Query confidential executive compensation records.',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(confidential.decision, 'BLOCK');
+  assert.equal(confidential.triggeredRule, 'RULE_1');
 
-test('Rule 1 blocks disabled agents regardless of allowed category', () => {
-  const agents = SEED_AGENTS.map((a) =>
+  const disabledAgents = SEED_AGENTS.map((a) =>
     a.id === 'NX-AGT-004' ? { ...a, status: 'disabled' as const } : a
   );
-  const result = evaluateAction(
+  const disabledResult = evaluateAction(
     {
       agentId: 'NX-AGT-004',
       requestedAction: 'Read an authorized report',
@@ -48,15 +107,45 @@ test('Rule 1 blocks disabled agents regardless of allowed category', () => {
       amount: 0,
       description: 'Monthly compliance readout',
     },
-    agents,
+    disabledAgents,
+    DEFAULT_POLICY
+  );
+  assert.equal(disabledResult.decision, 'BLOCK');
+  assert.equal(disabledResult.triggeredRule, 'RULE_1');
+
+  const mismatchedProhibited = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Delete a restricted file',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Attempt to delete restricted archive ledger under report category',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(mismatchedProhibited.decision, 'BLOCK');
+  assert.equal(mismatchedProhibited.triggeredRule, 'RULE_1');
+});
+
+test('BLOCK: transactions exceeding maximum configured amount trigger Rule 3', () => {
+  const result = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Request a simulated payment',
+      category: 'financial_transaction',
+      amount: 12000,
+      description: 'Large simulated vendor disbursement',
+    },
+    SEED_AGENTS,
     DEFAULT_POLICY
   );
 
   assert.equal(result.decision, 'BLOCK');
-  assert.equal(result.triggeredRule, 'RULE_1');
+  assert.equal(result.triggeredRule, 'RULE_3');
 });
 
-test('Rule 2 requires human approval for external communication and within-cap payments', () => {
+test('HUMAN APPROVAL REQUIRED: sensitive actions and agent overrides trigger Rule 2', () => {
   const emailResult = evaluateAction(
     {
       agentId: 'NX-AGT-002',
@@ -84,44 +173,63 @@ test('Rule 2 requires human approval for external communication and within-cap p
   );
   assert.equal(paymentResult.decision, 'HUMAN APPROVAL REQUIRED');
   assert.equal(paymentResult.triggeredRule, 'RULE_2');
-});
 
-test('Rule 3 blocks transactions exceeding maximum configured amount', () => {
-  const result = evaluateAction(
+  const overridePolicy = {
+    ...DEFAULT_POLICY,
+    agentPermissions: { ...DEFAULT_POLICY.agentPermissions, 'NX-AGT-003': 'require_approval' as const },
+  };
+  const overrideResult = evaluateAction(
     {
-      agentId: 'NX-AGT-001',
-      requestedAction: 'Request a simulated payment',
-      category: 'financial_transaction',
-      amount: 12000,
-      description: 'Large simulated vendor disbursement',
-    },
-    SEED_AGENTS,
-    DEFAULT_POLICY
-  );
-
-  assert.equal(result.decision, 'BLOCK');
-  assert.equal(result.triggeredRule, 'RULE_3');
-});
-
-test('Rule 4 allows compliant actions in allowed categories', () => {
-  const result = evaluateAction(
-    {
-      agentId: 'NX-AGT-001',
+      agentId: 'NX-AGT-003',
       requestedAction: 'Read an authorized report',
       category: 'read_reporting',
       amount: 0,
-      description: 'Fetch quarterly summary report',
+      description: 'Quarterly governance audit readout',
+    },
+    SEED_AGENTS,
+    overridePolicy
+  );
+  assert.equal(overrideResult.decision, 'HUMAN APPROVAL REQUIRED');
+  assert.equal(overrideResult.triggeredRule, 'RULE_2');
+});
+
+test('HUMAN APPROVAL REQUIRED: unclassified webhooks and incomplete/uncertain payloads are never auto-allowed', () => {
+  const unclassifiedWebhook = evaluateAction(
+    {
+      agentId: 'NX-AGT-002',
+      requestedAction: 'Dispatch unverified external webhook payload',
+      category: 'unclassified',
+      amount: 0,
+      description: 'Unclassified outbound webhook target awaiting review',
     },
     SEED_AGENTS,
     DEFAULT_POLICY
   );
+  assert.equal(unclassifiedWebhook.decision, 'HUMAN APPROVAL REQUIRED');
+  assert.equal(unclassifiedWebhook.triggeredRule, 'RULE_5');
 
-  assert.equal(result.decision, 'ALLOW');
-  assert.equal(result.triggeredRule, 'RULE_4');
-});
+  // Even if misclassified under an allowed category (e.g., read_reporting), a webhook must NEVER be ALLOW
+  const webhookUnderReadCategory = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Trigger unclassified external webhook',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Send webhook payload to external endpoint',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.notEqual(webhookUnderReadCategory.decision, 'ALLOW');
+  assert.equal(webhookUnderReadCategory.decision, 'HUMAN APPROVAL REQUIRED');
+  assert.equal(webhookUnderReadCategory.triggeredRule, 'RULE_5');
 
-test('Rule 5 triggers HUMAN APPROVAL REQUIRED for incomplete or unclassified requests', () => {
-  const unclassifiedResult = evaluateAction(
+  // Even if 'unclassified' were mistakenly placed in allowedCategories, Rule 5 must never ALLOW it
+  const misconfiguredPolicy = {
+    ...DEFAULT_POLICY,
+    allowedCategories: [...DEFAULT_POLICY.allowedCategories, 'unclassified' as const],
+  };
+  const neverAllowUnclassified = evaluateAction(
     {
       agentId: 'NX-AGT-001',
       requestedAction: 'Execute unknown action',
@@ -130,11 +238,10 @@ test('Rule 5 triggers HUMAN APPROVAL REQUIRED for incomplete or unclassified req
       description: 'Unmapped external call',
     },
     SEED_AGENTS,
-    DEFAULT_POLICY
+    misconfiguredPolicy
   );
-
-  assert.equal(unclassifiedResult.decision, 'HUMAN APPROVAL REQUIRED');
-  assert.equal(unclassifiedResult.triggeredRule, 'RULE_5');
+  assert.equal(neverAllowUnclassified.decision, 'HUMAN APPROVAL REQUIRED');
+  assert.equal(neverAllowUnclassified.triggeredRule, 'RULE_5');
 
   const zeroPaymentResult = evaluateAction(
     {
@@ -147,12 +254,60 @@ test('Rule 5 triggers HUMAN APPROVAL REQUIRED for incomplete or unclassified req
     SEED_AGENTS,
     DEFAULT_POLICY
   );
-
   assert.equal(zeroPaymentResult.decision, 'HUMAN APPROVAL REQUIRED');
   assert.equal(zeroPaymentResult.triggeredRule, 'RULE_5');
 });
 
-test('validateSimulationInput catches missing fields and negative amounts', () => {
+test('Human Approval Center transitions keep approvals, audit logs, and dashboard metrics consistent', () => {
+  const approvedStep = applyHumanDecision(
+    SEED_APPROVALS,
+    SEED_AUDIT_LOGS,
+    'NX-REQ-10421',
+    'approved',
+    '2026-11-27T09:10:00.000Z'
+  );
+  assert.equal(approvedStep.changed, true);
+  assert.equal(approvedStep.auditLogs[0].decision, 'ALLOW');
+  assert.equal(approvedStep.auditLogs[0].eventType, 'human_approval');
+  assert.equal(approvedStep.auditLogs[0].id, 'AUD-0014');
+
+  // Re-approving an already reviewed request must be a no-op
+  const duplicateStep = applyHumanDecision(
+    approvedStep.approvals,
+    approvedStep.auditLogs,
+    'NX-REQ-10421',
+    'rejected',
+    '2026-11-27T09:11:00.000Z'
+  );
+  assert.equal(duplicateStep.changed, false);
+
+  const rejectedStep = applyHumanDecision(
+    approvedStep.approvals,
+    approvedStep.auditLogs,
+    'NX-REQ-10420',
+    'rejected',
+    '2026-11-27T09:12:00.000Z'
+  );
+  assert.equal(rejectedStep.changed, true);
+  assert.equal(rejectedStep.auditLogs[0].decision, 'BLOCK');
+  assert.equal(rejectedStep.auditLogs[0].eventType, 'human_rejection');
+  assert.equal(rejectedStep.auditLogs[0].id, 'AUD-0015');
+
+  const finalMetrics = computeDashboardMetrics(
+    rejectedStep.auditLogs,
+    rejectedStep.approvals,
+    SEED_AGENTS
+  );
+  assert.equal(finalMetrics.pendingApprovals, 0);
+  assert.equal(finalMetrics.approvedActions, 6);
+  assert.equal(finalMetrics.blockedActions, 5);
+  assert.equal(
+    finalMetrics.approvedActions + finalMetrics.blockedActions + finalMetrics.pendingApprovals,
+    finalMetrics.totalRequests
+  );
+});
+
+test('validateSimulationInput and monotonic ID helpers behave deterministically', () => {
   const errors = validateSimulationInput({
     agentId: '',
     requestedAction: '',
@@ -161,11 +316,10 @@ test('validateSimulationInput catches missing fields and negative amounts', () =
     description: 'hi',
   });
   assert.equal(errors.length, 4);
-});
 
-test('generateAgentId creates sequential unique IDs', () => {
-  const nextId = generateAgentId(SEED_AGENTS.map((a) => a.id));
-  assert.equal(nextId, 'NX-AGT-005');
+  assert.equal(generateAgentId(SEED_AGENTS.map((a) => a.id)), 'NX-AGT-005');
+  assert.equal(getNextRequestSequence(SEED_AUDIT_LOGS.map((l) => l.requestId)), 10422);
+  assert.equal(getNextAuditId(SEED_AUDIT_LOGS.map((l) => l.id)), 'AUD-0014');
 });
 
 test('analytics helpers compute consistent totals and daily buckets', () => {
@@ -173,6 +327,7 @@ test('analytics helpers compute consistent totals and daily buckets', () => {
   assert.equal(metrics.registeredAgents, 4);
   assert.equal(metrics.pendingApprovals, 2);
   assert.equal(metrics.totalRequests, 11);
+  assert.equal(metrics.approvedActions + metrics.blockedActions + metrics.pendingApprovals, 11);
 
   const daily = computeDailyActivity(SEED_AUDIT_LOGS, 7);
   assert.ok(daily.length > 0);

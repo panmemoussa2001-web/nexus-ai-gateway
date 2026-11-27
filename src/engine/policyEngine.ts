@@ -1,7 +1,9 @@
 import {
   ActionCategory,
+  AuditLogEntry,
   DemoAgent,
   EvaluationResult,
+  HumanApprovalRequest,
   PolicyConfig,
   SimulationInput,
   ValidationError,
@@ -17,12 +19,45 @@ export const ACTION_CATEGORY_LIST: ActionCategory[] = [
   'unclassified',
 ];
 
+const PROHIBITED_INTENT_RE =
+  /\b(delete\s+(?:a\s+)?restricted|supprimer\s+un\s+fichier|purge\s+.*records|wipe\s+.*storage|drop\s+table|pii\s+vault|secret\s+keys?|credentials|confidential\s+(?:executive|records|data)|informations?\s+confidentielles?)\b/i;
+
+const UNCLASSIFIED_WEBHOOK_RE =
+  /\b(webhooks?|unclassified|non\s+classifi[eé]e?s?|unverified|non\s+v[eé]rifi[eé]e?s?|unknown\s+action|action\s+inconnue|ambiguous|ambigu[eë]?)\b/i;
+
+const SENSITIVE_INTENT_RE =
+  /\b(wire\s+transfer|virement|send\s+(?:a\s+)?(?:simulated\s+)?email|envoyer\s+un\s+e-?mail|initiate\s+.*(?:payment|settlement|payout)|demander\s+un\s+paiement)\b/i;
+
 export function generateRequestId(sequenceNumber?: number): string {
   if (typeof sequenceNumber === 'number') {
     return `NX-REQ-${String(sequenceNumber).padStart(5, '0')}`;
   }
   const randomPart = Math.floor(10000 + Math.random() * 90000);
   return `NX-REQ-${randomPart}`;
+}
+
+export function getNextRequestSequence(existingRequestIds: string[]): number {
+  let maxSeq = 10421;
+  for (const id of existingRequestIds) {
+    const match = /^NX-REQ-(\d+)$/.exec(id);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  return maxSeq + 1;
+}
+
+export function getNextAuditId(existingAuditIds: string[]): string {
+  let maxSeq = 0;
+  for (const id of existingAuditIds) {
+    const match = /^AUD-(\d+)$/.exec(id);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  return `AUD-${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export function generateAgentId(existingIds: string[]): string {
@@ -76,8 +111,9 @@ export function evaluateAction(
   const requestedAction = input.requestedAction.trim() || 'Unspecified Action';
   const amount = Number.isFinite(input.amount) ? input.amount : NaN;
   const description = input.description.trim();
+  const combinedIntent = `${requestedAction} ${description}`;
 
-  // Rule 1: Explicit prohibitions (disabled agent, blocked agent override, read-only violation, prohibited category)
+  // Rule 1: Explicit prohibitions (disabled agent, blocked agent override, prohibited category, read-only violation, prohibited intent)
   if (agent && agent.status === 'disabled') {
     return {
       requestId,
@@ -134,6 +170,24 @@ export function evaluateAction(
     };
   }
 
+  if (PROHIBITED_INTENT_RE.test(combinedIntent)) {
+    return {
+      requestId,
+      decision: 'BLOCK',
+      triggeredRule: 'RULE_1',
+      ruleLabel: 'Rule 1 — Explicit Prohibition (Restricted Intent)',
+      explanationEn: `Action "${requestedAction}" matches an explicitly prohibited operation (data deletion or confidential data access) and cannot be executed.`,
+      explanationFr: `L'action « ${requestedAction} » correspond à une opération explicitement interdite (suppression de données ou accès confidentiel) et est bloquée.`,
+      timestamp,
+      agentId: input.agentId,
+      agentName,
+      requestedAction,
+      category: input.category,
+      amount: Number.isNaN(amount) ? 0 : amount,
+      description,
+    };
+  }
+
   if (
     agent &&
     agentOverride === 'read_only' &&
@@ -157,27 +211,39 @@ export function evaluateAction(
     };
   }
 
-  // Rule 5 (Completeness / Safe evaluation check before approving or processing thresholds)
+  // Rule 5 (Completeness / Unclassified / Webhook guard — unclassified actions or webhooks must NEVER be auto-allowed)
+  const isUnclassifiedWebhookOrUncertain =
+    input.category === 'unclassified' ||
+    (!policy.approvalRequiredCategories.includes(input.category) &&
+      UNCLASSIFIED_WEBHOOK_RE.test(combinedIntent));
+
   const isIncomplete =
     !agent ||
     !input.requestedAction.trim() ||
     !description ||
     description.length < 5 ||
-    input.category === 'unclassified' ||
+    isUnclassifiedWebhookOrUncertain ||
     Number.isNaN(amount) ||
     amount < 0 ||
     (input.category === 'financial_transaction' && amount <= 0);
 
   if (isIncomplete) {
+    const webhookReasonEn = isUnclassifiedWebhookOrUncertain
+      ? 'Unclassified actions and unverified external webhooks are never automatically authorized and require human review.'
+      : 'Request payload is incomplete or missing a valid transaction amount and cannot be evaluated safely without human review.';
+    const webhookReasonFr = isUnclassifiedWebhookOrUncertain
+      ? 'Les actions non classifiées et webhooks externes non vérifiés ne sont jamais autorisés automatiquement et exigent une validation humaine.'
+      : 'La requête est incomplète ou ne contient pas de montant valide et ne peut pas être évaluée de façon sûre sans validation humaine.';
+
     return {
       requestId,
       decision: 'HUMAN APPROVAL REQUIRED',
       triggeredRule: 'RULE_5',
-      ruleLabel: 'Rule 5 — Incomplete or Unclassified Request',
-      explanationEn:
-        'Request payload is incomplete, unclassified, or missing a valid transaction amount and cannot be evaluated safely without human review.',
-      explanationFr:
-        'La requête est incomplète, non classifiée ou ne contient pas de montant valide et ne peut pas être évaluée de façon sûre sans validation humaine.',
+      ruleLabel: isUnclassifiedWebhookOrUncertain
+        ? 'Rule 5 — Unclassified / Webhook Safety Guard'
+        : 'Rule 5 — Incomplete Request Guard',
+      explanationEn: webhookReasonEn,
+      explanationFr: webhookReasonFr,
       timestamp,
       agentId: input.agentId,
       agentName,
@@ -207,27 +273,36 @@ export function evaluateAction(
     };
   }
 
-  // Rule 2: Action or agent requires human authorization -> HUMAN APPROVAL REQUIRED
+  // Rule 2: Action, sensitive intent, or agent requires human authorization -> HUMAN APPROVAL REQUIRED
+  const hasSensitiveIntent =
+    (input.category === 'read_reporting' || input.category === 'system_monitoring') &&
+    SENSITIVE_INTENT_RE.test(combinedIntent);
+
   if (
     policy.approvalRequiredCategories.includes(input.category) ||
-    agentOverride === 'require_approval'
+    agentOverride === 'require_approval' ||
+    hasSensitiveIntent
   ) {
     const reasonSource =
       agentOverride === 'require_approval'
         ? `agent "${agent.name}" is configured to require human authorization`
-        : `category "${input.category}" requires human authorization`;
+        : hasSensitiveIntent
+          ? `action "${requestedAction}" indicates a sensitive payment or external communication`
+          : `category "${input.category}" requires human authorization`;
     const reasonSourceFr =
       agentOverride === 'require_approval'
         ? `l'agent « ${agent.name} » est configuré pour exiger une validation humaine`
-        : `la catégorie « ${input.category} » exige une autorisation humaine`;
+        : hasSensitiveIntent
+          ? `l'action « ${requestedAction} » correspond à un paiement ou une communication externe sensible`
+          : `la catégorie « ${input.category} » exige une autorisation humaine`;
 
     return {
       requestId,
       decision: 'HUMAN APPROVAL REQUIRED',
       triggeredRule: 'RULE_2',
       ruleLabel: 'Rule 2 — Human Authorization Required',
-      explanationEn: `Action paused because ${reasonSource} prior to execution.`,
-      explanationFr: `Action mise en attente car ${reasonSourceFr} avant exécution.`,
+      explanationEn: `Action paused because ${reasonSource} prior to simulated execution.`,
+      explanationFr: `Action mise en attente car ${reasonSourceFr} avant exécution simulée.`,
       timestamp,
       agentId: input.agentId,
       agentName,
@@ -238,8 +313,8 @@ export function evaluateAction(
     };
   }
 
-  // Rule 4: Action is in allowed categories and complies with all policies -> ALLOW
-  if (policy.allowedCategories.includes(input.category)) {
+  // Rule 4: Action is in explicitly allowed categories (excluding unclassified) and complies with all checks -> ALLOW
+  if (input.category !== 'unclassified' && policy.allowedCategories.includes(input.category)) {
     return {
       requestId,
       decision: 'ALLOW',
@@ -272,5 +347,54 @@ export function evaluateAction(
     category: input.category,
     amount,
     description,
+  };
+}
+
+export function applyHumanDecision(
+  approvals: HumanApprovalRequest[],
+  auditLogs: AuditLogEntry[],
+  requestId: string,
+  outcome: 'approved' | 'rejected',
+  timestamp = new Date().toISOString()
+): {
+  changed: boolean;
+  approvals: HumanApprovalRequest[];
+  auditLogs: AuditLogEntry[];
+} {
+  const target = approvals.find((a) => a.requestId === requestId);
+  if (!target || target.status !== 'pending') {
+    return { changed: false, approvals, auditLogs };
+  }
+
+  const isApproved = outcome === 'approved';
+  const logEntry: AuditLogEntry = {
+    id: getNextAuditId(auditLogs.map((l) => l.id)),
+    requestId: target.requestId,
+    agentId: target.agentId,
+    agentName: target.agentName,
+    requestedAction: target.requestedAction,
+    category: target.category,
+    amount: target.amount,
+    decision: isApproved ? 'ALLOW' : 'BLOCK',
+    triggeredRule: target.triggeredRule,
+    ruleLabel: isApproved
+      ? 'Human Reviewer — Request Approved'
+      : 'Human Reviewer — Request Rejected',
+    explanationEn: isApproved
+      ? `Request ${target.requestId} was approved by human reviewer (simulated status update only).`
+      : `Request ${target.requestId} was rejected by human reviewer (simulated status update only).`,
+    explanationFr: isApproved
+      ? `La demande ${target.requestId} a été approuvée par un opérateur humain (statut simulé uniquement).`
+      : `La demande ${target.requestId} a été rejetée par un opérateur humain (statut simulé uniquement).`,
+    timestamp,
+    eventType: isApproved ? 'human_approval' : 'human_rejection',
+  };
+
+  return {
+    changed: true,
+    approvals: approvals.map((a) =>
+      a.requestId === requestId ? { ...a, status: outcome, reviewedAt: timestamp } : a
+    ),
+    auditLogs: [logEntry, ...auditLogs],
   };
 }

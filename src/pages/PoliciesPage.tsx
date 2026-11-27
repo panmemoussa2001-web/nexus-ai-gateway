@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, RotateCcw, Shield } from 'lucide-react';
+import { DEFAULT_POLICY } from '../data/seedData';
 import { useNexus } from '../state/NexusContext';
 import { ActionCategory, AgentPermissionOverride, PolicyConfig, RuleId } from '../types/nexus';
 
@@ -22,11 +23,17 @@ function getCategoryMode(policy: PolicyConfig, cat: ActionCategory): CategoryMod
 }
 
 export const PoliciesPage: React.FC = () => {
-  const { agents, policy, updatePolicy, resetDefaultPolicy, t } = useNexus();
+  const { agents, policy, workspaceMode, updatePolicy, resetDefaultPolicy, t } = useNexus();
   const [draft, setDraft] = useState<PolicyConfig>(policy);
   const [amountInput, setAmountInput] = useState<string>(String(policy.maxTransactionAmount));
   const [amountError, setAmountError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState(false);
+
+  useEffect(() => {
+    setDraft(policy);
+    setAmountInput(String(policy.maxTransactionAmount));
+    setAmountError(null);
+  }, [policy, workspaceMode]);
 
   const handleCategoryModeChange = (cat: ActionCategory, mode: CategoryMode) => {
     setSavedBanner(false);
@@ -76,18 +83,13 @@ export const PoliciesPage: React.FC = () => {
   const handleReset = () => {
     resetDefaultPolicy();
     setDraft({
-      maxTransactionAmount: 5000,
-      prohibitedCategories: ['data_deletion', 'confidential_access'],
-      approvalRequiredCategories: ['external_communication', 'financial_transaction'],
-      allowedCategories: ['read_reporting', 'system_monitoring'],
-      agentPermissions: {
-        'NX-AGT-001': 'inherit',
-        'NX-AGT-002': 'inherit',
-        'NX-AGT-003': 'require_approval',
-        'NX-AGT-004': 'read_only',
-      },
+      ...DEFAULT_POLICY,
+      prohibitedCategories: [...DEFAULT_POLICY.prohibitedCategories],
+      approvalRequiredCategories: [...DEFAULT_POLICY.approvalRequiredCategories],
+      allowedCategories: [...DEFAULT_POLICY.allowedCategories],
+      agentPermissions: { ...DEFAULT_POLICY.agentPermissions },
     });
-    setAmountInput('5000');
+    setAmountInput(String(DEFAULT_POLICY.maxTransactionAmount));
     setAmountError(null);
     setSavedBanner(true);
   };

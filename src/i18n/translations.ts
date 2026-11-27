@@ -181,6 +181,9 @@ export interface TranslationPack {
     triggeredRuleLabel: string;
     explanationLabel: string;
     goToApprovals: string;
+    bannerAllow: string;
+    bannerBlock: string;
+    bannerApproval: string;
     errAgent: string;
     errAction: string;
     errAmount: string;
@@ -191,9 +194,14 @@ export interface TranslationPack {
     subtitle: string;
     disclaimer: string;
     reasonLabel: string;
+    ruleLabel: string;
     approveBtn: string;
     rejectBtn: string;
     reviewedAt: string;
+    filterAll: string;
+    filterPending: string;
+    filterApproved: string;
+    filterRejected: string;
     emptyTitle: string;
     emptyBody: string;
   };
@@ -204,6 +212,8 @@ export interface TranslationPack {
     searchPlaceholder: string;
     showingCount: string;
     detailsLabel: string;
+    humanApprovedRule: string;
+    humanRejectedRule: string;
   };
   analytics: {
     title: string;
@@ -545,6 +555,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       triggeredRuleLabel: 'Triggered Rule',
       explanationLabel: 'Policy Explanation',
       goToApprovals: 'Open Human Approvals',
+      bannerAllow: 'Simulated decision: compliant with active policy rules (no real system executed).',
+      bannerBlock: 'Simulated decision: action blocked by deterministic policy rule.',
+      bannerApproval: 'Simulated decision: queued in Human Approval Center for explicit operator review.',
       errAgent: 'Please select an AI agent (register one first if your workspace is empty).',
       errAction: 'Please specify the requested action.',
       errAmount: 'Amount must be 0 or a positive number.',
@@ -556,11 +569,16 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       disclaimer:
         'Simulation notice: Approving or rejecting a request only updates its simulated status and records an entry in the audit log.',
       reasonLabel: 'Reason for Approval',
-      approveBtn: 'Approve demo request',
-      rejectBtn: 'Reject demo request',
+      ruleLabel: 'Triggered Rule',
+      approveBtn: 'Approve request',
+      rejectBtn: 'Reject request',
       reviewedAt: 'Reviewed',
+      filterAll: 'All',
+      filterPending: 'Pending',
+      filterApproved: 'Approved',
+      filterRejected: 'Rejected',
       emptyTitle: 'No approval requests',
-      emptyBody: 'Simulate an email or within-limit payment in the Action Simulator to generate a pending request.',
+      emptyBody: 'Simulate an email, within-limit payment, or unclassified webhook in the Action Simulator to generate a pending request.',
     },
     audit: {
       title: 'Audit Logs',
@@ -570,6 +588,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       searchPlaceholder: 'Search by Request ID, agent, action, or rule...',
       showingCount: 'Showing',
       detailsLabel: 'Evaluation Details',
+      humanApprovedRule: 'Human Reviewer — Request Approved',
+      humanRejectedRule: 'Human Reviewer — Request Rejected',
     },
     analytics: {
       title: 'Governance Analytics',
@@ -945,6 +965,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       triggeredRuleLabel: 'Règle déclenchée',
       explanationLabel: 'Explication de la politique',
       goToApprovals: 'Ouvrir les validations',
+      bannerAllow: 'Décision simulée : conforme aux règles actives (aucun système réel exécuté).',
+      bannerBlock: 'Décision simulée : action bloquée par une règle déterministe.',
+      bannerApproval: 'Décision simulée : mise en attente dans le Centre de validation humaine.',
       errAgent: 'Veuillez sélectionner un agent IA.',
       errAction: 'Veuillez indiquer l’action demandée.',
       errAmount: 'Le montant doit être égal ou supérieur à 0.',
@@ -956,11 +979,16 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       disclaimer:
         'Note : Approuver ou rejeter modifie uniquement le statut simulé de la demande et ajoute une ligne au journal.',
       reasonLabel: 'Motif de validation',
-      approveBtn: 'Approuver la demande démo',
-      rejectBtn: 'Rejeter la demande démo',
+      ruleLabel: 'Règle déclenchée',
+      approveBtn: 'Approuver la demande',
+      rejectBtn: 'Rejeter la demande',
       reviewedAt: 'Traité le',
+      filterAll: 'Toutes',
+      filterPending: 'En attente',
+      filterApproved: 'Approuvées',
+      filterRejected: 'Rejetées',
       emptyTitle: 'Aucune demande d’approbation',
-      emptyBody: 'Simulez un e-mail ou un paiement dans le Simulateur d’actions pour créer une demande en attente.',
+      emptyBody: 'Simulez un e-mail, un paiement ou un webhook non classifié dans le Simulateur pour créer une demande en attente.',
     },
     audit: {
       title: 'Journaux d’audit',
@@ -970,6 +998,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       searchPlaceholder: 'Rechercher par ID, agent, action ou règle...',
       showingCount: 'Affichage de',
       detailsLabel: 'Détails de l’évaluation',
+      humanApprovedRule: 'Validation humaine — Demande approuvée',
+      humanRejectedRule: 'Validation humaine — Demande rejetée',
     },
     analytics: {
       title: 'Analytique de gouvernance',

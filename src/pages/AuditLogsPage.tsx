@@ -100,13 +100,13 @@ export const AuditLogsPage: React.FC = () => {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-3">{t.common.requestId}</th>
-                  <th className="px-4 py-3">{t.common.agent}</th>
-                  <th className="px-4 py-3">{t.common.action}</th>
-                  <th className="px-4 py-3">{t.common.decision}</th>
-                  <th className="px-4 py-3">{t.common.rule}</th>
-                  <th className="px-4 py-3 text-right">{t.common.timestamp}</th>
-                  <th className="px-4 py-3 text-right">
+                  <th className="px-3 py-3 whitespace-nowrap">{t.common.requestId}</th>
+                  <th className="px-3 py-3 whitespace-nowrap">{t.common.agent}</th>
+                  <th className="px-3 py-3 whitespace-nowrap">{t.common.action}</th>
+                  <th className="px-3 py-3 whitespace-nowrap">{t.common.decision}</th>
+                  <th className="px-3 py-3 whitespace-nowrap">{t.common.rule}</th>
+                  <th className="px-3 py-3 text-right whitespace-nowrap">{t.common.timestamp}</th>
+                  <th className="px-2 py-3 text-right">
                     <span className="sr-only">{t.audit.detailsLabel}</span>
                   </th>
                 </tr>
@@ -116,29 +116,41 @@ export const AuditLogsPage: React.FC = () => {
                   const isExpanded = expandedId === entry.id;
                   const explanation =
                     settings.language === 'fr' ? entry.explanationFr : entry.explanationEn;
+                  const ruleText =
+                    entry.eventType === 'human_approval'
+                      ? t.audit.humanApprovedRule
+                      : entry.eventType === 'human_rejection'
+                        ? t.audit.humanRejectedRule
+                        : t.rules[entry.triggeredRule].title;
 
                   return (
                     <React.Fragment key={entry.id}>
                       <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                        <td className="px-4 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                        <td className="px-3 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 whitespace-nowrap">
                           {entry.requestId}
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        <td className="px-3 py-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                           {entry.agentName}
                         </td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300 max-w-[240px] truncate">
+                        <td
+                          className="px-2.5 py-3 text-slate-600 dark:text-slate-300 max-w-[155px] xl:max-w-[180px] truncate"
+                          title={entry.requestedAction}
+                        >
                           {entry.requestedAction}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-2.5 py-3 whitespace-nowrap">
                           <DecisionBadge decision={entry.decision} compact />
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                          {t.rules[entry.triggeredRule].title}
+                        <td
+                          className="px-2.5 py-3 text-xs text-slate-600 dark:text-slate-400 max-w-[170px] xl:max-w-[195px] truncate"
+                          title={ruleText}
+                        >
+                          {ruleText}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <td className="px-3 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {entry.timestamp.slice(0, 16).replace('T', ' ')}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-2 py-3 text-right">
                           <button
                             type="button"
                             onClick={() => setExpandedId(isExpanded ? null : entry.id)}

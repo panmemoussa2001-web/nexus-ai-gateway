@@ -6,7 +6,14 @@ import {
   SEED_APPROVALS,
   SEED_AUDIT_LOGS,
 } from '../data/seedData';
-import { evaluateAction, generateAgentId, generateRequestId } from '../engine/policyEngine';
+import {
+  applyHumanDecision,
+  evaluateAction,
+  generateAgentId,
+  generateRequestId,
+  getNextAuditId,
+  getNextRequestSequence,
+} from '../engine/policyEngine';
 import { TRANSLATIONS, TranslationPack } from '../i18n/translations';
 import {
   AgentCategory,
@@ -385,15 +392,15 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const simulateAction = (input: SimulationInput): EvaluationResult => {
-    const existingSeq = 10422 + activeWorkspace.auditLogs.length;
-    const requestId = generateRequestId(existingSeq);
+    const nextSeq = getNextRequestSequence(activeWorkspace.auditLogs.map((l) => l.requestId));
+    const requestId = generateRequestId(nextSeq);
     const result = evaluateAction(input, activeWorkspace.agents, activeWorkspace.policy, {
       requestId,
       timestamp: new Date().toISOString(),
     });
 
     const newLog: AuditLogEntry = {
-      id: `AUD-${String(activeWorkspace.auditLogs.length + 1).padStart(4, '0')}`,
+      id: getNextAuditId(activeWorkspace.auditLogs.map((l) => l.id)),
       requestId: result.requestId,
       agentId: result.agentId,
       agentName: result.agentName,
@@ -442,65 +449,27 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const approveRequest = (requestId: string) => {
-    const target = activeWorkspace.approvals.find((a) => a.requestId === requestId);
-    if (!target || target.status !== 'pending') return;
-
-    const now = new Date().toISOString();
-    const logEntry: AuditLogEntry = {
-      id: `AUD-${String(activeWorkspace.auditLogs.length + 1).padStart(4, '0')}`,
-      requestId: target.requestId,
-      agentId: target.agentId,
-      agentName: target.agentName,
-      requestedAction: target.requestedAction,
-      category: target.category,
-      amount: target.amount,
-      decision: 'ALLOW',
-      triggeredRule: target.triggeredRule,
-      ruleLabel: 'Human Reviewer — Demo Request Approved',
-      explanationEn: `Request ${target.requestId} was approved by human reviewer (simulated status update only).`,
-      explanationFr: `La demande ${target.requestId} a été approuvée par un opérateur humain (statut simulé uniquement).`,
-      timestamp: now,
-      eventType: 'human_approval',
-    };
-
-    setActiveWorkspace((prev) => ({
-      ...prev,
-      approvals: prev.approvals.map((a) =>
-        a.requestId === requestId ? { ...a, status: 'approved', reviewedAt: now } : a
-      ),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    setActiveWorkspace((prev) => {
+      const next = applyHumanDecision(prev.approvals, prev.auditLogs, requestId, 'approved');
+      if (!next.changed) return prev;
+      return {
+        ...prev,
+        approvals: next.approvals,
+        auditLogs: next.auditLogs,
+      };
+    });
   };
 
   const rejectRequest = (requestId: string) => {
-    const target = activeWorkspace.approvals.find((a) => a.requestId === requestId);
-    if (!target || target.status !== 'pending') return;
-
-    const now = new Date().toISOString();
-    const logEntry: AuditLogEntry = {
-      id: `AUD-${String(activeWorkspace.auditLogs.length + 1).padStart(4, '0')}`,
-      requestId: target.requestId,
-      agentId: target.agentId,
-      agentName: target.agentName,
-      requestedAction: target.requestedAction,
-      category: target.category,
-      amount: target.amount,
-      decision: 'BLOCK',
-      triggeredRule: target.triggeredRule,
-      ruleLabel: 'Human Reviewer — Demo Request Rejected',
-      explanationEn: `Request ${target.requestId} was rejected by human reviewer (simulated status update only).`,
-      explanationFr: `La demande ${target.requestId} a été rejetée par un opérateur humain (statut simulé uniquement).`,
-      timestamp: now,
-      eventType: 'human_rejection',
-    };
-
-    setActiveWorkspace((prev) => ({
-      ...prev,
-      approvals: prev.approvals.map((a) =>
-        a.requestId === requestId ? { ...a, status: 'rejected', reviewedAt: now } : a
-      ),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    setActiveWorkspace((prev) => {
+      const next = applyHumanDecision(prev.approvals, prev.auditLogs, requestId, 'rejected');
+      if (!next.changed) return prev;
+      return {
+        ...prev,
+        approvals: next.approvals,
+        auditLogs: next.auditLogs,
+      };
+    });
   };
 
   const updateSettings = (nextSettings: Partial<AppSettings>) => {
