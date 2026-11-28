@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
   organization TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'client' CHECK (role IN ('client', 'admin')),
+  permissions_json TEXT NOT NULL DEFAULT '{"canManageAgents":true,"canEditPolicies":true,"canSimulate":true,"canReviewApprovals":true}',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
   email_verified INTEGER NOT NULL DEFAULT 0,
   email_verification_hash TEXT,
@@ -106,6 +107,12 @@ export class NodeSqliteAdapter implements SqlDatabase {
     this.db = new sqlite.DatabaseSync(dbFilePath);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.db.exec(INIT_SCHEMA_SQL);
+    const cols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name?: string }>;
+    if (!cols.some((c) => c.name === 'permissions_json')) {
+      this.db.exec(
+        `ALTER TABLE users ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{"canManageAgents":true,"canEditPolicies":true,"canSimulate":true,"canReviewApprovals":true}'`
+      );
+    }
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {

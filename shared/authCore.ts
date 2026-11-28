@@ -1,6 +1,7 @@
 import type {
   ActionCategory,
   ActiveSessionInfo,
+  AdminAuditEntry,
   AdminStatusInfo,
   AdminUserSummary,
   AppSettings,
@@ -9,6 +10,7 @@ import type {
   DemoAgent,
   HumanApprovalRequest,
   PolicyConfig,
+  UserPermissions,
   UserRole,
   UserStatus,
 } from '../src/types/nexus';
@@ -63,6 +65,7 @@ interface UserRow {
   organization: string;
   password_hash: string;
   role: UserRole;
+  permissions_json?: string;
   status: UserStatus;
   email_verified: number;
   email_verification_hash: string | null;
@@ -89,6 +92,7 @@ interface SessionJoinRow {
   email: string;
   organization: string;
   role: UserRole;
+  permissions_json?: string;
   status: UserStatus;
   email_verified: number;
   u_created_at: string;
@@ -129,9 +133,32 @@ const DEFAULT_PERSONAL_SETTINGS: AppSettings = {
 };
 
 const PBKDF2_ITERATIONS = 100_000;
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+const SESSION_TTL_STANDARD_SECONDS = 60 * 60 * 12; // 12 hours when Remember Me is off
+const SESSION_TTL_REMEMBER_SECONDS = 60 * 60 * 24 * 30; // 30 days when Remember Me is on
 const VERIFY_CODE_TTL_MINUTES = 30;
 const RESET_CODE_TTL_MINUTES = 20;
+
+export const DEFAULT_CLIENT_PERMISSIONS: UserPermissions = {
+  canManageAgents: true,
+  canEditPolicies: true,
+  canSimulate: true,
+  canReviewApprovals: true,
+};
+
+export function parsePermissions(raw?: string | null): UserPermissions {
+  if (!raw) return { ...DEFAULT_CLIENT_PERMISSIONS };
+  try {
+    const parsed = JSON.parse(raw) as Partial<UserPermissions>;
+    return {
+      canManageAgents: parsed.canManageAgents !== false,
+      canEditPolicies: parsed.canEditPolicies !== false,
+      canSimulate: parsed.canSimulate !== false,
+      canReviewApprovals: parsed.canReviewApprovals !== false,
+    };
+  } catch {
+    return { ...DEFAULT_CLIENT_PERMISSIONS };
+  }
+}
 
 export function createEmptyPersonalWorkspace(): UserWorkspaceData {
   return {
@@ -331,6 +358,7 @@ function toPublicUser(row: {
   email: string;
   organization: string;
   role: UserRole;
+  permissions_json?: string;
   status: UserStatus;
   email_verified: number;
   created_at?: string;
@@ -343,6 +371,15 @@ function toPublicUser(row: {
     email: row.email,
     organization: row.organization,
     role: row.role,
+    permissions:
+      row.role === 'admin'
+        ? {
+            canManageAgents: true,
+            canEditPolicies: true,
+            canSimulate: true,
+            canReviewApprovals: true,
+          }
+        : parsePermissions(row.permissions_json),
     status: row.status,
     emailVerified: Boolean(row.email_verified),
     createdAt: row.created_at ?? row.u_created_at ?? '',
@@ -434,15 +471,18 @@ export class NexusAuthService {
 
   private async createSessionForUser(
     userId: string,
-    meta: { userAgent?: string; ipHint?: string }
-  ): Promise<{ sessionId: string; token: string; expiresAt: string }> {
+    meta: { userAgent?: string; ipHint?: string; rememberMe?: boolean }
+  ): Promise<{ sessionId: string; token: string; expiresAt: string; ttlSeconds: number }> {
     const sessionId = `NX-SES-${globalThis.crypto.randomUUID().slice(0, 12).toUpperCase()}`;
     const rawSecret = randomHex(24);
     const sig = await hmacSha256Hex(`${sessionId}.${rawSecret}`, this.options.sessionSecret);
     const token = `nxs_${sessionId}.${rawSecret}.${sig}`;
     const tokenHash = await sha256Hex(token);
+    const ttlSeconds = meta.rememberMe
+      ? SESSION_TTL_REMEMBER_SECONDS
+      : SESSION_TTL_STANDARD_SECONDS;
     const nowIso = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
 
     await this.db.run(
       `INSERT INTO sessions (id, user_id, token_hash, device_label, ip_hint, created_at, last_seen_at, expires_at, revoked_at)
@@ -459,7 +499,7 @@ export class NexusAuthService {
       ]
     );
 
-    return { sessionId, token, expiresAt };
+    return { sessionId, token, expiresAt, ttlSeconds };
   }
 
   async registerUser(
@@ -468,6 +508,7 @@ export class NexusAuthService {
       email: string;
       organization?: string;
       password: string;
+      confirmPassword?: string;
     },
     meta: { ipHint?: string } = {}
   ): Promise<
@@ -510,6 +551,15 @@ export class NexusAuthService {
       };
     }
 
+    if (input.confirmPassword !== undefined && input.confirmPassword !== password) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'PASSWORD_MISMATCH',
+        error: 'La confirmation du mot de passe ne correspond pas.',
+      };
+    }
+
     const pwError = validatePasswordStrength(password);
     if (pwError) {
       return { ok: false, status: 400, code: 'WEAK_PASSWORD', error: pwError };
@@ -533,14 +583,27 @@ export class NexusAuthService {
     const code = generateVerificationCode();
     const codeHash = await sha256Hex(`${email}:${code}`);
     const expiresAt = new Date(Date.now() + VERIFY_CODE_TTL_MINUTES * 60_000).toISOString();
+    const defaultPermsJson = JSON.stringify(DEFAULT_CLIENT_PERMISSIONS);
 
+    // Strictly hardcode role='client' — never read role from untrusted registration input
     await this.db.run(
       `INSERT INTO users (
-        id, full_name, email, organization, password_hash, role, status,
+        id, full_name, email, organization, password_hash, role, permissions_json, status,
         email_verified, email_verification_hash, email_verification_expires_at,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'client', 'active', 0, ?, ?, ?, ?)`,
-      [userId, fullName, email, organization, passwordHash, codeHash, expiresAt, nowIso, nowIso]
+      ) VALUES (?, ?, ?, ?, ?, 'client', ?, 'active', 0, ?, ?, ?, ?)`,
+      [
+        userId,
+        fullName,
+        email,
+        organization,
+        passwordHash,
+        defaultPermsJson,
+        codeHash,
+        expiresAt,
+        nowIso,
+        nowIso,
+      ]
     );
 
     const emptyWs = createEmptyPersonalWorkspace();
@@ -743,11 +806,22 @@ export class NexusAuthService {
   }
 
   async authenticateUser(
-    input: { email: string; password: string },
+    input: { email: string; password: string; rememberMe?: boolean },
     meta: { userAgent?: string; ipHint?: string } = {}
-  ): Promise<{ ok: true; user: AuthUser; sessionToken: string; sessionId: string } | ServiceError> {
+  ): Promise<
+    | {
+        ok: true;
+        user: AuthUser;
+        sessionToken: string;
+        sessionId: string;
+        rememberMe: boolean;
+        ttlSeconds: number;
+      }
+    | ServiceError
+  > {
     const email = input.email.trim().toLowerCase();
     const password = input.password;
+    const rememberMe = Boolean(input.rememberMe);
 
     if (!isValidEmail(email) || !password) {
       return {
@@ -816,13 +890,15 @@ export class NexusAuthService {
       user.id,
     ]);
 
-    const session = await this.createSessionForUser(user.id, meta);
+    const session = await this.createSessionForUser(user.id, { ...meta, rememberMe });
     const refreshed = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [user.id]);
     return {
       ok: true,
       user: toPublicUser(refreshed ?? user),
       sessionToken: session.token,
       sessionId: session.sessionId,
+      rememberMe,
+      ttlSeconds: session.ttlSeconds,
     };
   }
 
@@ -847,7 +923,7 @@ export class NexusAuthService {
       `SELECT
          s.id AS session_id, s.user_id, s.token_hash, s.device_label, s.ip_hint,
          s.created_at AS session_created_at, s.last_seen_at, s.expires_at, s.revoked_at,
-         u.id AS u_id, u.full_name, u.email, u.organization, u.role, u.status,
+         u.id AS u_id, u.full_name, u.email, u.organization, u.role, u.permissions_json, u.status,
          u.email_verified, u.created_at AS u_created_at, u.last_login_at
        FROM sessions s
        INNER JOIN users u ON u.id = s.user_id
@@ -983,7 +1059,7 @@ export class NexusAuthService {
   }
 
   async resetPassword(
-    input: { email: string; code: string; newPassword: string },
+    input: { email: string; code: string; newPassword: string; confirmPassword?: string },
     meta: { ipHint?: string } = {}
   ): Promise<{ ok: true } | ServiceError> {
     const email = input.email.trim().toLowerCase();
@@ -996,6 +1072,15 @@ export class NexusAuthService {
         status: 400,
         code: 'INVALID_RESET_INPUT',
         error: 'Veuillez saisir votre adresse e-mail et le code de réinitialisation à 6 chiffres.',
+      };
+    }
+
+    if (input.confirmPassword !== undefined && input.confirmPassword !== newPassword) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'PASSWORD_MISMATCH',
+        error: 'La confirmation du mot de passe ne correspond pas.',
       };
     }
 
@@ -1201,6 +1286,41 @@ export class NexusAuthService {
     return { ok: true, user: toPublicUser(updated!) };
   }
 
+  async updateOwnProfile(
+    userId: string,
+    input: { fullName: string; organization?: string }
+  ): Promise<{ ok: true; user: AuthUser } | ServiceError> {
+    const fullName = input.fullName.trim();
+    const organization = (input.organization ?? '').trim().slice(0, 120);
+
+    if (fullName.length < 2 || fullName.length > 120) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_NAME',
+        error: 'Le nom complet doit contenir entre 2 et 120 caractères.',
+      };
+    }
+
+    const user = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
+    if (!user || user.status !== 'active') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'ACCOUNT_UNAVAILABLE',
+        error: 'Compte introuvable ou suspendu.',
+      };
+    }
+
+    await this.db.run(
+      'UPDATE users SET full_name = ?, organization = ?, updated_at = ? WHERE id = ?',
+      [fullName, organization, new Date().toISOString(), userId]
+    );
+
+    const updated = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
+    return { ok: true, user: toPublicUser(updated!) };
+  }
+
   async listAdminUsers(adminUserId: string): Promise<{ ok: true; users: AdminUserSummary[] } | ServiceError> {
     const admin = await this.db.get<{ role: UserRole; status: UserStatus }>(
       'SELECT role, status FROM users WHERE id = ?',
@@ -1221,6 +1341,7 @@ export class NexusAuthService {
       email: string;
       organization: string;
       role: UserRole;
+      permissions_json?: string;
       status: UserStatus;
       email_verified: number;
       created_at: string;
@@ -1230,7 +1351,7 @@ export class NexusAuthService {
       active_sessions: number;
     }>(
       `SELECT
-         u.id, u.full_name, u.email, u.organization, u.role, u.status,
+         u.id, u.full_name, u.email, u.organization, u.role, u.permissions_json, u.status,
          u.email_verified, u.created_at, u.last_login_at,
          w.agents_json, w.audit_logs_json,
          (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > ?) AS active_sessions
@@ -1249,6 +1370,10 @@ export class NexusAuthService {
         email: r.email,
         organization: r.organization,
         role: r.role,
+        permissions:
+          r.role === 'admin'
+            ? { ...DEFAULT_CLIENT_PERMISSIONS }
+            : parsePermissions(r.permissions_json),
         status: r.status,
         emailVerified: Boolean(r.email_verified),
         createdAt: r.created_at,
@@ -1317,5 +1442,108 @@ export class NexusAuthService {
 
     const updated = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [targetUserId]);
     return { ok: true, user: toPublicUser(updated!) };
+  }
+
+  async updateUserAccessByAdmin(
+    adminUserId: string,
+    targetUserId: string,
+    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+  ): Promise<{ ok: true; user: AuthUser } | ServiceError> {
+    const admin = await this.db.get<{ role: UserRole; status: UserStatus }>(
+      'SELECT role, status FROM users WHERE id = ?',
+      [adminUserId]
+    );
+    if (!admin || admin.role !== 'admin' || admin.status !== 'active') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'ADMIN_REQUIRED',
+        error: 'Action réservée à l’administrateur NEXUS.',
+      };
+    }
+
+    const target = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [targetUserId]);
+    if (!target) {
+      return { ok: false, status: 404, code: 'USER_NOT_FOUND', error: 'Compte utilisateur introuvable.' };
+    }
+
+    const nextRole = input.role ?? target.role;
+    if (nextRole !== 'client' && nextRole !== 'admin') {
+      return { ok: false, status: 400, code: 'INVALID_ROLE', error: 'Rôle invalide.' };
+    }
+    if (adminUserId === targetUserId && nextRole !== 'admin') {
+      return {
+        ok: false,
+        status: 400,
+        code: 'CANNOT_DEMOTE_SELF',
+        error: 'Vous ne pouvez pas retirer vos propres droits administrateur.',
+      };
+    }
+
+    const currentPerms = parsePermissions(target.permissions_json);
+    const nextPerms: UserPermissions = {
+      canManageAgents: input.permissions?.canManageAgents ?? currentPerms.canManageAgents,
+      canEditPolicies: input.permissions?.canEditPolicies ?? currentPerms.canEditPolicies,
+      canSimulate: input.permissions?.canSimulate ?? currentPerms.canSimulate,
+      canReviewApprovals: input.permissions?.canReviewApprovals ?? currentPerms.canReviewApprovals,
+    };
+
+    await this.db.run(
+      'UPDATE users SET role = ?, permissions_json = ?, updated_at = ? WHERE id = ?',
+      [nextRole, JSON.stringify(nextPerms), new Date().toISOString(), targetUserId]
+    );
+
+    const updated = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [targetUserId]);
+    return { ok: true, user: toPublicUser(updated!) };
+  }
+
+  async listAuthorizedAdminAuditLogs(
+    adminUserId: string
+  ): Promise<{ ok: true; logs: AdminAuditEntry[] } | ServiceError> {
+    const admin = await this.db.get<{ role: UserRole; status: UserStatus }>(
+      'SELECT role, status FROM users WHERE id = ?',
+      [adminUserId]
+    );
+    if (!admin || admin.role !== 'admin' || admin.status !== 'active') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'ADMIN_REQUIRED',
+        error: 'Consultation des journaux réservée à l’administrateur NEXUS.',
+      };
+    }
+
+    const rows = await this.db.all<{
+      user_id: string;
+      full_name: string;
+      email: string;
+      audit_logs_json: string;
+    }>(
+      `SELECT u.id AS user_id, u.full_name, u.email, w.audit_logs_json
+       FROM workspaces w
+       INNER JOIN users u ON u.id = w.user_id`
+    );
+
+    const entries: AdminAuditEntry[] = [];
+    for (const r of rows) {
+      const parsed = safeJsonParse<AuditLogEntry[]>(r.audit_logs_json, []);
+      for (const item of parsed) {
+        entries.push({
+          logId: item.id,
+          userId: r.user_id,
+          userFullName: r.full_name,
+          userEmail: r.email,
+          requestId: item.requestId,
+          agentName: item.agentName,
+          requestedAction: item.requestedAction,
+          decision: item.decision,
+          triggeredRule: item.triggeredRule,
+          timestamp: item.timestamp,
+        });
+      }
+    }
+
+    entries.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    return { ok: true, logs: entries.slice(0, 100) };
   }
 }

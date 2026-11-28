@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   organization TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'client' CHECK (role IN ('client', 'admin')),
+  permissions_json TEXT NOT NULL DEFAULT '{"canManageAgents":true,"canEditPolicies":true,"canSimulate":true,"canReviewApprovals":true}',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
   email_verified INTEGER NOT NULL DEFAULT 0,
   email_verification_hash TEXT,

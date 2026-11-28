@@ -42,6 +42,16 @@ test('PBKDF2-SHA256 hashes and verifies valid passwords and rejects wrong passwo
 test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + brute-force, multi-device, logout, password reset)', async () => {
   const { service, cleanup } = createTempAuthService();
   try {
+    // Reject mismatched password confirmation on registration
+    const mismatchReg = await service.registerUser({
+      fullName: 'Adama Watt',
+      email: 'adama@nexus-gateway.test',
+      password: 'Password2026!',
+      confirmPassword: 'DifferentPassword2026!',
+    });
+    assert.equal(mismatchReg.ok, false);
+    if (!mismatchReg.ok) assert.equal(mismatchReg.code, 'PASSWORD_MISMATCH');
+
     // 1. Register user A (defaults to role='client', emailVerified=false)
     const regA = await service.registerUser(
       {
@@ -49,6 +59,7 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
         email: 'adama@nexus-gateway.test',
         organization: 'NEXUS',
         password: 'Password2026!',
+        confirmPassword: 'Password2026!',
       },
       { ipHint: '10.0.0.1' }
     );
@@ -94,13 +105,34 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
     if (!okVerify.ok) return;
     assert.equal(okVerify.user.emailVerified, true);
 
-    // 2. Login from Device 2 (mobile iOS Safari) simultaneously
+    // Reject nonexistent account cleanly with 401
+    const unknownLogin = await service.authenticateUser(
+      { email: 'does-not-exist@nexus-gateway.test', password: 'Password2026!' },
+      { ipHint: '10.0.0.5' }
+    );
+    assert.equal(unknownLogin.ok, false);
+    if (!unknownLogin.ok) {
+      assert.equal(unknownLogin.status, 401);
+      assert.equal(unknownLogin.code, 'INVALID_CREDENTIALS');
+    }
+
+    // 2. Login from Device 2 (mobile iOS Safari) with Remember Me enabled (30d TTL vs 12h default)
     const device2Login = await service.authenticateUser(
-      { email: 'adama@nexus-gateway.test', password: 'Password2026!' },
+      { email: 'adama@nexus-gateway.test', password: 'Password2026!', rememberMe: true },
       { ipHint: '10.0.0.2', userAgent: 'Mozilla/5.0 iPhone Safari/605' }
     );
     assert.equal(device2Login.ok, true);
     if (!device2Login.ok) return;
+    assert.equal(device2Login.rememberMe, true);
+    assert.equal(device2Login.ttlSeconds, 60 * 60 * 24 * 30);
+
+    // Profile update authorized on own account
+    const profileUpd = await service.updateOwnProfile(okVerify.user.id, {
+      fullName: 'Adama Watt',
+      organization: 'NEXUS Enterprise',
+    });
+    assert.equal(profileUpd.ok, true);
+    if (profileUpd.ok) assert.equal(profileUpd.user.organization, 'NEXUS Enterprise');
 
     // 7. Multi-device: both Device 1 and Device 2 appear active
     const sessions = await service.listUserSessions(okVerify.user.id, okVerify.sessionId);
@@ -228,14 +260,44 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
           createdAt: '2026-11-27T10:00:00.000Z',
         },
       ],
+      auditLogs: [
+        {
+          id: 'NX-LOG-001',
+          requestId: 'NX-REQ-001',
+          agentId: 'NX-AGT-001',
+          agentName: 'Owner Confidential Agent',
+          requestedAction: 'Read compliance summary',
+          category: 'read_reporting',
+          amount: 0,
+          decision: 'ALLOW',
+          triggeredRule: 'RULE_4',
+          ruleLabel: 'Rule 4',
+          explanationEn: 'Allowed',
+          explanationFr: 'Autorisé',
+          timestamp: '2026-11-28T10:00:00.000Z',
+          eventType: 'simulation',
+        },
+      ],
     });
     const wsBeta = (await service.getWorkspace(regClientB.user.id))!;
     assert.equal(wsBeta.agents.length, 0);
 
-    // Default user cannot access admin directory (403)
+    // Default user cannot access admin endpoints (403)
     const nonAdminList = await service.listAdminUsers(regClientB.user.id);
     assert.equal(nonAdminList.ok, false);
     if (!nonAdminList.ok) assert.equal(nonAdminList.status, 403);
+
+    const nonAdminAudit = await service.listAuthorizedAdminAuditLogs(regClientB.user.id);
+    assert.equal(nonAdminAudit.ok, false);
+    if (!nonAdminAudit.ok) assert.equal(nonAdminAudit.status, 403);
+
+    const nonAdminAccessMut = await service.updateUserAccessByAdmin(
+      regClientB.user.id,
+      regClientB.user.id,
+      { role: 'admin' }
+    );
+    assert.equal(nonAdminAccessMut.ok, false);
+    if (!nonAdminAccessMut.ok) assert.equal(nonAdminAccessMut.status, 403);
 
     // First-run owner claims admin once; subsequent user claim is rejected
     const claimOk = await service.claimAdminRole(regOwner.user.id);
@@ -246,11 +308,33 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
     assert.equal(hijackAttempt.ok, false);
     if (!hijackAttempt.ok) assert.equal(hijackAttempt.status, 403);
 
-    // Admin lists users & suspends Client Beta
+    // Admin lists users, updates granular permissions, inspects authorized audit logs & suspends Client Beta
     const listRes = await service.listAdminUsers(regOwner.user.id);
     assert.equal(listRes.ok, true);
     if (listRes.ok) {
       assert.equal(listRes.users.length, 2);
+    }
+
+    const permRes = await service.updateUserAccessByAdmin(regOwner.user.id, regClientB.user.id, {
+      permissions: { canEditPolicies: false, canReviewApprovals: false },
+    });
+    assert.equal(permRes.ok, true);
+    if (permRes.ok) {
+      assert.equal(permRes.user.permissions.canEditPolicies, false);
+      assert.equal(permRes.user.permissions.canManageAgents, true);
+    }
+
+    const selfDemote = await service.updateUserAccessByAdmin(regOwner.user.id, regOwner.user.id, {
+      role: 'client',
+    });
+    assert.equal(selfDemote.ok, false);
+    if (!selfDemote.ok) assert.equal(selfDemote.code, 'CANNOT_DEMOTE_SELF');
+
+    const adminAudit = await service.listAuthorizedAdminAuditLogs(regOwner.user.id);
+    assert.equal(adminAudit.ok, true);
+    if (adminAudit.ok) {
+      assert.equal(adminAudit.logs.length, 1);
+      assert.equal(adminAudit.logs[0].requestId, 'NX-REQ-001');
     }
 
     const suspendRes = await service.updateUserStatusByAdmin(

@@ -23,6 +23,7 @@ import {
 } from '../lib/apiClient';
 import {
   ActiveSessionInfo,
+  AdminAuditEntry,
   AdminStatusInfo,
   AdminUserSummary,
   AgentCategory,
@@ -35,6 +36,8 @@ import {
   PageId,
   PolicyConfig,
   SimulationInput,
+  UserPermissions,
+  UserRole,
   UserStatus,
   WorkspaceMode,
 } from '../types/nexus';
@@ -101,12 +104,13 @@ interface NexusContextValue {
   refreshBackendHealth: () => Promise<BackendHealthStatus>;
   workspaceMode: WorkspaceMode;
   switchMode: (mode: WorkspaceMode) => void;
-  login: (email: string, password: string) => Promise<AuthActionResult>;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<AuthActionResult>;
   register: (input: {
     fullName: string;
     email: string;
     organization?: string;
     password: string;
+    confirmPassword?: string;
   }) => Promise<AuthActionResult>;
   verifyEmail: (email: string, code: string) => Promise<AuthActionResult>;
   resendVerification: (email: string) => Promise<AuthActionResult>;
@@ -115,13 +119,20 @@ interface NexusContextValue {
     email: string;
     code: string;
     newPassword: string;
+    confirmPassword?: string;
   }) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
+  updateProfile: (input: { fullName: string; organization?: string }) => Promise<AuthActionResult>;
   listSessions: () => Promise<{ ok: boolean; sessions?: ActiveSessionInfo[]; error?: string }>;
   revokeSession: (sessionId: string) => Promise<AuthActionResult>;
   claimAdmin: (adminSecret?: string) => Promise<AuthActionResult>;
   listAdminUsers: () => Promise<{ ok: boolean; users?: AdminUserSummary[]; error?: string }>;
   setUserAccountStatus: (userId: string, status: UserStatus) => Promise<AuthActionResult>;
+  updateUserAccess: (
+    userId: string,
+    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+  ) => Promise<AuthActionResult>;
+  listAdminAuditLogs: () => Promise<{ ok: boolean; logs?: AdminAuditEntry[]; error?: string }>;
   loadStarterTemplatesInAccount: () => void;
   agents: DemoAgent[];
   policy: PolicyConfig;
@@ -329,10 +340,14 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWorkspaceMode(mode);
   };
 
-  const login = async (email: string, password: string): Promise<AuthActionResult> => {
+  const login = async (
+    email: string,
+    password: string,
+    rememberMe = false
+  ): Promise<AuthActionResult> => {
     const res = await apiRequest<{ user?: AuthUser; sessionToken?: string }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, rememberMe }),
       lang: activeLanguage,
     });
 
@@ -355,6 +370,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     email: string;
     organization?: string;
     password: string;
+    confirmPassword?: string;
   }): Promise<AuthActionResult> => {
     const res = await apiRequest<{
       user?: AuthUser;
@@ -451,6 +467,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     email: string;
     code: string;
     newPassword: string;
+    confirmPassword?: string;
   }): Promise<AuthActionResult> => {
     const res = await apiRequest<{ ok?: boolean }>('/api/auth/reset-password', {
       method: 'POST',
@@ -466,6 +483,22 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setUser(null);
     setAccountState(null);
     setWorkspaceMode('demo');
+    return { ok: true };
+  };
+
+  const updateProfile = async (input: {
+    fullName: string;
+    organization?: string;
+  }): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+      lang: activeLanguage,
+    });
+    if (!res.ok || !res.data?.user) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    setUser(res.data.user);
     return { ok: true };
   };
 
@@ -532,6 +565,31 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     if (!res.ok) return { ok: false, error: res.error, code: res.code };
     return { ok: true };
+  };
+
+  const updateUserAccess = async (
+    userId: string,
+    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+  ): Promise<AuthActionResult> => {
+    const res = await apiRequest<{ user?: AuthUser }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/access`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok) return { ok: false, error: res.error, code: res.code };
+    return { ok: true };
+  };
+
+  const listAdminAuditLogs = async () => {
+    const res = await apiRequest<{ logs?: AdminAuditEntry[] }>('/api/admin/audit-logs', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true, logs: res.data?.logs ?? [] };
   };
 
   const loadStarterTemplatesInAccount = () => {
@@ -711,11 +769,14 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         forgotPassword,
         resetPassword,
         logout,
+        updateProfile,
         listSessions,
         revokeSession,
         claimAdmin,
         listAdminUsers,
         setUserAccountStatus,
+        updateUserAccess,
+        listAdminAuditLogs,
         loadStarterTemplatesInAccount,
         agents: activeWorkspace.agents,
         policy: activeWorkspace.policy,

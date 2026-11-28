@@ -5,11 +5,13 @@ import {
   Check,
   CheckCircle2,
   Database,
+  FileText,
   KeyRound,
   Laptop,
   LogIn,
   LogOut,
   MailCheck,
+  Pencil,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -19,7 +21,13 @@ import {
 } from 'lucide-react';
 import { computeDashboardMetrics } from '../engine/analytics';
 import { useNexus } from '../state/NexusContext';
-import type { ActiveSessionInfo, AdminUserSummary } from '../types/nexus';
+import type {
+  ActiveSessionInfo,
+  AdminAuditEntry,
+  AdminUserSummary,
+  UserPermissions,
+  UserRole,
+} from '../types/nexus';
 
 type AuthView = 'login' | 'register' | 'verify' | 'forgot';
 
@@ -38,11 +46,14 @@ export const AccountPage: React.FC = () => {
     forgotPassword,
     resetPassword,
     logout,
+    updateProfile,
     listSessions,
     revokeSession,
     claimAdmin,
     listAdminUsers,
     setUserAccountStatus,
+    updateUserAccess,
+    listAdminAuditLogs,
     loadStarterTemplatesInAccount,
     agents,
     approvals,
@@ -57,20 +68,28 @@ export const AccountPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [organization, setOrganization] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [verificationCode, setVerificationCode] = useState('');
   const [resetRequested, setResetRequested] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [previewCodeHint, setPreviewCodeHint] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [seededNotice, setSeededNotice] = useState(false);
 
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editOrganization, setEditOrganization] = useState('');
+
   const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [adminSecretInput, setAdminSecretInput] = useState('');
   const [adminUsers, setAdminUsers] = useState<AdminUserSummary[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AdminAuditEntry[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
 
@@ -93,17 +112,23 @@ export const AccountPage: React.FC = () => {
     if (!user || user.role !== 'admin') return;
     setAdminLoading(true);
     setAdminError(null);
-    const res = await listAdminUsers();
+    const [usersRes, logsRes] = await Promise.all([listAdminUsers(), listAdminAuditLogs()]);
     setAdminLoading(false);
-    if (!res.ok) {
-      setAdminError(res.error ?? 'Impossible de charger les comptes clients.');
+    if (!usersRes.ok) {
+      setAdminError(usersRes.error ?? 'Impossible de charger les comptes clients.');
       return;
     }
-    setAdminUsers(res.users ?? []);
-  }, [user, listAdminUsers]);
+    setAdminUsers(usersRes.users ?? []);
+    if (logsRes.ok && logsRes.logs) {
+      setAdminAuditLogs(logsRes.logs);
+    }
+  }, [user, listAdminUsers, listAdminAuditLogs]);
 
   useEffect(() => {
     if (user) {
+      setView('login');
+      setEditFullName(user.fullName);
+      setEditOrganization(user.organization || '');
       void loadSessionsList();
       if (user.role === 'admin') {
         void loadAdminDirectory();
@@ -111,6 +136,8 @@ export const AccountPage: React.FC = () => {
     } else {
       setSessions([]);
       setAdminUsers([]);
+      setAdminAuditLogs([]);
+      setEditingProfile(false);
     }
   }, [user, loadSessionsList, loadAdminDirectory]);
 
@@ -132,7 +159,7 @@ export const AccountPage: React.FC = () => {
     }
 
     setSubmitting(true);
-    const res = await login(email, password);
+    const res = await login(email, password, rememberMe);
     setSubmitting(false);
 
     if (!res.ok) {
@@ -163,15 +190,20 @@ export const AccountPage: React.FC = () => {
       setErrorMsg(t.account.errPassword);
       return;
     }
+    if (password !== confirmPassword) {
+      setErrorMsg(t.account.errPasswordMismatch);
+      return;
+    }
 
     setSubmitting(true);
-    const res = await register({ fullName, email, organization, password });
+    const res = await register({ fullName, email, organization, password, confirmPassword });
     setSubmitting(false);
     if (!res.ok) {
       setErrorMsg(res.error ?? 'Échec lors de la création du compte.');
       return;
     }
     setPassword('');
+    setConfirmPassword('');
     setVerificationCode('');
     setPreviewCodeHint(res.previewCode ?? null);
     setSuccessMsg(res.emailDelivery === 'resend' ? t.account.emailSentNotice : null);
@@ -248,8 +280,17 @@ export const AccountPage: React.FC = () => {
       setErrorMsg(t.account.errPassword);
       return;
     }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMsg(t.account.errPasswordMismatch);
+      return;
+    }
     setSubmitting(true);
-    const res = await resetPassword({ email, code: resetCode.trim(), newPassword });
+    const res = await resetPassword({
+      email,
+      code: resetCode.trim(),
+      newPassword,
+      confirmPassword: confirmNewPassword,
+    });
     setSubmitting(false);
     if (!res.ok) {
       setErrorMsg(res.error ?? 'Échec de réinitialisation.');
@@ -257,10 +298,32 @@ export const AccountPage: React.FC = () => {
     }
     setResetCode('');
     setNewPassword('');
+    setConfirmNewPassword('');
     setResetRequested(false);
     setPreviewCodeHint(null);
     setView('login');
     setSuccessMsg(t.account.resetSuccessMsg);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearBanners();
+    if (editFullName.trim().length < 2) {
+      setErrorMsg(t.account.errFullName);
+      return;
+    }
+    setSubmitting(true);
+    const res = await updateProfile({
+      fullName: editFullName,
+      organization: editOrganization,
+    });
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error ?? 'Impossible de mettre à jour le profil.');
+      return;
+    }
+    setEditingProfile(false);
+    setSuccessMsg(t.account.profileSavedMsg);
   };
 
   const handleRevokeSession = async (sessionId: string) => {
@@ -296,6 +359,29 @@ export const AccountPage: React.FC = () => {
     await loadAdminDirectory();
   };
 
+  const handleRoleChange = async (target: AdminUserSummary, nextRole: UserRole) => {
+    const res = await updateUserAccess(target.id, { role: nextRole });
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Impossible de modifier le rôle.');
+      return;
+    }
+    await loadAdminDirectory();
+  };
+
+  const handlePermissionToggle = async (
+    target: AdminUserSummary,
+    key: keyof UserPermissions
+  ) => {
+    const res = await updateUserAccess(target.id, {
+      permissions: { [key]: !target.permissions[key] },
+    });
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Impossible de modifier les permissions.');
+      return;
+    }
+    await loadAdminDirectory();
+  };
+
   const handleSeedAccount = () => {
     loadStarterTemplatesInAccount();
     setSeededNotice(true);
@@ -325,14 +411,18 @@ export const AccountPage: React.FC = () => {
             <span className="font-semibold text-slate-900 dark:text-white">
               {t.account.backendHealthTitle}:{' '}
             </span>
-            {backendHealth?.ok ? (
+            {backendHealth === null ? (
+              <span className="text-slate-500 dark:text-slate-400 font-medium">
+                ...
+              </span>
+            ) : backendHealth.ok ? (
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                 {t.account.backendOnline} ({backendHealth.database})
               </span>
             ) : (
               <span className="text-rose-600 dark:text-rose-400 font-medium">
                 {t.account.backendOffline}
-                {backendHealth?.error ? ` — ${backendHealth.error}` : ''}
+                {backendHealth.error ? ` — ${backendHealth.error}` : ''}
               </span>
             )}
           </div>
@@ -474,6 +564,17 @@ export const AccountPage: React.FC = () => {
                   />
                 </div>
 
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 select-none cursor-pointer">
+                  <input
+                    id="login-remember-me"
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>{t.account.rememberMeLabel}</span>
+                </label>
+
                 <button
                   type="submit"
                   disabled={submitting}
@@ -559,6 +660,24 @@ export const AccountPage: React.FC = () => {
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {t.account.passwordHint}
                   </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-confirm-password"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {t.account.confirmPasswordLabel}
+                  </label>
+                  <input
+                    id="reg-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder={t.account.confirmPasswordPlaceholder}
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
                 </div>
 
                 <button
@@ -712,6 +831,23 @@ export const AccountPage: React.FC = () => {
                         {t.account.passwordHint}
                       </p>
                     </div>
+                    <div>
+                      <label
+                        htmlFor="reset-confirm-password"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        {t.account.confirmPasswordLabel}
+                      </label>
+                      <input
+                        id="reset-confirm-password"
+                        type="password"
+                        autoComplete="new-password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        placeholder={t.account.confirmPasswordPlaceholder}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
                     <button
                       type="submit"
                       disabled={submitting}
@@ -790,15 +926,83 @@ export const AccountPage: React.FC = () => {
                 <p className="text-sm text-slate-600 dark:text-slate-300">{user.email}</p>
               </div>
 
-              <button
-                type="button"
-                onClick={logout}
-                className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors self-start"
-              >
-                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{t.common.signOut}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditFullName(user.fullName);
+                    setEditOrganization(user.organization || '');
+                    setEditingProfile((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t.account.editProfileBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t.common.signOut}</span>
+                </button>
+              </div>
             </div>
+
+            {editingProfile && (
+              <form
+                onSubmit={handleSaveProfile}
+                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3"
+              >
+                <div>
+                  <label
+                    htmlFor="edit-fullname"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    {t.account.fullNameLabel}
+                  </label>
+                  <input
+                    id="edit-fullname"
+                    type="text"
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-organization"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    {t.account.organizationLabel}
+                  </label>
+                  <input
+                    id="edit-organization"
+                    type="text"
+                    value={editOrganization}
+                    onChange={(e) => setEditOrganization(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+                  >
+                    {t.account.saveProfileBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProfile(false)}
+                    className="rounded-md border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {t.account.cancelEditBtn}
+                  </button>
+                </div>
+              </form>
+            )}
 
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-6 text-sm">
               <div>
@@ -947,6 +1151,60 @@ export const AccountPage: React.FC = () => {
                 </span>
               )}
             </div>
+
+            {/* Personal Workspace Recent History */}
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {t.account.recentPersonalActivityTitle}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => navigate('audit')}
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  {t.dashboard.viewAllLogs}
+                </button>
+              </div>
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.account.recentPersonalActivityEmpty}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                  {auditLogs.slice(0, 5).map((item) => (
+                    <div
+                      key={item.id}
+                      className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                    >
+                      <div className="truncate">
+                        <span className="font-mono text-slate-500 dark:text-slate-400 mr-2">
+                          {item.requestId}
+                        </span>
+                        <span className="font-medium text-slate-900 dark:text-white">
+                          {item.agentName}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {' — '}
+                          {item.requestedAction}
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono text-[11px] font-semibold shrink-0 ${
+                          item.decision === 'ALLOW'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : item.decision === 'BLOCK'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {item.decision}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Multi-device Active Sessions */}
@@ -1084,7 +1342,8 @@ export const AccountPage: React.FC = () => {
                     <tr>
                       <th className="py-2 pr-3">{t.account.fullNameLabel}</th>
                       <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                      <th className="py-2 pr-3">{t.account.roleLabel}</th>
+                      <th className="py-2 pr-3">{t.account.roleSelectLabel}</th>
+                      <th className="py-2 pr-3">{t.account.permissionsLabel}</th>
                       <th className="py-2 pr-3">{t.common.status}</th>
                       <th className="py-2 pr-3 text-right">{t.nav.agents}</th>
                       <th className="py-2 pr-3 text-right">{t.account.sessionsTitle}</th>
@@ -1101,15 +1360,51 @@ export const AccountPage: React.FC = () => {
                           {client.email}
                         </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap">
-                          <span
-                            className={`font-semibold ${
-                              client.role === 'admin'
-                                ? 'text-blue-600 dark:text-blue-400'
-                                : 'text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            {client.role === 'admin' ? 'Admin' : 'Client'}
-                          </span>
+                          {client.id === user.id ? (
+                            <span className="font-semibold text-blue-600 dark:text-blue-400">
+                              Admin
+                            </span>
+                          ) : (
+                            <select
+                              aria-label={`${t.account.roleSelectLabel} ${client.email}`}
+                              value={client.role}
+                              onChange={(e) => {
+                                void handleRoleChange(client, e.target.value as UserRole);
+                              }}
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
+                            >
+                              <option value="client">Client</option>
+                              <option value="admin">Admin</option>
+                            </select>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex flex-wrap gap-2">
+                            {(
+                              [
+                                ['canManageAgents', t.account.permAgents],
+                                ['canEditPolicies', t.account.permPolicies],
+                                ['canSimulate', t.account.permSimulate],
+                                ['canReviewApprovals', t.account.permApprovals],
+                              ] as Array<[keyof UserPermissions, string]>
+                            ).map(([permKey, label]) => (
+                              <label
+                                key={permKey}
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={client.role === 'admin'}
+                                  checked={Boolean(client.permissions?.[permKey])}
+                                  onChange={() => {
+                                    void handlePermissionToggle(client, permKey);
+                                  }}
+                                  className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                                />
+                                <span>{label}</span>
+                              </label>
+                            ))}
+                          </div>
                         </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap">
                           <span
@@ -1153,6 +1448,74 @@ export const AccountPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+              </div>
+
+              {/* Authorized Admin Audit Log Inspection */}
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-3">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                    <FileText className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                    <span>{t.account.adminAuditLogsTitle}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    {t.account.adminAuditLogsSubtitle}
+                  </p>
+                </div>
+
+                {adminAuditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.account.adminAuditLogsEmpty}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                        <tr>
+                          <th className="py-2 pr-3">{t.account.emailLabel}</th>
+                          <th className="py-2 pr-3">{t.common.requestId}</th>
+                          <th className="py-2 pr-3">{t.common.agent}</th>
+                          <th className="py-2 pr-3">{t.common.action}</th>
+                          <th className="py-2 pr-3">{t.common.decision}</th>
+                          <th className="py-2 text-right">{t.common.timestamp}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {adminAuditLogs.slice(0, 20).map((entry) => (
+                          <tr key={`${entry.userId}-${entry.logId}-${entry.requestId}`}>
+                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {entry.userEmail}
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {entry.requestId}
+                            </td>
+                            <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                              {entry.agentName}
+                            </td>
+                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
+                              {entry.requestedAction}
+                            </td>
+                            <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                              <span
+                                className={
+                                  entry.decision === 'ALLOW'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : entry.decision === 'BLOCK'
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-amber-600 dark:text-amber-400'
+                                }
+                              >
+                                {entry.decision}
+                              </span>
+                            </td>
+                            <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </section>
           )}

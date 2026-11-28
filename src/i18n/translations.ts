@@ -275,6 +275,9 @@ export interface TranslationPack {
     orgLabel: string;
     orgPlaceholder: string;
     passwordLabel: string;
+    confirmPasswordLabel: string;
+    confirmPasswordPlaceholder: string;
+    rememberMeLabel: string;
     passwordHint: string;
     newPasswordLabel: string;
     verificationCodeLabel: string;
@@ -293,6 +296,12 @@ export interface TranslationPack {
     submitRegister: string;
     continueDemoBtn: string;
     personalDashboardTitle: string;
+    editProfileBtn: string;
+    saveProfileBtn: string;
+    cancelEditBtn: string;
+    profileSavedMsg: string;
+    recentPersonalActivityTitle: string;
+    recentPersonalActivityEmpty: string;
     accountIdLabel: string;
     memberSinceLabel: string;
     organizationLabel: string;
@@ -321,6 +330,15 @@ export interface TranslationPack {
     adminPanelSubtitle: string;
     adminSuspendBtn: string;
     adminActivateBtn: string;
+    roleSelectLabel: string;
+    permissionsLabel: string;
+    permAgents: string;
+    permPolicies: string;
+    permSimulate: string;
+    permApprovals: string;
+    adminAuditLogsTitle: string;
+    adminAuditLogsSubtitle: string;
+    adminAuditLogsEmpty: string;
     statusActive: string;
     statusSuspended: string;
     backendHealthTitle: string;
@@ -333,6 +351,7 @@ export interface TranslationPack {
     errFullName: string;
     errEmail: string;
     errPassword: string;
+    errPasswordMismatch: string;
     errCode: string;
   };
 }
@@ -685,12 +704,12 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
         },
         {
           title: '3. Authentication & Persistent Database Setup',
-          body: 'NEXUS AI GATEWAY pairs a separated Demo Mode (browser localStorage) with persistent authenticated accounts powered by Express + Node SQLite (server.ts) or Cloudflare Pages Functions + D1 (functions/api/[[path]].ts):',
+          body: 'NEXUS AI GATEWAY pairs a separated Demo Mode (browser localStorage) with persistent authenticated accounts powered by Express + Node SQLite (server.ts) or Cloudflare Workers + D1 (worker.ts / wrangler.toml):',
           items: [
             'Password Hashing: PBKDF2-SHA256 (100,000 iterations) with per-user 16-byte random salts and constant-time comparison.',
-            'Multi-Device Sessions: Server-persisted sessions in SQLite/D1 verified via HMAC-signed Bearer tokens and HttpOnly cookies, with per-device revocation.',
+            'Multi-Device Sessions: Server-persisted sessions in SQLite/D1 verified via HMAC-signed Bearer tokens and HttpOnly cookies, with Remember Me support and per-device revocation.',
             'Email Verification & Password Reset: Single-use 6-digit codes stored as SHA-256 hashes with expiry and brute-force rate limiting.',
-            'Owner Admin Governance: Strict server-side RBAC (role === admin) with first-run owner claim / ADMIN_BOOTSTRAP_SECRET and account suspension.',
+            'Owner Admin Governance: Strict server-side RBAC (role === admin) with first-run owner claim / ADMIN_BOOTSTRAP_SECRET, granular permissions, suspension, and authorized audit log inspection.',
           ],
         },
         {
@@ -722,6 +741,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       orgLabel: 'Company / Organization (Optional)',
       orgPlaceholder: 'e.g., NEXUS',
       passwordLabel: 'Password',
+      confirmPasswordLabel: 'Confirm Password',
+      confirmPasswordPlaceholder: 'Re-enter your password',
+      rememberMeLabel: 'Remember me for 30 days (secure session)',
       passwordHint: 'Minimum 8 characters including at least 1 letter and 1 digit.',
       newPasswordLabel: 'New Password',
       verificationCodeLabel: '6-Digit Verification Code',
@@ -740,6 +762,12 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       submitRegister: 'Create Personal Account',
       continueDemoBtn: 'Continue in Demo Mode (Testing Sandbox)',
       personalDashboardTitle: 'Personal Account Dashboard',
+      editProfileBtn: 'Edit Profile',
+      saveProfileBtn: 'Save Profile',
+      cancelEditBtn: 'Cancel',
+      profileSavedMsg: 'Personal profile updated successfully.',
+      recentPersonalActivityTitle: 'Recent Personal History',
+      recentPersonalActivityEmpty: 'No simulated actions recorded in your personal workspace yet.',
       accountIdLabel: 'Account ID',
       memberSinceLabel: 'Member Since',
       organizationLabel: 'Organization',
@@ -765,9 +793,18 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       adminSecretLabel: 'Admin Bootstrap Secret (Optional if first-run)',
       adminClaimBtn: 'Claim NEXUS Admin Role',
       adminPanelTitle: 'NEXUS Client Administration',
-      adminPanelSubtitle: 'Review registered client accounts, active sessions, and suspend or restore access.',
+      adminPanelSubtitle: 'Manage client accounts, roles, granular permissions, suspensions, and authorized audit logs.',
       adminSuspendBtn: 'Suspend',
       adminActivateBtn: 'Reactivate',
+      roleSelectLabel: 'Role',
+      permissionsLabel: 'Permissions',
+      permAgents: 'Agents',
+      permPolicies: 'Policies',
+      permSimulate: 'Simulator',
+      permApprovals: 'Approvals',
+      adminAuditLogsTitle: 'Authorized Client Activity Logs',
+      adminAuditLogsSubtitle: 'Latest deterministic policy evaluations across registered client workspaces.',
+      adminAuditLogsEmpty: 'No client activity logs recorded yet.',
       statusActive: 'Active',
       statusSuspended: 'Suspended',
       backendHealthTitle: 'Authentication Server Status',
@@ -776,15 +813,16 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       recheckBackendBtn: 'Recheck Connection',
       backendTitle: 'Backend & Persistent Database Architecture',
       backendBody:
-        'Accounts, sessions, rate limits, and isolated client workspaces run on SQLite/Cloudflare D1 with PBKDF2-SHA256 hashing, Bearer + HttpOnly session validation, and server-side RBAC.',
+        'Accounts, sessions, rate limits, and isolated client workspaces run on SQLite / Cloudflare D1 with PBKDF2-SHA256 hashing, Bearer + HttpOnly session validation, and server-side RBAC.',
       backendBullets: [
         'Persistent SQL Database: Stores users, active sessions, brute-force counters, and isolated per-user workspaces.',
-        'Cloudflare Pages + D1 Ready: Compatible with Express (server.ts) and Cloudflare Pages Functions (functions/api/[[path]].ts).',
+        'Cloudflare Workers + D1 Ready: Compatible with Express (server.ts) and Cloudflare Workers + D1 (worker.ts / wrangler.toml).',
         'Demo Mode Separation: Demo Mode operates strictly in browser localStorage and never accesses client database rows.',
       ],
       errFullName: 'Full name must be at least 2 characters.',
       errEmail: 'Please enter a valid email address.',
       errPassword: 'Password must be at least 8 characters and include at least 1 letter and 1 digit.',
+      errPasswordMismatch: 'Password confirmation does not match.',
       errCode: 'Please enter the 6-digit verification code.',
     },
   },
@@ -1135,12 +1173,12 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
         },
         {
           title: '3. Authentification et base de données persistante',
-          body: 'NEXUS AI GATEWAY sépare le Mode Démo (localStorage) des comptes clients persistants gérés par le serveur Express + SQLite (server.ts) ou Cloudflare Pages Functions + D1 (functions/api/[[path]].ts) :',
+          body: 'NEXUS AI GATEWAY sépare le Mode Démo (localStorage) des comptes clients persistants gérés par le serveur Express + SQLite (server.ts) ou Cloudflare Workers + D1 (worker.ts / wrangler.toml) :',
           items: [
             'Hachage des mots de passe : PBKDF2-SHA256 (100 000 itérations) avec sel aléatoire de 16 octets et comparaison à temps constant.',
-            'Sessions multi-appareils : Sessions persistées en base SQLite/D1, jetons signés HMAC + cookies HttpOnly et révocation par appareil.',
+            'Sessions multi-appareils : Sessions persistées en base SQLite/D1, jetons signés HMAC + cookies HttpOnly, option « Se souvenir de moi » et révocation par appareil.',
             'Vérification e-mail & réinitialisation : Codes à 6 chiffres à usage unique hachés en SHA-256 avec expiration et limitation anti-force brute.',
-            'Gouvernance Administrateur : Contrôle RBAC strict côté serveur (role === admin) permettant de consulter les clients et suspendre un compte.',
+            'Gouvernance Administrateur : Contrôle RBAC strict côté serveur (role === admin), rôles, permissions granulaires, suspension et journaux autorisés.',
           ],
         },
         {
@@ -1172,6 +1210,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       orgLabel: 'Entreprise / Organisation (Optionnel)',
       orgPlaceholder: 'ex. NEXUS',
       passwordLabel: 'Mot de passe',
+      confirmPasswordLabel: 'Confirmation du mot de passe',
+      confirmPasswordPlaceholder: 'Ressaisissez votre mot de passe',
+      rememberMeLabel: 'Se souvenir de moi pendant 30 jours (session sécurisée)',
       passwordHint: 'Minimum 8 caractères dont au moins 1 lettre et 1 chiffre.',
       newPasswordLabel: 'Nouveau mot de passe',
       verificationCodeLabel: 'Code de vérification (6 chiffres)',
@@ -1190,6 +1231,12 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       submitRegister: 'Créer mon compte personnel',
       continueDemoBtn: 'Continuer en Mode Démo (Bac à sable)',
       personalDashboardTitle: 'Tableau de bord du compte personnel',
+      editProfileBtn: 'Modifier mes informations',
+      saveProfileBtn: 'Enregistrer le profil',
+      cancelEditBtn: 'Annuler',
+      profileSavedMsg: 'Informations personnelles mises à jour.',
+      recentPersonalActivityTitle: 'Historique personnel récent',
+      recentPersonalActivityEmpty: 'Aucune action simulée enregistrée dans votre espace personnel pour le moment.',
       accountIdLabel: 'ID Compte',
       memberSinceLabel: 'Membre depuis',
       organizationLabel: 'Organisation',
@@ -1215,9 +1262,18 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       adminSecretLabel: 'Clé secrète administrateur (si configurée côté serveur)',
       adminClaimBtn: 'Activer le rôle Administrateur NEXUS',
       adminPanelTitle: 'Console d’administration des clients',
-      adminPanelSubtitle: 'Consultez les comptes inscrits, leur activité et suspendez ou réactivez un accès si nécessaire.',
+      adminPanelSubtitle: 'Gérez les comptes clients, rôles, permissions granulaires, suspensions et journaux autorisés.',
       adminSuspendBtn: 'Suspendre',
       adminActivateBtn: 'Réactiver',
+      roleSelectLabel: 'Rôle',
+      permissionsLabel: 'Permissions',
+      permAgents: 'Agents',
+      permPolicies: 'Politiques',
+      permSimulate: 'Simulateur',
+      permApprovals: 'Validations',
+      adminAuditLogsTitle: 'Journaux d’activité autorisés',
+      adminAuditLogsSubtitle: 'Dernières évaluations de politiques enregistrées sur les espaces clients.',
+      adminAuditLogsEmpty: 'Aucun journal d’activité client enregistré pour le moment.',
       statusActive: 'Actif',
       statusSuspended: 'Suspendu',
       backendHealthTitle: 'État du serveur d’authentification',
@@ -1229,12 +1285,13 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
         'Les comptes, sessions, limitations anti-force brute et espaces clients isolés reposent sur SQLite / Cloudflare D1 avec hachage PBKDF2-SHA256 et contrôle d’accès serveur.',
       backendBullets: [
         'Base SQL persistante : Stocke utilisateurs, sessions multi-appareils, blocages force-brute et espaces isolés par client.',
-        'Prêt pour Cloudflare Pages + D1 : Compatible avec Express (server.ts) et Cloudflare Pages Functions (functions/api/[[path]].ts).',
+        'Prêt pour Cloudflare Workers + D1 : Compatible avec Express (server.ts) et Cloudflare Workers + D1 (worker.ts / wrangler.toml).',
         'Séparation du Mode Démo : Le Mode Démo reste uniquement local (localStorage) sans toucher aux comptes clients.',
       ],
       errFullName: 'Le nom complet doit contenir au moins 2 caractères.',
       errEmail: 'Veuillez saisir une adresse e-mail valide.',
       errPassword: 'Le mot de passe doit contenir au moins 8 caractères dont 1 lettre et 1 chiffre.',
+      errPasswordMismatch: 'La confirmation du mot de passe ne correspond pas.',
       errCode: 'Veuillez saisir le code à 6 chiffres.',
     },
   },

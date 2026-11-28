@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNodeAuthService, parseCookies } from './server/authStore.ts';
 import { createTransactionalEmailHooks } from './server/emailService.ts';
-import type { UserStatus } from './src/types/nexus.ts';
+import type { UserPermissions, UserRole, UserStatus } from './src/types/nexus.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,15 +114,22 @@ function isHttpsRequest(req: express.Request): boolean {
   return Boolean(req.secure || (IS_PROD && process.env.APP_URL?.startsWith('https://')));
 }
 
-function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
+function setSessionCookie(
+  req: express.Request,
+  res: express.Response,
+  token: string,
+  maxAgeSeconds?: number
+): void {
   const secure = isHttpsRequest(req);
   const attrs = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    `Max-Age=${60 * 60 * 24 * 7}`,
   ];
+  if (typeof maxAgeSeconds === 'number') {
+    attrs.push(`Max-Age=${maxAgeSeconds}`);
+  }
   if (secure) {
     attrs.push('Secure', 'Partitioned');
   }
@@ -242,6 +249,8 @@ async function startServer() {
         email: String(body.email ?? ''),
         organization: String(body.organization ?? ''),
         password: String(body.password ?? ''),
+        confirmPassword:
+          body.confirmPassword !== undefined ? String(body.confirmPassword) : undefined,
       },
       { ipHint: extractIpHint(req) }
     );
@@ -279,7 +288,7 @@ async function startServer() {
       return;
     }
 
-    setSessionCookie(req, res, result.sessionToken);
+    setSessionCookie(req, res, result.sessionToken, 60 * 60 * 12);
     res.json({
       user: result.user,
       sessionToken: result.sessionToken,
@@ -309,10 +318,12 @@ async function startServer() {
 
   app.post('/api/auth/login', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const rememberMe = Boolean(body.rememberMe);
     const result = await service.authenticateUser(
       {
         email: String(body.email ?? ''),
         password: String(body.password ?? ''),
+        rememberMe,
       },
       {
         userAgent: extractUserAgent(req),
@@ -325,11 +336,17 @@ async function startServer() {
       return;
     }
 
-    setSessionCookie(req, res, result.sessionToken);
+    setSessionCookie(
+      req,
+      res,
+      result.sessionToken,
+      result.rememberMe ? result.ttlSeconds : undefined
+    );
     res.json({
       user: result.user,
       sessionToken: result.sessionToken,
       sessionId: result.sessionId,
+      rememberMe: result.rememberMe,
     });
   });
 
@@ -365,6 +382,8 @@ async function startServer() {
         email: String(body.email ?? ''),
         code: String(body.code ?? ''),
         newPassword: String(body.newPassword ?? ''),
+        confirmPassword:
+          body.confirmPassword !== undefined ? String(body.confirmPassword) : undefined,
       },
       { ipHint: extractIpHint(req) }
     );
@@ -389,6 +408,25 @@ async function startServer() {
       return;
     }
     res.json({ user: session.user, sessionId: session.sessionId });
+  });
+
+  app.patch('/api/auth/profile', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await service.updateOwnProfile(session.user.id, {
+      fullName: String(body.fullName ?? ''),
+      organization: String(body.organization ?? ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ user: result.user });
   });
 
   app.get('/api/auth/sessions', async (req, res) => {
@@ -519,6 +557,43 @@ async function startServer() {
       return;
     }
     res.json({ user: result.user });
+  });
+
+  app.patch('/api/admin/users/:userId/access', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await service.updateUserAccessByAdmin(session.user.id, req.params.userId, {
+      role: typeof body.role === 'string' ? (body.role as UserRole) : undefined,
+      permissions:
+        body.permissions && typeof body.permissions === 'object'
+          ? (body.permissions as Partial<UserPermissions>)
+          : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ user: result.user });
+  });
+
+  app.get('/api/admin/audit-logs', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await service.listAuthorizedAdminAuditLogs(session.user.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ logs: result.logs });
   });
 
   // Always return JSON for unknown /api routes rather than falling back to index.html

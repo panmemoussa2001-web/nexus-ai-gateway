@@ -18,12 +18,20 @@ export type UserRole = 'client' | 'admin';
 
 export type UserStatus = 'active' | 'suspended';
 
+export interface UserPermissions {
+  canManageAgents: boolean;
+  canEditPolicies: boolean;
+  canSimulate: boolean;
+  canReviewApprovals: boolean;
+}
+
 export interface AuthUser {
   id: string;
   fullName: string;
   email: string;
   organization: string;
   role: UserRole;
+  permissions: UserPermissions;
   status: UserStatus;
   emailVerified: boolean;
   createdAt: string;
@@ -44,6 +52,19 @@ export interface AdminUserSummary extends AuthUser {
   agentsCount: number;
   auditLogsCount: number;
   activeSessionsCount: number;
+}
+
+export interface AdminAuditEntry {
+  logId: string;
+  userId: string;
+  userFullName: string;
+  userEmail: string;
+  requestId: string;
+  agentName: string;
+  requestedAction: string;
+  decision: DecisionType;
+  triggeredRule: RuleId;
+  timestamp: string;
 }
 
 export interface AdminStatusInfo {
