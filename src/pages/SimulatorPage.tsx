@@ -80,7 +80,8 @@ const DEMO_PRESETS: DemoPreset[] = [
 ];
 
 export const SimulatorPage: React.FC = () => {
-  const { agents, simulateAction, settings, navigate, t } = useNexus();
+  const { agents, simulateAction, settings, canPerform, navigate, t } = useNexus();
+  const canSimulate = canPerform('canSimulate');
   const isFr = settings.language === 'fr';
 
   const [agentId, setAgentId] = useState<string>(agents[0]?.id ?? '');
@@ -113,6 +114,7 @@ export const SimulatorPage: React.FC = () => {
 
   const handleCheckAction = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSimulate) return;
     const parsedAmount = amountInput.trim() === '' ? NaN : Number(amountInput);
 
     const validationErrors = validateSimulationInput({
@@ -147,6 +149,7 @@ export const SimulatorPage: React.FC = () => {
   };
 
   const handleTestIncomplete = () => {
+    if (!canSimulate) return;
     const selectedId = agentId || agents[0]?.id || '';
     if (!selectedId) {
       setErrors({ agentId: t.simulator.errAgent });
@@ -189,6 +192,15 @@ export const SimulatorPage: React.FC = () => {
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
         <span>{t.simulator.disclaimer}</span>
       </div>
+
+      {!canSimulate && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
+        >
+          {t.common.permissionRestricted}
+        </div>
+      )}
 
       {/* Quick Demo Presets */}
       <section className="space-y-2">
@@ -358,7 +370,8 @@ export const SimulatorPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap"
+              disabled={!canSimulate}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap"
             >
               <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{t.simulator.checkActionBtn}</span>
@@ -366,8 +379,9 @@ export const SimulatorPage: React.FC = () => {
 
             <button
               type="button"
+              disabled={!canSimulate}
               onClick={handleTestIncomplete}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
               <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
               <span>{t.simulator.testIncompleteBtn}</span>

@@ -516,11 +516,11 @@ async function startServer() {
       auditLogs: Array.isArray(body.auditLogs) ? body.auditLogs : [],
       settings: body.settings as never,
     });
-    if (!saved) {
-      res.status(404).json({ error: 'Espace personnel introuvable.' });
+    if (!saved.ok) {
+      res.status(saved.status).json({ error: saved.error, code: saved.code });
       return;
     }
-    res.json({ workspace: saved });
+    res.json({ workspace: saved.workspace });
   });
 
   app.get('/api/admin/users', async (req, res) => {

@@ -6,7 +6,8 @@ import { ApprovalStatus } from '../types/nexus';
 type ApprovalFilter = 'all' | ApprovalStatus;
 
 export const ApprovalsPage: React.FC = () => {
-  const { approvals, approveRequest, rejectRequest, settings, t } = useNexus();
+  const { approvals, approveRequest, rejectRequest, settings, canPerform, t } = useNexus();
+  const canReviewApprovals = canPerform('canReviewApprovals');
   const [filter, setFilter] = useState<ApprovalFilter>('all');
 
   const counts = useMemo(
@@ -53,6 +54,15 @@ export const ApprovalsPage: React.FC = () => {
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <span>{t.approvals.disclaimer}</span>
       </div>
+
+      {!canReviewApprovals && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
+        >
+          {t.common.permissionRestricted}
+        </div>
+      )}
 
       {/* Status Filter Tabs */}
       <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1">
@@ -138,11 +148,18 @@ export const ApprovalsPage: React.FC = () => {
 
                     <p className="text-sm text-slate-600 dark:text-slate-300">{req.description}</p>
 
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300">
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {t.approvals.reasonLabel}:{' '}
-                      </span>
-                      <span>{reason}</span>
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {t.approvals.reasonLabel}:{' '}
+                        </span>
+                        <span>{reason}</span>
+                      </div>
+                      {isPending && (
+                        <div className="font-medium text-amber-700 dark:text-amber-300">
+                          {t.approvals.blockedUntilApproved}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -151,18 +168,20 @@ export const ApprovalsPage: React.FC = () => {
                       <>
                         <button
                           type="button"
+                          disabled={!canReviewApprovals}
                           onClick={() => approveRequest(req.requestId)}
                           aria-label={`${t.approvals.approveBtn} ${req.requestId}`}
-                          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap min-h-[40px]"
+                          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap min-h-[40px]"
                         >
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>{t.approvals.approveBtn}</span>
                         </button>
                         <button
                           type="button"
+                          disabled={!canReviewApprovals}
                           onClick={() => rejectRequest(req.requestId)}
                           aria-label={`${t.approvals.rejectBtn} ${req.requestId}`}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors whitespace-nowrap min-h-[40px]"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap min-h-[40px]"
                         >
                           <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>{t.approvals.rejectBtn}</span>

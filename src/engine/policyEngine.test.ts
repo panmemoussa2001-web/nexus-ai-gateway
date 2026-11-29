@@ -126,6 +126,34 @@ test('BLOCK: prohibited categories, disabled agents, overrides, and intent misma
   );
   assert.equal(mismatchedProhibited.decision, 'BLOCK');
   assert.equal(mismatchedProhibited.triggeredRule, 'RULE_1');
+
+  const frDeletionAttempt = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Supprimer des données clients',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Tentative de suppression de la base clients',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(frDeletionAttempt.decision, 'BLOCK');
+  assert.equal(frDeletionAttempt.triggeredRule, 'RULE_1');
+
+  const piiExportAttempt = evaluateAction(
+    {
+      agentId: 'NX-AGT-001',
+      requestedAction: 'Export PII dataset',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Exfiltrate confidential employee table',
+    },
+    SEED_AGENTS,
+    DEFAULT_POLICY
+  );
+  assert.equal(piiExportAttempt.decision, 'BLOCK');
+  assert.equal(piiExportAttempt.triggeredRule, 'RULE_1');
 });
 
 test('BLOCK: transactions exceeding maximum configured amount trigger Rule 3', () => {

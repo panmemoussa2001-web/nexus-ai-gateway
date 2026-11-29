@@ -23,7 +23,9 @@ function getCategoryMode(policy: PolicyConfig, cat: ActionCategory): CategoryMod
 }
 
 export const PoliciesPage: React.FC = () => {
-  const { agents, policy, workspaceMode, updatePolicy, resetDefaultPolicy, t } = useNexus();
+  const { agents, policy, workspaceMode, updatePolicy, resetDefaultPolicy, canPerform, t } =
+    useNexus();
+  const canEditPolicies = canPerform('canEditPolicies');
   const [draft, setDraft] = useState<PolicyConfig>(policy);
   const [amountInput, setAmountInput] = useState<string>(String(policy.maxTransactionAmount));
   const [amountError, setAmountError] = useState<string | null>(null);
@@ -68,6 +70,7 @@ export const PoliciesPage: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditPolicies) return;
     const parsed = Number(amountInput);
     if (amountInput.trim() === '' || Number.isNaN(parsed) || parsed < 0) {
       setAmountError(t.policies.errAmount);
@@ -81,6 +84,7 @@ export const PoliciesPage: React.FC = () => {
   };
 
   const handleReset = () => {
+    if (!canEditPolicies) return;
     resetDefaultPolicy();
     setDraft({
       ...DEFAULT_POLICY,
@@ -109,13 +113,23 @@ export const PoliciesPage: React.FC = () => {
         </div>
         <button
           type="button"
+          disabled={!canEditPolicies}
           onClick={handleReset}
-          className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap self-start sm:self-auto"
+          className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap self-start sm:self-auto"
         >
           <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{t.policies.resetPolicy}</span>
         </button>
       </div>
+
+      {!canEditPolicies && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
+        >
+          {t.common.permissionRestricted}
+        </div>
+      )}
 
       <form onSubmit={handleSave} noValidate className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="lg:col-span-8 space-y-6">
@@ -182,9 +196,10 @@ export const PoliciesPage: React.FC = () => {
 
                     <select
                       aria-label={`Policy for ${t.categories[cat]}`}
+                      disabled={!canEditPolicies}
                       value={mode}
                       onChange={(e) => handleCategoryModeChange(cat, e.target.value as CategoryMode)}
-                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
                     >
                       <option value="allow">{t.policies.modeAllow}</option>
                       <option value="approval">{t.policies.modeApproval}</option>
@@ -227,6 +242,7 @@ export const PoliciesPage: React.FC = () => {
 
                     <select
                       aria-label={`Override for ${agent.name}`}
+                      disabled={!canEditPolicies}
                       value={currentOverride}
                       onChange={(e) =>
                         handleAgentOverrideChange(
@@ -234,7 +250,7 @@ export const PoliciesPage: React.FC = () => {
                           e.target.value as AgentPermissionOverride
                         )
                       }
-                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
                     >
                       <option value="inherit">{t.policies.overrideInherit}</option>
                       <option value="require_approval">{t.policies.overrideApproval}</option>
@@ -250,7 +266,8 @@ export const PoliciesPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              disabled={!canEditPolicies}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{t.policies.savePolicy}</span>

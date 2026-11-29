@@ -20,7 +20,7 @@ export const ACTION_CATEGORY_LIST: ActionCategory[] = [
 ];
 
 const PROHIBITED_INTENT_RE =
-  /\b(delete\s+(?:a\s+)?restricted|supprimer\s+un\s+fichier|purge\s+.*records|wipe\s+.*storage|drop\s+table|pii\s+vault|secret\s+keys?|credentials|confidential\s+(?:executive|records|data)|informations?\s+confidentielles?)\b/i;
+  /\b(delete\s+(?:a\s+)?(?:restricted|database|records|backup|production)|supprimer\s+(?:un\s+fichier|des\s+donn[eé]es|la\s+base)|purge\s+.*records|wipe\s+.*storage|drop\s+table|exfiltrat\w*|pii\s+vault|export\s+.*pii|secret\s+keys?|credentials|confidential\s+(?:executive|records|data)|(?:acc[eè]s|donn[eé]es|informations?)\s+confidentielles?)\b/i;
 
 const UNCLASSIFIED_WEBHOOK_RE =
   /\b(webhooks?|unclassified|non\s+classifi[eé]e?s?|unverified|non\s+v[eé]rifi[eé]e?s?|unknown\s+action|action\s+inconnue|ambiguous|ambigu[eë]?)\b/i;

@@ -248,7 +248,7 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
 
     // 6. Workspace data strictly isolated between Owner (A) and Client Beta (B)
     const wsOwner = (await service.getWorkspace(regOwner.user.id))!;
-    await service.saveWorkspace(regOwner.user.id, {
+    const savedOwnerRes = await service.saveWorkspace(regOwner.user.id, {
       ...wsOwner,
       agents: [
         {
@@ -258,6 +258,22 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
           category: 'Security & Compliance',
           status: 'enabled',
           createdAt: '2026-11-27T10:00:00.000Z',
+        },
+      ],
+      approvals: [
+        {
+          requestId: 'NX-REQ-002',
+          agentId: 'NX-AGT-001',
+          agentName: 'Owner Confidential Agent',
+          requestedAction: 'Request simulated transfer',
+          category: 'financial_transaction',
+          amount: 1200,
+          description: 'Pending vendor simulation',
+          reasonEn: 'Approval required',
+          reasonFr: 'Validation requise',
+          triggeredRule: 'RULE_2',
+          createdAt: '2026-11-28T10:05:00.000Z',
+          status: 'pending',
         },
       ],
       auditLogs: [
@@ -279,6 +295,14 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
         },
       ],
     });
+    assert.equal(savedOwnerRes.ok, true);
+
+    const ownerSqlRecords = await service.getRelationalGovernanceRecords(regOwner.user.id);
+    assert.equal(ownerSqlRecords.hasPolicyRow, true);
+    assert.equal(ownerSqlRecords.agentsCount, 1);
+    assert.equal(ownerSqlRecords.approvalsCount, 1);
+    assert.equal(ownerSqlRecords.auditLogsCount, 1);
+
     const wsBeta = (await service.getWorkspace(regClientB.user.id))!;
     assert.equal(wsBeta.agents.length, 0);
 
@@ -323,6 +347,30 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
       assert.equal(permRes.user.permissions.canEditPolicies, false);
       assert.equal(permRes.user.permissions.canManageAgents, true);
     }
+
+    // Client Beta cannot mutate policies once canEditPolicies=false, but can still save personal settings
+    const deniedPolicySave = await service.saveWorkspace(regClientB.user.id, {
+      ...wsBeta,
+      policy: {
+        ...wsBeta.policy,
+        maxTransactionAmount: 99000,
+      },
+    });
+    assert.equal(deniedPolicySave.ok, false);
+    if (!deniedPolicySave.ok) {
+      assert.equal(deniedPolicySave.status, 403);
+      assert.equal(deniedPolicySave.code, 'PERMISSION_DENIED');
+    }
+
+    const allowedSettingsSave = await service.saveWorkspace(regClientB.user.id, {
+      ...wsBeta,
+      settings: {
+        ...wsBeta.settings,
+        language: 'en',
+        theme: 'light',
+      },
+    });
+    assert.equal(allowedSettingsSave.ok, true);
 
     const selfDemote = await service.updateUserAccessByAdmin(regOwner.user.id, regOwner.user.id, {
       role: 'client',

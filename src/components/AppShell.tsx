@@ -28,7 +28,8 @@ interface NavItem {
 }
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentPage, navigate, approvals, settings, user, workspaceMode, t } = useNexus();
+  const { currentPage, navigate, approvals, settings, user, workspaceMode, workspaceSyncError, t } =
+    useNexus();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const pendingCount = approvals.filter((a) => a.status === 'pending').length;
@@ -297,12 +298,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {currentPage !== 'simulator' && (
               <button
                 type="button"
                 onClick={() => handleSelectPage('simulator')}
-                className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 sm:gap-2 rounded-md bg-blue-600 px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
               >
                 <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{t.common.openSimulator}</span>
@@ -379,6 +380,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Workspace Content */}
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
+          {workspaceSyncError && workspaceMode === 'account' && (
+            <div
+              role="alert"
+              className="mb-5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
+            >
+              {workspaceSyncError}
+            </div>
+          )}
           {children}
         </main>
       </div>

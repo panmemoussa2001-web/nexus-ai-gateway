@@ -66,6 +66,7 @@ export interface TranslationPack {
     demoNoticeShort: string;
     demoModeLabel: string;
     accountModeLabel: string;
+    permissionRestricted: string;
   };
   categories: Record<ActionCategory, string>;
   rules: Record<RuleId, { title: string; summary: string }>;
@@ -204,6 +205,7 @@ export interface TranslationPack {
     filterRejected: string;
     emptyTitle: string;
     emptyBody: string;
+    blockedUntilApproved: string;
   };
   audit: {
     title: string;
@@ -427,6 +429,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       demoNoticeShort: 'Demo Mode (Local Sandbox)',
       demoModeLabel: 'Demo Mode',
       accountModeLabel: 'Personal Account',
+      permissionRestricted: 'Action restricted: your account administrator has disabled this permission.',
     },
     categories: {
       read_reporting: 'Read & Reporting',
@@ -511,11 +514,11 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       founderProfileBtn: 'View Founder Profile',
       prototypeTitle: 'Demonstration Scope & Architecture Notice',
       prototypeBody:
-        'User accounts use local Express authentication (scrypt password hashing + signed HttpOnly session cookies) with isolated per-user server storage, while Demo Mode uses browser localStorage. It does not claim certified cybersecurity protection or production financial integrations.',
+        'User accounts use Express / Cloudflare Workers authentication (PBKDF2-SHA256 password hashing + HMAC-signed HttpOnly session cookies) backed by SQLite / Cloudflare D1 with isolated per-user workspaces, while Demo Mode uses browser localStorage. It does not claim certified cybersecurity protection or live financial integrations.',
       prototypeBullets: [
         'All policy decisions are computed deterministically without relying on AI guesswork.',
         'No real bank accounts, payment processors, email gateways, or external AI agents are connected.',
-        'A live enterprise production deployment would require a managed cloud database (PostgreSQL / Firestore), HTTPS TLS enforcement, and independent security audits.',
+        'Production cloud deployment requires binding your Cloudflare D1 database ID, setting SESSION_SECRET, and running independent security audits.',
       ],
       footerMission:
         'NEXUS · NEXUS AI GATEWAY — Founded by Adama Watt, Founder & CEO.',
@@ -638,6 +641,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       filterRejected: 'Rejected',
       emptyTitle: 'No approval requests',
       emptyBody: 'Simulate an email, within-limit payment, or unclassified webhook in the Action Simulator to generate a pending request.',
+      blockedUntilApproved: 'Execution blocked — awaiting explicit human approval',
     },
     audit: {
       title: 'Audit Logs',
@@ -896,6 +900,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       demoNoticeShort: 'Mode Démo (Bac à sable local)',
       demoModeLabel: 'Mode Démo',
       accountModeLabel: 'Compte Personnel',
+      permissionRestricted: 'Action restreinte : votre administrateur a désactivé cette permission sur votre compte.',
     },
     categories: {
       read_reporting: 'Lecture & Rapports',
@@ -980,11 +985,11 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       founderProfileBtn: 'Voir le profil du fondateur',
       prototypeTitle: 'Périmètre de démonstration & Architecture',
       prototypeBody:
-        'Les comptes utilisateurs utilisent une authentification Express locale (hachage scrypt + cookies signés HttpOnly) avec stockage isolé par utilisateur, tandis que le Mode Démo utilise localStorage.',
+        'Les comptes utilisateurs reposent sur l’authentification Express / Cloudflare Workers (hachage PBKDF2-SHA256 + cookies signés HttpOnly) et une base SQLite / Cloudflare D1 avec espaces isolés par client, tandis que le Mode Démo utilise localStorage.',
       prototypeBullets: [
         'Toutes les décisions sont calculées de manière déterministe sans dépendre d’opinions IA.',
         'Aucun compte bancaire réel, processeur de paiement, serveur d’e-mails ou agent externe n’est connecté.',
-        'Un déploiement en production exigerait une base de données cloud managée (PostgreSQL / Firestore), HTTPS strict et des audits indépendants.',
+        'Le déploiement cloud en production exige de lier votre database_id Cloudflare D1, configurer SESSION_SECRET et mener des audits de sécurité indépendants.',
       ],
       footerMission:
         'NEXUS · NEXUS AI GATEWAY — Fondé par Adama Watt, Fondateur & PDG.',
@@ -1107,6 +1112,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       filterRejected: 'Rejetées',
       emptyTitle: 'Aucune demande d’approbation',
       emptyBody: 'Simulez un e-mail, un paiement ou un webhook non classifié dans le Simulateur pour créer une demande en attente.',
+      blockedUntilApproved: 'Exécution bloquée — en attente de validation humaine explicite',
     },
     audit: {
       title: 'Journaux d’audit',

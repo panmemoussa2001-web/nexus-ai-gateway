@@ -381,8 +381,8 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       auditLogs: Array.isArray(body.auditLogs) ? body.auditLogs : [],
       settings: body.settings as never,
     });
-    if (!saved) return jsonResponse({ error: 'Espace personnel introuvable.' }, 404);
-    return jsonResponse({ workspace: saved });
+    if (!saved.ok) return jsonResponse({ error: saved.error, code: saved.code }, saved.status);
+    return jsonResponse({ workspace: saved.workspace });
   }
 
   if (pathname === '/api/admin/users' && request.method === 'GET') {

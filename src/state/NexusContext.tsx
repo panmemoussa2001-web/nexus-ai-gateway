@@ -140,11 +140,13 @@ interface NexusContextValue {
   auditLogs: AuditLogEntry[];
   settings: AppSettings;
   t: TranslationPack;
-  registerAgent: (input: { name: string; purpose: string; category: AgentCategory }) => DemoAgent;
+  canPerform: (permission: keyof UserPermissions) => boolean;
+  workspaceSyncError: string | null;
+  registerAgent: (input: { name: string; purpose: string; category: AgentCategory }) => DemoAgent | null;
   toggleAgentStatus: (agentId: string) => void;
   updatePolicy: (nextPolicy: PolicyConfig) => void;
   resetDefaultPolicy: () => void;
-  simulateAction: (input: SimulationInput) => EvaluationResult;
+  simulateAction: (input: SimulationInput) => EvaluationResult | null;
   approveRequest: (requestId: string) => void;
   rejectRequest: (requestId: string) => void;
   updateSettings: (nextSettings: Partial<AppSettings>) => void;
@@ -163,6 +165,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
   const [adminStatus, setAdminStatus] = useState<AdminStatusInfo | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('demo');
+  const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
 
   const skipNextAccountSyncRef = useRef(false);
 
@@ -279,9 +282,21 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       keepalive: true,
       body: JSON.stringify(accountState),
       lang: activeLanguage,
-    }).catch(() => {
-      // Non-fatal sync warning handled cleanly
-    });
+    })
+      .then((res) => {
+        if (!res.ok) {
+          setWorkspaceSyncError(res.error ?? null);
+        } else {
+          setWorkspaceSyncError(null);
+        }
+      })
+      .catch(() => {
+        setWorkspaceSyncError(
+          activeLanguage === 'fr'
+            ? 'Erreur réseau lors de la synchronisation de votre espace.'
+            : 'Network error while syncing your workspace.'
+        );
+      });
   }, [accountState, user, workspaceMode, activeLanguage]);
 
   const setActiveWorkspace = useCallback(
@@ -603,11 +618,21 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   };
 
+  const canPerform = useCallback(
+    (permission: keyof UserPermissions): boolean => {
+      if (workspaceMode !== 'account' || !user) return true;
+      if (user.role === 'admin') return true;
+      return user.permissions?.[permission] !== false;
+    },
+    [workspaceMode, user]
+  );
+
   const registerAgent = (input: {
     name: string;
     purpose: string;
     category: AgentCategory;
-  }): DemoAgent => {
+  }): DemoAgent | null => {
+    if (!canPerform('canManageAgents')) return null;
     const newAgent: DemoAgent = {
       id: generateAgentId(activeWorkspace.agents.map((a) => a.id)),
       name: input.name.trim(),
@@ -631,6 +656,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const toggleAgentStatus = (agentId: string) => {
+    if (!canPerform('canManageAgents')) return;
     setActiveWorkspace((prev) => ({
       ...prev,
       agents: prev.agents.map((a) =>
@@ -642,14 +668,17 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updatePolicy = (nextPolicy: PolicyConfig) => {
+    if (!canPerform('canEditPolicies')) return;
     setActiveWorkspace((prev) => ({ ...prev, policy: nextPolicy }));
   };
 
   const resetDefaultPolicy = () => {
+    if (!canPerform('canEditPolicies')) return;
     setActiveWorkspace((prev) => ({ ...prev, policy: DEFAULT_POLICY }));
   };
 
-  const simulateAction = (input: SimulationInput): EvaluationResult => {
+  const simulateAction = (input: SimulationInput): EvaluationResult | null => {
+    if (!canPerform('canSimulate')) return null;
     const nextSeq = getNextRequestSequence(activeWorkspace.auditLogs.map((l) => l.requestId));
     const requestId = generateRequestId(nextSeq);
     const result = evaluateAction(input, activeWorkspace.agents, activeWorkspace.policy, {
@@ -707,6 +736,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const approveRequest = (requestId: string) => {
+    if (!canPerform('canReviewApprovals')) return;
     setActiveWorkspace((prev) => {
       const next = applyHumanDecision(prev.approvals, prev.auditLogs, requestId, 'approved');
       if (!next.changed) return prev;
@@ -719,6 +749,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const rejectRequest = (requestId: string) => {
+    if (!canPerform('canReviewApprovals')) return;
     setActiveWorkspace((prev) => {
       const next = applyHumanDecision(prev.approvals, prev.auditLogs, requestId, 'rejected');
       if (!next.changed) return prev;
@@ -784,6 +815,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs: activeWorkspace.auditLogs,
         settings: activeWorkspace.settings,
         t,
+        canPerform,
+        workspaceSyncError,
         registerAgent,
         toggleAgentStatus,
         updatePolicy,

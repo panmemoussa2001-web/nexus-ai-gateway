@@ -13,7 +13,8 @@ const AGENT_CATEGORIES: AgentCategory[] = [
 ];
 
 export const AgentsPage: React.FC = () => {
-  const { agents, auditLogs, registerAgent, toggleAgentStatus, t } = useNexus();
+  const { agents, auditLogs, registerAgent, toggleAgentStatus, canPerform, t } = useNexus();
+  const canManageAgents = canPerform('canManageAgents');
 
   const [name, setName] = useState('');
   const [purpose, setPurpose] = useState('');
@@ -23,6 +24,7 @@ export const AgentsPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageAgents) return;
     const nextErrors: { name?: string; purpose?: string } = {};
     if (name.trim().length < 3) {
       nextErrors.name = t.agents.errName;
@@ -54,6 +56,15 @@ export const AgentsPage: React.FC = () => {
           {t.agents.subtitle}
         </p>
       </div>
+
+      {!canManageAgents && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
+        >
+          {t.common.permissionRestricted}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Registration Form */}
@@ -139,7 +150,8 @@ export const AgentsPage: React.FC = () => {
 
             <button
               type="submit"
-              className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              disabled={!canManageAgents}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{t.agents.registerBtn}</span>
@@ -201,9 +213,10 @@ export const AgentsPage: React.FC = () => {
                     <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
                       <button
                         type="button"
+                        disabled={!canManageAgents}
                         onClick={() => toggleAgentStatus(agent.id)}
                         aria-label={`${isEnabled ? t.agents.toggleDisable : t.agents.toggleEnable} ${agent.name}`}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] ${
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] disabled:opacity-50 disabled:cursor-not-allowed ${
                           isEnabled
                             ? 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                             : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'

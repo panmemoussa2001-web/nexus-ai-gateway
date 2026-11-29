@@ -620,6 +620,7 @@ export class NexusAuthService {
         emptyWs.updatedAt,
       ]
     );
+    await this.syncNormalizedGovernanceTables(userId, emptyWs);
 
     let delivery: MailDeliveryResult = { delivered: false, channel: 'preview' };
     if (this.options.emailHooks?.sendVerificationEmail) {
@@ -1145,6 +1146,128 @@ export class NexusAuthService {
     return { ok: true };
   }
 
+  private async syncNormalizedGovernanceTables(
+    userId: string,
+    workspace: UserWorkspaceData
+  ): Promise<void> {
+    await this.db.run(
+      `INSERT INTO security_policies (
+         user_id, max_transaction_amount, prohibited_categories_json,
+         approval_required_categories_json, allowed_categories_json, agent_permissions_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         max_transaction_amount = excluded.max_transaction_amount,
+         prohibited_categories_json = excluded.prohibited_categories_json,
+         approval_required_categories_json = excluded.approval_required_categories_json,
+         allowed_categories_json = excluded.allowed_categories_json,
+         agent_permissions_json = excluded.agent_permissions_json,
+         updated_at = excluded.updated_at`,
+      [
+        userId,
+        Number(workspace.policy.maxTransactionAmount ?? 5000),
+        JSON.stringify(workspace.policy.prohibitedCategories ?? []),
+        JSON.stringify(workspace.policy.approvalRequiredCategories ?? []),
+        JSON.stringify(workspace.policy.allowedCategories ?? []),
+        JSON.stringify(workspace.policy.agentPermissions ?? {}),
+        workspace.updatedAt,
+      ]
+    );
+
+    await this.db.run('DELETE FROM ai_agents WHERE user_id = ?', [userId]);
+    for (const agent of workspace.agents) {
+      await this.db.run(
+        `INSERT INTO ai_agents (user_id, id, name, purpose, category, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          agent.id,
+          agent.name,
+          agent.purpose,
+          agent.category,
+          agent.status === 'disabled' ? 'disabled' : 'enabled',
+          agent.createdAt,
+        ]
+      );
+    }
+
+    await this.db.run('DELETE FROM approval_requests WHERE user_id = ?', [userId]);
+    for (const reqItem of workspace.approvals) {
+      await this.db.run(
+        `INSERT INTO approval_requests (
+           user_id, request_id, agent_id, agent_name, requested_action, category,
+           amount, description, reason_en, reason_fr, triggered_rule, created_at, status, reviewed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          reqItem.requestId,
+          reqItem.agentId,
+          reqItem.agentName,
+          reqItem.requestedAction,
+          reqItem.category,
+          Number(reqItem.amount ?? 0),
+          reqItem.description,
+          reqItem.reasonEn,
+          reqItem.reasonFr,
+          reqItem.triggeredRule,
+          reqItem.createdAt,
+          reqItem.status,
+          reqItem.reviewedAt ?? null,
+        ]
+      );
+    }
+
+    await this.db.run('DELETE FROM audit_logs WHERE user_id = ?', [userId]);
+    for (const entry of workspace.auditLogs) {
+      await this.db.run(
+        `INSERT INTO audit_logs (
+           user_id, id, request_id, agent_id, agent_name, requested_action, category,
+           amount, decision, triggered_rule, rule_label, explanation_en, explanation_fr, timestamp, event_type
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          entry.id,
+          entry.requestId,
+          entry.agentId,
+          entry.agentName,
+          entry.requestedAction,
+          entry.category,
+          Number(entry.amount ?? 0),
+          entry.decision,
+          entry.triggeredRule,
+          entry.ruleLabel,
+          entry.explanationEn,
+          entry.explanationFr,
+          entry.timestamp,
+          entry.eventType,
+        ]
+      );
+    }
+  }
+
+  async getRelationalGovernanceRecords(userId: string): Promise<{
+    agentsCount: number;
+    hasPolicyRow: boolean;
+    approvalsCount: number;
+    auditLogsCount: number;
+  }> {
+    const [agentRow, policyRow, approvalRow, logRow] = await Promise.all([
+      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM ai_agents WHERE user_id = ?', [userId]),
+      this.db.get<{ user_id: string }>('SELECT user_id FROM security_policies WHERE user_id = ?', [
+        userId,
+      ]),
+      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM approval_requests WHERE user_id = ?', [
+        userId,
+      ]),
+      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM audit_logs WHERE user_id = ?', [userId]),
+    ]);
+    return {
+      agentsCount: Number(agentRow?.cnt ?? 0),
+      hasPolicyRow: Boolean(policyRow),
+      approvalsCount: Number(approvalRow?.cnt ?? 0),
+      auditLogsCount: Number(logRow?.cnt ?? 0),
+    };
+  }
+
   async getWorkspace(userId: string): Promise<UserWorkspaceData | null> {
     const userExists = await this.db.get<{ id: string }>('SELECT id FROM users WHERE id = ?', [userId]);
     if (!userExists) return null;
@@ -1165,6 +1288,7 @@ export class NexusAuthService {
           empty.updatedAt,
         ]
       );
+      await this.syncNormalizedGovernanceTables(userId, empty);
       return empty;
     }
 
@@ -1182,9 +1306,16 @@ export class NexusAuthService {
   async saveWorkspace(
     userId: string,
     nextData: Omit<UserWorkspaceData, 'updatedAt'>
-  ): Promise<UserWorkspaceData | null> {
-    const userExists = await this.db.get<{ id: string }>('SELECT id FROM users WHERE id = ?', [userId]);
-    if (!userExists) return null;
+  ): Promise<{ ok: true; workspace: UserWorkspaceData } | ServiceError> {
+    const userRow = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
+    if (!userRow) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'WORKSPACE_NOT_FOUND',
+        error: 'Espace personnel introuvable.',
+      };
+    }
 
     const fallback = createEmptyPersonalWorkspace();
     const saved: UserWorkspaceData = {
@@ -1195,6 +1326,66 @@ export class NexusAuthService {
       settings: nextData.settings ?? fallback.settings,
       updatedAt: new Date().toISOString(),
     };
+
+    if (userRow.role !== 'admin') {
+      const perms = parsePermissions(userRow.permissions_json);
+      const prev = await this.getWorkspace(userId);
+      if (prev) {
+        if (!perms.canManageAgents && JSON.stringify(saved.agents) !== JSON.stringify(prev.agents)) {
+          return {
+            ok: false,
+            status: 403,
+            code: 'PERMISSION_DENIED',
+            error: 'Permission « Gestion des agents » désactivée par votre administrateur.',
+          };
+        }
+        const stripInherit = (p: PolicyConfig) => ({
+          maxTransactionAmount: p.maxTransactionAmount,
+          prohibitedCategories: p.prohibitedCategories,
+          approvalRequiredCategories: p.approvalRequiredCategories,
+          allowedCategories: p.allowedCategories,
+          agentPermissions: Object.fromEntries(
+            Object.entries(p.agentPermissions ?? {}).filter(([, val]) => val !== 'inherit')
+          ),
+        });
+        if (
+          !perms.canEditPolicies &&
+          JSON.stringify(stripInherit(saved.policy)) !== JSON.stringify(stripInherit(prev.policy))
+        ) {
+          return {
+            ok: false,
+            status: 403,
+            code: 'PERMISSION_DENIED',
+            error: 'Permission « Politiques de sécurité » désactivée par votre administrateur.',
+          };
+        }
+        const newSimAdded =
+          saved.auditLogs.filter((l) => l.eventType === 'simulation').length >
+          prev.auditLogs.filter((l) => l.eventType === 'simulation').length;
+        if (!perms.canSimulate && newSimAdded) {
+          return {
+            ok: false,
+            status: 403,
+            code: 'PERMISSION_DENIED',
+            error: 'Permission « Simulateur d’actions » désactivée par votre administrateur.',
+          };
+        }
+        const approvalChanged =
+          JSON.stringify(saved.approvals.map((a) => ({ id: a.requestId, status: a.status }))) !==
+          JSON.stringify(prev.approvals.map((a) => ({ id: a.requestId, status: a.status })));
+        const humanReviewAdded =
+          saved.auditLogs.filter((l) => l.eventType !== 'simulation').length >
+          prev.auditLogs.filter((l) => l.eventType !== 'simulation').length;
+        if (!perms.canReviewApprovals && (humanReviewAdded || (approvalChanged && !newSimAdded))) {
+          return {
+            ok: false,
+            status: 403,
+            code: 'PERMISSION_DENIED',
+            error: 'Permission « Validations humaines » désactivée par votre administrateur.',
+          };
+        }
+      }
+    }
 
     await this.db.run(
       `INSERT INTO workspaces (user_id, agents_json, policy_json, approvals_json, audit_logs_json, settings_json, updated_at)
@@ -1217,7 +1408,8 @@ export class NexusAuthService {
       ]
     );
 
-    return saved;
+    await this.syncNormalizedGovernanceTables(userId, saved);
+    return { ok: true, workspace: saved };
   }
 
   async getAdminStatus(): Promise<AdminStatusInfo> {
