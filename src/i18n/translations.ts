@@ -17,6 +17,8 @@ export interface TranslationPack {
   nav: {
     landing: string;
     dashboard: string;
+    subscriptions: string;
+    billing: string;
     agents: string;
     policies: string;
     simulator: string;
@@ -356,6 +358,61 @@ export interface TranslationPack {
     errPasswordMismatch: string;
     errCode: string;
   };
+  saas: {
+    plansTitle: string;
+    plansSubtitle: string;
+    starterBadge: string;
+    proBadge: string;
+    recommendedLabel: string;
+    perMonth: string;
+    includedFreeAgent: string;
+    noIncludedAgents: string;
+    extraAgentRate: string;
+    calculatorTitle: string;
+    calculatorLabel: string;
+    calculatorTotal: string;
+    selectPlanBtn: string;
+    upgradeToProBtn: string;
+    currentPlanBtn: string;
+    wavePayBtn: string;
+    waveVerifyBtn: string;
+    waveConfigNeededTitle: string;
+    waveConfigNeededBody: string;
+    wavePendingNotice: string;
+    billingTitle: string;
+    billingSubtitle: string;
+    noSubscriptionTitle: string;
+    noSubscriptionBody: string;
+    renewBtn: string;
+    changePlanBtn: string;
+    createAgentBtn: string;
+    expiringSoonWarning: string;
+    expiredSuspendedWarning: string;
+    paymentsTitle: string;
+    invoicesTitle: string;
+    invoiceNumber: string;
+    orderReference: string;
+    amountFcfa: string;
+    planLabel: string;
+    expiryDate: string;
+    quotaLabel: string;
+    monthlyRate: string;
+    includedTag: string;
+    extraTag: string;
+    pendingPaymentTag: string;
+    suspendedUnpaidTag: string;
+    editAgentBtn: string;
+    deleteAgentBtn: string;
+    quotaLimitTitle: string;
+    confirmExtraAgentBtn: string;
+    adminRevenueLabel: string;
+    adminClientsLabel: string;
+    adminActiveSubsLabel: string;
+    adminExpiredSubsLabel: string;
+    adminAgentsLabel: string;
+    adminConfirmedPayLabel: string;
+    adminInspectBtn: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Language, TranslationPack> = {
@@ -380,6 +437,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
     nav: {
       landing: 'Overview',
       dashboard: 'Dashboard',
+      subscriptions: 'Plans & Pricing',
+      billing: 'Billing & Invoices',
       agents: 'AI Agents',
       policies: 'Security Policies',
       simulator: 'Action Simulator',
@@ -829,6 +888,67 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       errPasswordMismatch: 'Password confirmation does not match.',
       errCode: 'Please enter the 6-digit verification code.',
     },
+    saas: {
+      plansTitle: 'Commercial Subscriptions (FCFA)',
+      plansSubtitle:
+        'Simple monthly plans billed in FCFA via Wave, Orange Money, or PayPal.',
+      starterBadge: 'STARTER',
+      proBadge: 'PRO',
+      recommendedLabel: '1 Agent Included Free',
+      perMonth: '/ month',
+      includedFreeAgent: '1 AI agent included free',
+      noIncludedAgents: '0 AI agents included',
+      extraAgentRate: '+2,000 FCFA / month per extra agent',
+      calculatorTitle: 'Monthly FCFA Cost Estimator',
+      calculatorLabel: 'Desired active AI agents',
+      calculatorTotal: 'Estimated monthly total',
+      selectPlanBtn: 'Subscribe',
+      upgradeToProBtn: 'Upgrade to PRO',
+      currentPlanBtn: 'Current Active Plan',
+      wavePayBtn: 'Proceed to Payment',
+      waveVerifyBtn: 'Verify Payment Status',
+      waveConfigNeededTitle: 'Payment Provider Setup Required',
+      waveConfigNeededBody:
+        'Official provider credentials (Wave Business, Orange Money Senegal API v1, or PayPal Business) are not configured on this server yet. Unconfigured methods display "Setup required" and remain disabled — no payment is simulated.',
+      wavePendingNotice:
+        'Pending confirmation: payment will only activate your subscription or extra agent after server-verified confirmation or signed webhook.',
+      billingTitle: 'Subscription & Billing Center',
+      billingSubtitle:
+        'Manage your active plan, renewal date, payment transactions, and itemized FCFA invoices.',
+      noSubscriptionTitle: 'No Active SaaS Subscription',
+      noSubscriptionBody:
+        'Choose the STARTER (5,000 FCFA/mo) or PRO (10,000 FCFA/mo with 1 free agent) plan to activate commercial AI agent governance.',
+      renewBtn: 'Renew Subscription',
+      changePlanBtn: 'Change Plan',
+      createAgentBtn: 'Create AI Agent',
+      expiringSoonWarning: 'Your subscription expires soon. Renew to avoid agent suspension.',
+      expiredSuspendedWarning:
+        'Your subscription has expired. Paid AI agents are suspended while all your configuration and audit logs remain preserved.',
+      paymentsTitle: 'Payment Transactions History',
+      invoicesTitle: 'Invoices',
+      invoiceNumber: 'Invoice #',
+      orderReference: 'Reference',
+      amountFcfa: 'Amount (FCFA)',
+      planLabel: 'Plan',
+      expiryDate: 'Expires on',
+      quotaLabel: 'Agents Quota',
+      monthlyRate: 'Monthly Total',
+      includedTag: 'Included',
+      extraTag: 'Extra Slot',
+      pendingPaymentTag: 'Pending Payment',
+      suspendedUnpaidTag: 'Suspended (Unpaid)',
+      editAgentBtn: 'Edit',
+      deleteAgentBtn: 'Delete',
+      quotaLimitTitle: 'Agent Quota Reached — Confirm Additional Charge',
+      confirmExtraAgentBtn: 'Confirm & Proceed to Payment',
+      adminRevenueLabel: 'Confirmed Revenue (FCFA)',
+      adminClientsLabel: 'Registered Clients',
+      adminActiveSubsLabel: 'Active Subscriptions',
+      adminExpiredSubsLabel: 'Expired Subscriptions',
+      adminAgentsLabel: 'Agents Created',
+      adminConfirmedPayLabel: 'Confirmed Payments',
+      adminInspectBtn: 'Inspect',
+    },
   },
   fr: {
     tagline: 'Confiance. Contrôle. Intelligence.',
@@ -851,6 +971,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
     nav: {
       landing: 'Accueil',
       dashboard: 'Tableau de bord',
+      subscriptions: 'Abonnements & Tarifs',
+      billing: 'Facturation & Paiements',
       agents: 'Agents IA',
       policies: 'Politiques de sécurité',
       simulator: 'Simulateur d’actions',
@@ -1300,5 +1422,68 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       errPasswordMismatch: 'La confirmation du mot de passe ne correspond pas.',
       errCode: 'Veuillez saisir le code à 6 chiffres.',
     },
+    saas: {
+      plansTitle: 'Abonnements commerciaux (FCFA)',
+      plansSubtitle:
+        'Des formules mensuelles transparentes en FCFA payables par Wave, Orange Money ou PayPal.',
+      starterBadge: 'STARTER',
+      proBadge: 'PRO',
+      recommendedLabel: '1 agent inclus gratuit',
+      perMonth: '/ mois',
+      includedFreeAgent: '1 agent IA inclus gratuitement',
+      noIncludedAgents: '0 agent IA inclus',
+      extraAgentRate: '+2 000 FCFA / mois par agent supplémentaire',
+      calculatorTitle: 'Simulateur de coût mensuel (FCFA)',
+      calculatorLabel: 'Nombre d’agents IA souhaités',
+      calculatorTotal: 'Total mensuel estimé',
+      selectPlanBtn: 'Souscrire maintenant',
+      upgradeToProBtn: 'Passer au plan PRO',
+      currentPlanBtn: 'Plan actuel actif',
+      wavePayBtn: 'Finaliser le paiement',
+      waveVerifyBtn: 'Vérifier le paiement',
+      waveConfigNeededTitle: 'Configuration requise des prestataires',
+      waveConfigNeededBody:
+        'Aucun prestataire officiel (Wave Business, Orange Money Sénégal API v1 ou PayPal Business) n’est encore configuré côté serveur. Les moyens non configurés affichent « Configuration requise » et restent désactivés : aucun paiement n’est simulé.',
+      wavePendingNotice:
+        'En attente : votre abonnement ou agent supplémentaire ne sera activé qu’après confirmation vérifiée par l’API ou le webhook signé du prestataire.',
+      billingTitle: 'Abonnement, Facturation & Paiements',
+      billingSubtitle:
+        'Suivez votre formule active, la date d’expiration, vos transactions multicanales et vos factures détaillées en FCFA.',
+      noSubscriptionTitle: 'Aucun abonnement SaaS actif',
+      noSubscriptionBody:
+        'Choisissez STARTER (5 000 FCFA/mois) ou PRO (10 000 FCFA/mois avec 1 agent inclus) pour activer vos agents IA.',
+      renewBtn: 'Renouveler l’abonnement',
+      changePlanBtn: 'Changer de plan',
+      createAgentBtn: 'Créer un agent IA',
+      expiringSoonWarning:
+        'Votre abonnement arrive bientôt à expiration. Renouvelez votre abonnement pour éviter la suspension de vos agents.',
+      expiredSuspendedWarning:
+        'Votre abonnement est expiré : vos agents payants sont suspendus mais toutes vos données, règles et journaux restent conservés.',
+      paymentsTitle: 'Historique des paiements',
+      invoicesTitle: 'Historique des factures',
+      invoiceNumber: 'N° Facture',
+      orderReference: 'Référence',
+      amountFcfa: 'Montant (FCFA)',
+      planLabel: 'Plan',
+      expiryDate: 'Expire le',
+      quotaLabel: 'Quota agents',
+      monthlyRate: 'Tarif mensuel',
+      includedTag: 'Inclus',
+      extraTag: 'Supplémentaire',
+      pendingPaymentTag: 'Paiement en attente',
+      suspendedUnpaidTag: 'Suspendu (Impayé)',
+      editAgentBtn: 'Modifier',
+      deleteAgentBtn: 'Supprimer',
+      quotaLimitTitle: 'Limite du plan atteinte — Confirmation tarifaire requise',
+      confirmExtraAgentBtn: 'Confirmer et procéder au paiement',
+      adminRevenueLabel: 'Revenus confirmés (FCFA)',
+      adminClientsLabel: 'Clients inscrits',
+      adminActiveSubsLabel: 'Abonnements actifs',
+      adminExpiredSubsLabel: 'Abonnements expirés',
+      adminAgentsLabel: 'Agents créés',
+      adminConfirmedPayLabel: 'Paiements confirmés',
+      adminInspectBtn: 'Inspecter',
+    },
   },
 };
+

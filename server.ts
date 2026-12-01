@@ -4,9 +4,24 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createNodeAuthService, parseCookies } from './server/authStore.ts';
+import { createNodeAuthService, parseCookies, readPaymentEnvFromProcess } from './server/authStore.ts';
 import { createTransactionalEmailHooks } from './server/emailService.ts';
-import type { UserPermissions, UserRole, UserStatus } from './src/types/nexus.ts';
+import { getMultiProviderReadiness } from './shared/paymentProviders.ts';
+import { getWaveReadiness } from './shared/waveService.ts';
+import type {
+  AgentCategory,
+  AgentRulesConfig,
+  PaymentMethodCode,
+  PaymentProviderCode,
+  PlanCode,
+  UserPermissions,
+  UserRole,
+  UserStatus,
+} from './src/types/nexus.ts';
+
+interface RequestWithRawBody extends express.Request {
+  rawBody?: string;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,7 +62,9 @@ const hasResendKey = Boolean(process.env.RESEND_API_KEY?.trim());
 const allowPreviewCodes =
   process.env.ALLOW_DEV_MAIL_PREVIEW === 'true' || (!IS_PROD && !hasResendKey);
 
-const { service } = createNodeAuthService({
+const paymentEnv = readPaymentEnvFromProcess();
+
+const { service, saasService } = createNodeAuthService({
   dbFilePath: dbPath,
   sessionSecret: SESSION_SECRET,
   adminBootstrapSecret: process.env.ADMIN_BOOTSTRAP_SECRET,
@@ -56,6 +73,10 @@ const { service } = createNodeAuthService({
     resendApiKey: process.env.RESEND_API_KEY,
     mailFrom: process.env.MAIL_FROM,
   }),
+  saasOptions: {
+    waveEnv: paymentEnv,
+    paymentEnv,
+  },
 });
 
 function buildAllowedOrigins(): Set<string> {
@@ -181,7 +202,23 @@ function extractUserAgent(req: express.Request): string | undefined {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as RequestWithRawBody).rawBody = buf.toString('utf8');
+      },
+    })
+  );
+  app.use(
+    express.urlencoded({
+      extended: false,
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as RequestWithRawBody).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   // Strict CORS + Security Headers for /api/*
   app.use('/api', (req, res, next) => {
@@ -207,14 +244,15 @@ async function startServer() {
       return;
     }
 
-    // CSRF protection for cookie-authenticated mutations
+    // CSRF protection for cookie-authenticated mutations (exempt signed payment provider webhooks)
+    const isWebhookRoute = /^\/payments\/(wave|orange_money|paypal)\/webhook$/.test(req.path);
     const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
     const usesBearer =
       typeof req.headers.authorization === 'string' &&
       req.headers.authorization.startsWith('Bearer ');
     const hasCookie = Boolean(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
 
-    if (isMutation && hasCookie && !usesBearer) {
+    if (isMutation && !isWebhookRoute && hasCookie && !usesBearer) {
       const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
       const validOrigin = !origin || isOriginAllowed(origin, req);
       if (!hasCustomHeader && !validOrigin) {
@@ -229,13 +267,19 @@ async function startServer() {
     next();
   });
 
-  app.get('/api/health', async (_req, res) => {
+  app.get('/api/health', async (req, res) => {
     const adminStatus = await service.getAdminStatus();
+    const multiProviderReadiness = getMultiProviderReadiness(
+      paymentEnv,
+      `${req.protocol || 'http'}://${req.get('host') || `localhost:${PORT}`}`
+    );
     res.json({
       ok: true,
       service: 'NEXUS AI GATEWAY Auth Backend',
       database: 'sqlite',
       emailProvider: hasResendKey ? 'resend' : 'preview',
+      waveConfigured: getWaveReadiness(paymentEnv).configured,
+      anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
       timestamp: new Date().toISOString(),
     });
@@ -556,6 +600,12 @@ async function startServer() {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
     }
+    await saasService.logAdminAction(
+      session.user.id,
+      'USER_STATUS_UPDATE',
+      req.params.userId,
+      `Statut client ${result.user.email} -> ${nextStatus}`
+    );
     res.json({ user: result.user });
   });
 
@@ -578,6 +628,12 @@ async function startServer() {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
     }
+    await saasService.logAdminAction(
+      session.user.id,
+      'USER_ACCESS_UPDATE',
+      req.params.userId,
+      `Accès client ${result.user.email} mis à jour (rôle: ${result.user.role})`
+    );
     res.json({ user: result.user });
   });
 
@@ -596,6 +652,324 @@ async function startServer() {
     res.json({ logs: result.logs });
   });
 
+  // ==================== SAAS PLANS, BILLING, WAVE & CLIENT AGENTS ====================
+
+  const resolveRequestOrigin = (req: express.Request): string => {
+    const fwdProto = typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+      : req.protocol || 'http';
+    const fwdHost = typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : req.get('host') || `localhost:${PORT}`;
+    return `${fwdProto}://${fwdHost}`;
+  };
+
+  app.get('/api/plans', async (req, res) => {
+    const plans = await saasService.listPlans(false);
+    const origin = resolveRequestOrigin(req);
+    res.json({
+      plans,
+      waveReadiness: getWaveReadiness(paymentEnv, origin),
+      multiProviderReadiness: getMultiProviderReadiness(paymentEnv, origin),
+    });
+  });
+
+  app.get('/api/payments/readiness', (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    res.json({
+      waveReadiness: getWaveReadiness(paymentEnv, origin),
+      multiProviderReadiness: getMultiProviderReadiness(paymentEnv, origin),
+    });
+  });
+
+  app.get('/api/billing/overview', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const overview = await saasService.getBillingOverview(session.user.id, resolveRequestOrigin(req));
+    res.json({ overview });
+  });
+
+  const handleCheckoutRequest: express.RequestHandler = async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.createCheckoutOrder(session.user.id, {
+      kind: String(body.kind ?? 'subscription') as 'subscription' | 'upgrade' | 'renewal' | 'extra_agent',
+      planCode: typeof body.planCode === 'string' ? (body.planCode as PlanCode) : undefined,
+      paymentMethod:
+        typeof body.paymentMethod === 'string'
+          ? (body.paymentMethod as PaymentMethodCode)
+          : undefined,
+      preferredProvider:
+        typeof body.preferredProvider === 'string'
+          ? (body.preferredProvider as PaymentProviderCode)
+          : undefined,
+      extraAgentsCount:
+        typeof body.extraAgentsCount === 'number'
+          ? body.extraAgentsCount
+          : Number(body.extraAgentsCount ?? 0),
+      agentDraft:
+        body.agentDraft && typeof body.agentDraft === 'object'
+          ? (body.agentDraft as {
+              name: string;
+              description: string;
+              category: AgentCategory;
+              rules?: Partial<AgentRulesConfig>;
+            })
+          : undefined,
+      originUrl: resolveRequestOrigin(req),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code, ...(result.details ?? {}) });
+      return;
+    }
+    res.status(201).json(result);
+  };
+
+  app.post('/api/billing/checkout', handleCheckoutRequest);
+  app.post('/api/payments/checkout', handleCheckoutRequest);
+
+  const handleVerifyPaymentRequest: express.RequestHandler = async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await saasService.verifyPaymentStatus(session.user.id, req.params.paymentId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json(result);
+  };
+
+  app.post('/api/billing/payments/:paymentId/verify', handleVerifyPaymentRequest);
+  app.post('/api/payments/:paymentId/verify', handleVerifyPaymentRequest);
+
+  app.get('/api/billing/invoices/:invoiceId', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await saasService.getInvoiceForUser(session.user.id, req.params.invoiceId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ invoice: result.invoice });
+  });
+
+  app.post('/api/payments/:provider/webhook', async (req, res) => {
+    const providerParam = String(req.params.provider || '').toLowerCase();
+    if (!['wave', 'orange_money', 'paypal'].includes(providerParam)) {
+      res.status(404).json({ error: 'Prestataire de paiement inconnu.', code: 'UNKNOWN_PROVIDER' });
+      return;
+    }
+    const rawBody = (req as RequestWithRawBody).rawBody ?? JSON.stringify(req.body ?? {});
+    const headers: Record<string, string | undefined> = {
+      'wave-signature':
+        typeof req.headers['wave-signature'] === 'string' ? req.headers['wave-signature'] : undefined,
+      'paypal-auth-algo':
+        typeof req.headers['paypal-auth-algo'] === 'string' ? req.headers['paypal-auth-algo'] : undefined,
+      'paypal-cert-url':
+        typeof req.headers['paypal-cert-url'] === 'string' ? req.headers['paypal-cert-url'] : undefined,
+      'paypal-transmission-id':
+        typeof req.headers['paypal-transmission-id'] === 'string'
+          ? req.headers['paypal-transmission-id']
+          : undefined,
+      'paypal-transmission-sig':
+        typeof req.headers['paypal-transmission-sig'] === 'string'
+          ? req.headers['paypal-transmission-sig']
+          : undefined,
+      'paypal-transmission-time':
+        typeof req.headers['paypal-transmission-time'] === 'string'
+          ? req.headers['paypal-transmission-time']
+          : undefined,
+      'content-type':
+        typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined,
+    };
+    const result = await saasService.handleProviderWebhook(
+      providerParam as PaymentProviderCode,
+      rawBody,
+      headers
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({
+      received: true,
+      duplicate: Boolean(result.duplicate),
+      status: result.status,
+      ...(result.payment ? { payment: result.payment } : {}),
+    });
+  });
+
+  app.get('/api/client/agents', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const agents = await saasService.listClientAgents(session.user.id);
+    res.json({ agents });
+  });
+
+  app.post('/api/client/agents', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.createClientAgent(session.user.id, {
+      name: String(body.name ?? ''),
+      description: String(body.description ?? ''),
+      category: String(body.category ?? 'Operations') as AgentCategory,
+      rules:
+        body.rules && typeof body.rules === 'object'
+          ? (body.rules as Partial<AgentRulesConfig>)
+          : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code, ...(result.details ?? {}) });
+      return;
+    }
+    res.status(201).json({ agent: result.agent });
+  });
+
+  app.patch('/api/client/agents/:agentId', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.updateClientAgent(session.user.id, req.params.agentId, {
+      name: typeof body.name === 'string' ? body.name : undefined,
+      description: typeof body.description === 'string' ? body.description : undefined,
+      category: typeof body.category === 'string' ? (body.category as AgentCategory) : undefined,
+      status: body.status === 'active' || body.status === 'suspended' ? body.status : undefined,
+      rules:
+        body.rules && typeof body.rules === 'object'
+          ? (body.rules as Partial<AgentRulesConfig>)
+          : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ agent: result.agent });
+  });
+
+  app.delete('/api/client/agents/:agentId', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await saasService.deleteClientAgent(session.user.id, req.params.agentId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/saas-overview', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await saasService.getAdminSaasOverview(session.user.id, resolveRequestOrigin(req));
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ overview: result.overview });
+  });
+
+  app.get('/api/admin/users/:userId/details', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const result = await saasService.getAdminClientDetails(session.user.id, req.params.userId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ details: result.details });
+  });
+
+  app.patch('/api/admin/plans/:planCode', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.updatePlanByAdmin(
+      session.user.id,
+      req.params.planCode as PlanCode,
+      {
+        monthlyPriceFcfa:
+          typeof body.monthlyPriceFcfa === 'number' ? body.monthlyPriceFcfa : undefined,
+        includedAgents: typeof body.includedAgents === 'number' ? body.includedAgents : undefined,
+        extraAgentPriceFcfa:
+          typeof body.extraAgentPriceFcfa === 'number' ? body.extraAgentPriceFcfa : undefined,
+        descriptionFr: typeof body.descriptionFr === 'string' ? body.descriptionFr : undefined,
+        descriptionEn: typeof body.descriptionEn === 'string' ? body.descriptionEn : undefined,
+        isActive: typeof body.isActive === 'boolean' ? body.isActive : undefined,
+      }
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ plan: result.plan });
+  });
+
+  app.post('/api/admin/payments/:paymentId/refund', async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.refundPaymentByAdmin(
+      session.user.id,
+      req.params.paymentId,
+      typeof body.reason === 'string' ? body.reason : undefined
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ payment: result.payment });
+  });
+
   // Always return JSON for unknown /api routes rather than falling back to index.html
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Route API introuvable.', code: 'NOT_FOUND' });
@@ -605,6 +979,52 @@ async function startServer() {
   const disableHmr = process.env.DISABLE_HMR === 'true';
 
   if (!IS_PROD) {
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.type('application/javascript').send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+    data: {},
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
+
     const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
       createViteServer({
         server: {

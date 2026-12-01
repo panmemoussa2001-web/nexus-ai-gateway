@@ -3,6 +3,7 @@ import { ArrowRight, Info, Sparkles, UserCheck } from 'lucide-react';
 import { DailyActivityChart, DecisionDistributionChart } from '../components/Charts';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { computeDailyActivity, computeDashboardMetrics } from '../engine/analytics';
+import { formatFcfa } from '../../shared/billing';
 import { useNexus } from '../state/NexusContext';
 
 export const DashboardPage: React.FC = () => {
@@ -14,6 +15,7 @@ export const DashboardPage: React.FC = () => {
     user,
     workspaceMode,
     switchMode,
+    billingOverview,
     loadStarterTemplatesInAccount,
     navigate,
     t,
@@ -108,6 +110,57 @@ export const DashboardPage: React.FC = () => {
           </div>
         ))}
       </section>
+
+      {/* Account Mode SaaS Subscription Strip */}
+      {isAccount && billingOverview && (
+        <section
+          aria-label="Subscription Status"
+          className={`rounded-lg border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            !billingOverview.subscription || billingOverview.subscription.status === 'expired'
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+              : billingOverview.expiringSoon
+                ? 'border-amber-500/30 bg-amber-500/5 text-amber-800 dark:text-amber-200'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <span className="font-semibold">
+              {billingOverview.subscription
+                ? `${billingOverview.subscription.planCode} (${billingOverview.subscription.status.toUpperCase()})`
+                : t.saas.noSubscriptionTitle}
+            </span>
+            {billingOverview.subscription ? (
+              <span className="ml-2">
+                · {formatFcfa(billingOverview.currentMonthlyFcfa)} {t.saas.perMonth} ·{' '}
+                {billingOverview.activeAgentsCount}/{billingOverview.totalAllowedAgents} agents
+                {billingOverview.subscription.status === 'expired'
+                  ? ` — ${t.saas.expiredSuspendedWarning}`
+                  : billingOverview.expiringSoon
+                    ? ` — ${t.saas.expiringSoonWarning}`
+                    : ''}
+              </span>
+            ) : (
+              <span className="ml-2">{t.saas.noSubscriptionBody}</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('subscriptions')}
+              className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition-colors"
+            >
+              {t.nav.subscriptions}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {t.nav.billing}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Clean Personal Workspace Empty State Banner when newly registered */}
       {isAccount && metrics.totalRequests === 0 && metrics.registeredAgents === 0 && (

@@ -36,6 +36,8 @@ export interface BackendHealthStatus {
   service?: string;
   database?: string;
   emailProvider?: string;
+  waveConfigured?: boolean;
+  anyPaymentProviderConfigured?: boolean;
   hasAdmin?: boolean;
   error?: string;
   targetUrl: string;
@@ -149,6 +151,8 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     service?: string;
     database?: string;
     emailProvider?: string;
+    waveConfigured?: boolean;
+    anyPaymentProviderConfigured?: boolean;
     hasAdmin?: boolean;
   }>('/api/health', { method: 'GET', lang });
 
@@ -165,6 +169,8 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     service: res.data.service,
     database: res.data.database,
     emailProvider: res.data.emailProvider,
+    waveConfigured: res.data.waveConfigured,
+    anyPaymentProviderConfigured: res.data.anyPaymentProviderConfigured,
     hasAdmin: res.data.hasAdmin,
     targetUrl,
   };

@@ -24,12 +24,20 @@ import { useNexus } from '../state/NexusContext';
 import type {
   ActiveSessionInfo,
   AdminAuditEntry,
+  AdminClientDetails,
+  AdminSaasOverview,
   AdminUserSummary,
+  BillingPlan,
+  PlanCode,
   UserPermissions,
   UserRole,
 } from '../types/nexus';
+import { formatFcfa } from '../../shared/billing';
+import { formatPaymentMethodLabel, formatProviderLabel } from '../components/PaymentMethodSelector';
+import { WaveConfigBanner } from '../components/WaveConfigBanner';
 
 type AuthView = 'login' | 'register' | 'verify' | 'forgot';
+type AdminTabId = 'clients' | 'payments' | 'invoices' | 'plans' | 'logs';
 
 export const AccountPage: React.FC = () => {
   const {
@@ -54,14 +62,21 @@ export const AccountPage: React.FC = () => {
     setUserAccountStatus,
     updateUserAccess,
     listAdminAuditLogs,
+    billingOverview,
+    getAdminSaasOverview,
+    getAdminClientDetails,
+    updatePlanByAdmin,
+    refundPaymentByAdmin,
     loadStarterTemplatesInAccount,
     agents,
     approvals,
     auditLogs,
     policy,
+    settings,
     navigate,
     t,
   } = useNexus();
+  const language = settings.language;
 
   const [view, setView] = useState<AuthView>('login');
   const [fullName, setFullName] = useState('');
@@ -90,6 +105,23 @@ export const AccountPage: React.FC = () => {
   const [adminSecretInput, setAdminSecretInput] = useState('');
   const [adminUsers, setAdminUsers] = useState<AdminUserSummary[]>([]);
   const [adminAuditLogs, setAdminAuditLogs] = useState<AdminAuditEntry[]>([]);
+  const [adminSaasOverview, setAdminSaasOverview] = useState<AdminSaasOverview | null>(null);
+  const [adminTab, setAdminTab] = useState<AdminTabId>('clients');
+  const [inspectedClient, setInspectedClient] = useState<AdminClientDetails | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [planDrafts, setPlanDrafts] = useState<
+    Record<
+      string,
+      {
+        monthlyPriceFcfa: string;
+        includedAgents: string;
+        extraAgentPriceFcfa: string;
+      }
+    >
+  >({});
+  const [planSaveNotice, setPlanSaveNotice] = useState<string | null>(null);
+  const [refundBusyId, setRefundBusyId] = useState<string | null>(null);
+  const [refundNotice, setRefundNotice] = useState<string | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
 
@@ -112,7 +144,11 @@ export const AccountPage: React.FC = () => {
     if (!user || user.role !== 'admin') return;
     setAdminLoading(true);
     setAdminError(null);
-    const [usersRes, logsRes] = await Promise.all([listAdminUsers(), listAdminAuditLogs()]);
+    const [usersRes, logsRes, saasRes] = await Promise.all([
+      listAdminUsers(),
+      listAdminAuditLogs(),
+      getAdminSaasOverview(),
+    ]);
     setAdminLoading(false);
     if (!usersRes.ok) {
       setAdminError(usersRes.error ?? 'Impossible de charger les comptes clients.');
@@ -122,7 +158,22 @@ export const AccountPage: React.FC = () => {
     if (logsRes.ok && logsRes.logs) {
       setAdminAuditLogs(logsRes.logs);
     }
-  }, [user, listAdminUsers, listAdminAuditLogs]);
+    if (saasRes.ok && saasRes.overview) {
+      setAdminSaasOverview(saasRes.overview);
+      const nextDrafts: Record<
+        string,
+        { monthlyPriceFcfa: string; includedAgents: string; extraAgentPriceFcfa: string }
+      > = {};
+      for (const p of saasRes.overview.plans) {
+        nextDrafts[p.code] = {
+          monthlyPriceFcfa: String(p.monthlyPriceFcfa),
+          includedAgents: String(p.includedAgents),
+          extraAgentPriceFcfa: String(p.extraAgentPriceFcfa),
+        };
+      }
+      setPlanDrafts(nextDrafts);
+    }
+  }, [user, listAdminUsers, listAdminAuditLogs, getAdminSaasOverview]);
 
   useEffect(() => {
     if (user) {
@@ -137,6 +188,8 @@ export const AccountPage: React.FC = () => {
       setSessions([]);
       setAdminUsers([]);
       setAdminAuditLogs([]);
+      setAdminSaasOverview(null);
+      setInspectedClient(null);
       setEditingProfile(false);
     }
   }, [user, loadSessionsList, loadAdminDirectory]);
@@ -385,6 +438,73 @@ export const AccountPage: React.FC = () => {
   const handleSeedAccount = () => {
     loadStarterTemplatesInAccount();
     setSeededNotice(true);
+  };
+
+  const handleInspectClient = async (userId: string) => {
+    setInspectLoading(true);
+    setAdminError(null);
+    const res = await getAdminClientDetails(userId);
+    setInspectLoading(false);
+    if (!res.ok || !res.details) {
+      setAdminError(res.error ?? 'Impossible d’inspecter ce client.');
+      return;
+    }
+    setInspectedClient(res.details);
+  };
+
+  const handleSavePlanConfig = async (plan: BillingPlan) => {
+    const draft = planDrafts[plan.code];
+    if (!draft) return;
+    setAdminError(null);
+    setPlanSaveNotice(null);
+    const monthly = Number(draft.monthlyPriceFcfa);
+    const included = Number(draft.includedAgents);
+    const extra = Number(draft.extraAgentPriceFcfa);
+    if (!Number.isFinite(monthly) || monthly < 0 || !Number.isFinite(extra) || extra < 0 || !Number.isFinite(included) || included < 0) {
+      setAdminError(language === 'fr' ? 'Valeurs tarifaires FCFA invalides.' : 'Invalid FCFA pricing values.');
+      return;
+    }
+    const res = await updatePlanByAdmin(plan.code as PlanCode, {
+      monthlyPriceFcfa: Math.round(monthly),
+      includedAgents: Math.round(included),
+      extraAgentPriceFcfa: Math.round(extra),
+    });
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Impossible de mettre à jour le plan.');
+      return;
+    }
+    setPlanSaveNotice(
+      language === 'fr'
+        ? `Plan ${plan.code} mis à jour (${formatFcfa(monthly)} / mois).`
+        : `Plan ${plan.code} updated (${formatFcfa(monthly)} / mo).`
+    );
+    await loadAdminDirectory();
+  };
+
+  const handleRefundPayment = async (paymentId: string) => {
+    setAdminError(null);
+    setRefundNotice(null);
+    setRefundBusyId(paymentId);
+    const res = await refundPaymentByAdmin(
+      paymentId,
+      language === 'fr' ? 'Remboursement administrateur NEXUS' : 'NEXUS administrator refund'
+    );
+    setRefundBusyId(null);
+    if (!res.ok) {
+      setAdminError(
+        res.error ??
+          (language === 'fr'
+            ? 'Impossible de rembourser ce paiement.'
+            : 'Unable to refund this payment.')
+      );
+      return;
+    }
+    setRefundNotice(
+      language === 'fr'
+        ? 'Paiement remboursé avec succès. Abonnement et agents payants suspendus.'
+        : 'Payment refunded successfully. Subscription and paid agents suspended.'
+    );
+    await loadAdminDirectory();
   };
 
   return (
@@ -1105,6 +1225,46 @@ export const AccountPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Commercial SaaS Subscription Summary */}
+            <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 text-xs">
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {billingOverview?.subscription
+                    ? `${t.saas.planLabel}: ${billingOverview.subscription.planCode} (${billingOverview.subscription.status.toUpperCase()})`
+                    : t.saas.noSubscriptionTitle}
+                </div>
+                <div className="text-slate-600 dark:text-slate-400">
+                  {billingOverview?.subscription ? (
+                    <>
+                      <span>{formatFcfa(billingOverview.currentMonthlyFcfa)} {t.saas.perMonth}</span>
+                      <span> · {billingOverview.activeAgentsCount} / {billingOverview.totalAllowedAgents} agents</span>
+                      {billingOverview.subscription.currentPeriodEnd && (
+                        <span> · {t.saas.expiryDate} {billingOverview.subscription.currentPeriodEnd.slice(0, 10)}</span>
+                      )}
+                    </>
+                  ) : (
+                    t.saas.noSubscriptionBody
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('subscriptions')}
+                  className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition-colors"
+                >
+                  {t.nav.subscriptions}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('billing')}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  {t.nav.billing}
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 dark:border-slate-800 pt-5">
               <button
                 type="button"
@@ -1304,10 +1464,10 @@ export const AccountPage: React.FC = () => {
             </section>
           )}
 
-          {/* Admin Console (Visible & Functional strictly for Admin Role) */}
+          {/* Private Admin SaaS Console (Strictly role === 'admin') */}
           {user.role === 'admin' && (
-            <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-3">
+            <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400">
                     <Users className="h-4 w-4" aria-hidden="true" />
@@ -1323,7 +1483,7 @@ export const AccountPage: React.FC = () => {
                   onClick={() => {
                     void loadAdminDirectory();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 self-start sm:self-auto"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t.account.refreshSessionsBtn}</span>
@@ -1331,192 +1491,725 @@ export const AccountPage: React.FC = () => {
               </div>
 
               {adminError && (
-                <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-400">
+                <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-600 dark:text-rose-400">
                   {adminError}
                 </div>
               )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="py-2 pr-3">{t.account.fullNameLabel}</th>
-                      <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                      <th className="py-2 pr-3">{t.account.roleSelectLabel}</th>
-                      <th className="py-2 pr-3">{t.account.permissionsLabel}</th>
-                      <th className="py-2 pr-3">{t.common.status}</th>
-                      <th className="py-2 pr-3 text-right">{t.nav.agents}</th>
-                      <th className="py-2 pr-3 text-right">{t.account.sessionsTitle}</th>
-                      <th className="py-2 text-right">{t.common.action}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {adminUsers.map((client) => (
-                      <tr key={client.id}>
-                        <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                          {client.fullName}
-                        </td>
-                        <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {client.email}
-                        </td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap">
-                          {client.id === user.id ? (
-                            <span className="font-semibold text-blue-600 dark:text-blue-400">
-                              Admin
-                            </span>
-                          ) : (
-                            <select
-                              aria-label={`${t.account.roleSelectLabel} ${client.email}`}
-                              value={client.role}
-                              onChange={(e) => {
-                                void handleRoleChange(client, e.target.value as UserRole);
-                              }}
-                              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
-                            >
-                              <option value="client">Client</option>
-                              <option value="admin">Admin</option>
-                            </select>
-                          )}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <div className="flex flex-wrap gap-2">
-                            {(
-                              [
-                                ['canManageAgents', t.account.permAgents],
-                                ['canEditPolicies', t.account.permPolicies],
-                                ['canSimulate', t.account.permSimulate],
-                                ['canReviewApprovals', t.account.permApprovals],
-                              ] as Array<[keyof UserPermissions, string]>
-                            ).map(([permKey, label]) => (
-                              <label
-                                key={permKey}
-                                className="inline-flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
-                              >
-                                <input
-                                  type="checkbox"
-                                  disabled={client.role === 'admin'}
-                                  checked={Boolean(client.permissions?.[permKey])}
-                                  onChange={() => {
-                                    void handlePermissionToggle(client, permKey);
-                                  }}
-                                  className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
-                                />
-                                <span>{label}</span>
-                              </label>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap">
-                          <span
-                            className={`font-semibold ${
-                              client.status === 'active'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {client.status === 'active'
-                              ? t.account.statusActive
-                              : t.account.statusSuspended}
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                          {client.agentsCount}
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                          {client.activeSessionsCount}
-                        </td>
-                        <td className="py-2.5 text-right whitespace-nowrap">
-                          {client.id !== user.id && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void handleToggleClientStatus(client);
-                              }}
-                              className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
-                                client.status === 'active'
-                                  ? 'border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
-                                  : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
-                              }`}
-                            >
-                              {client.status === 'active'
-                                ? t.account.adminSuspendBtn
-                                : t.account.adminActivateBtn}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              {adminSaasOverview && !adminSaasOverview.multiProviderReadiness?.anyConfigured && (
+                <WaveConfigBanner
+                  readiness={adminSaasOverview.waveReadiness}
+                  multiReadiness={adminSaasOverview.multiProviderReadiness}
+                />
+              )}
+
+              {/* SaaS Commercial & Financial KPIs (Confirmed Payments Only) */}
+              {adminSaasOverview && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminClientsLabel}</div>
+                      <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                        {adminSaasOverview.metrics.totalClients}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminActiveSubsLabel}</div>
+                      <div className="mt-1 font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {adminSaasOverview.metrics.activeSubscriptions}
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        STARTER: {adminSaasOverview.metrics.starterSubscriptions} · PRO: {adminSaasOverview.metrics.proSubscriptions}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminExpiredSubsLabel}</div>
+                      <div className="mt-1 font-mono text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                        {adminSaasOverview.metrics.expiredSubscriptions}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminAgentsLabel}</div>
+                      <div className="mt-1 font-mono text-lg font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                        {adminSaasOverview.metrics.totalAgentsCreated}
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {language === 'fr' ? 'Actifs' : 'Active'}: {adminSaasOverview.metrics.activeAgentsCount}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminConfirmedPayLabel}</div>
+                      <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                        {adminSaasOverview.metrics.confirmedPaymentsCount}
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {language === 'fr' ? 'Att' : 'Pend'}: {adminSaasOverview.metrics.pendingPaymentsCount} ·{' '}
+                        {language === 'fr' ? 'Err' : 'Fail'}: {adminSaasOverview.metrics.failedPaymentsCount} ·{' '}
+                        {language === 'fr' ? 'Remb' : 'Ref'}: {adminSaasOverview.metrics.refundedPaymentsCount}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-300">{t.saas.adminRevenueLabel}</div>
+                      <div className="mt-1 font-mono text-base font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {formatFcfa(adminSaasOverview.metrics.confirmedRevenueFcfa)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Admin-Only Masked Receiving Account Status */}
+                  <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+                        <span>
+                          {language === 'fr'
+                            ? 'Compte de réception marchand privé (Admin uniquement)'
+                            : 'Private Merchant Receiving Account (Admin only)'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {language === 'fr'
+                          ? 'Numéro masqué côté serveur (secret MERCHANT_PAYOUT_PHONE). Code PIN jamais demandé ni stocké. Strictement invisible aux clients.'
+                          : 'Server-masked receiving number (MERCHANT_PAYOUT_PHONE secret). PIN never requested or stored. Strictly hidden from clients.'}
+                      </p>
+                    </div>
+                    <div className="font-mono text-xs font-semibold text-slate-900 dark:text-white shrink-0">
+                      {adminSaasOverview.adminPayoutSummary.payoutPhoneConfigured
+                        ? adminSaasOverview.adminPayoutSummary.maskedReceivingPhone
+                        : language === 'fr'
+                          ? 'Non configuré (MERCHANT_PAYOUT_PHONE)'
+                          : 'Not configured (MERCHANT_PAYOUT_PHONE)'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Admin Console Section Tabs */}
+              <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                {(
+                  [
+                    ['clients', language === 'fr' ? 'Clients & Permissions' : 'Clients & Access'],
+                    ['payments', language === 'fr' ? 'Paiements & Erreurs' : 'Payments & Errors'],
+                    ['invoices', language === 'fr' ? 'Factures' : 'Invoices'],
+                    ['plans', language === 'fr' ? 'Plans STARTER / PRO' : 'Plans STARTER / PRO'],
+                    ['logs', t.account.adminAuditLogsTitle],
+                  ] as Array<[AdminTabId, string]>
+                ).map(([tabId, label]) => (
+                  <button
+                    key={tabId}
+                    type="button"
+                    onClick={() => setAdminTab(tabId)}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      adminTab === tabId
+                        ? 'bg-blue-600 text-white'
+                        : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
 
-              {/* Authorized Admin Audit Log Inspection */}
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-3">
-                <div>
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-                    <FileText className="h-4 w-4 text-blue-500" aria-hidden="true" />
-                    <span>{t.account.adminAuditLogsTitle}</span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    {t.account.adminAuditLogsSubtitle}
-                  </p>
-                </div>
-
-                {adminAuditLogs.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {t.account.adminAuditLogsEmpty}
-                  </p>
-                ) : (
+              {adminTab === 'clients' && (
+                <div className="space-y-4">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                         <tr>
+                          <th className="py-2 pr-3">{t.account.fullNameLabel}</th>
                           <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                          <th className="py-2 pr-3">{t.common.requestId}</th>
-                          <th className="py-2 pr-3">{t.common.agent}</th>
-                          <th className="py-2 pr-3">{t.common.action}</th>
-                          <th className="py-2 pr-3">{t.common.decision}</th>
-                          <th className="py-2 text-right">{t.common.timestamp}</th>
+                          <th className="py-2 pr-3">{t.account.roleSelectLabel}</th>
+                          <th className="py-2 pr-3">{t.account.permissionsLabel}</th>
+                          <th className="py-2 pr-3">{t.common.status}</th>
+                          <th className="py-2 pr-3 text-right">{t.nav.agents}</th>
+                          <th className="py-2 pr-3 text-right">{t.account.sessionsTitle}</th>
+                          <th className="py-2 text-right">{t.common.action}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                        {adminAuditLogs.slice(0, 20).map((entry) => (
-                          <tr key={`${entry.userId}-${entry.logId}-${entry.requestId}`}>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                              {entry.userEmail}
+                        {adminUsers.map((client) => (
+                          <tr key={client.id}>
+                            <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                              {client.fullName}
                             </td>
-                            <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                              {entry.requestId}
+                            <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {client.email}
                             </td>
-                            <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                              {entry.agentName}
+                            <td className="py-2.5 pr-3 whitespace-nowrap">
+                              {client.id === user.id ? (
+                                <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                  Admin
+                                </span>
+                              ) : (
+                                <select
+                                  aria-label={`${t.account.roleSelectLabel} ${client.email}`}
+                                  value={client.role}
+                                  onChange={(e) => {
+                                    void handleRoleChange(client, e.target.value as UserRole);
+                                  }}
+                                  className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
+                                >
+                                  <option value="client">Client</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              )}
                             </td>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
-                              {entry.requestedAction}
+                            <td className="py-2.5 pr-3">
+                              <div className="flex flex-wrap gap-2">
+                                {(
+                                  [
+                                    ['canManageAgents', t.account.permAgents],
+                                    ['canEditPolicies', t.account.permPolicies],
+                                    ['canSimulate', t.account.permSimulate],
+                                    ['canReviewApprovals', t.account.permApprovals],
+                                  ] as Array<[keyof UserPermissions, string]>
+                                ).map(([permKey, label]) => (
+                                  <label
+                                    key={permKey}
+                                    className="inline-flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={client.role === 'admin'}
+                                      checked={Boolean(client.permissions?.[permKey])}
+                                      onChange={() => {
+                                        void handlePermissionToggle(client, permKey);
+                                      }}
+                                      className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                                    />
+                                    <span>{label}</span>
+                                  </label>
+                                ))}
+                              </div>
                             </td>
-                            <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                            <td className="py-2.5 pr-3 whitespace-nowrap">
                               <span
-                                className={
-                                  entry.decision === 'ALLOW'
+                                className={`font-semibold ${
+                                  client.status === 'active'
                                     ? 'text-emerald-600 dark:text-emerald-400'
-                                    : entry.decision === 'BLOCK'
-                                      ? 'text-rose-600 dark:text-rose-400'
-                                      : 'text-amber-600 dark:text-amber-400'
-                                }
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
                               >
-                                {entry.decision}
+                                {client.status === 'active'
+                                  ? t.account.statusActive
+                                  : t.account.statusSuspended}
                               </span>
                             </td>
-                            <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                              {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                              {client.agentsCount}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                              {client.activeSessionsCount}
+                            </td>
+                            <td className="py-2.5 text-right whitespace-nowrap space-x-1.5">
+                              <button
+                                type="button"
+                                disabled={inspectLoading}
+                                onClick={() => {
+                                  void handleInspectClient(client.id);
+                                }}
+                                className="rounded border border-blue-500/40 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                              >
+                                {t.saas.adminInspectBtn}
+                              </button>
+                              {client.id !== user.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleToggleClientStatus(client);
+                                  }}
+                                  className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                    client.status === 'active'
+                                      ? 'border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                                      : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                                  }`}
+                                >
+                                  {client.status === 'active'
+                                    ? t.account.adminSuspendBtn
+                                    : t.account.adminActivateBtn}
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
+
+                  {/* Admin Client Inspector Drawer Card */}
+                  {inspectedClient && (
+                    <div className="rounded-md border border-blue-500/40 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {inspectedClient.user.fullName}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 ml-2">
+                            {inspectedClient.user.email}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedClient(null)}
+                          className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                        >
+                          {t.agents.closePanel}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-3 space-y-1">
+                          <div className="font-semibold text-slate-700 dark:text-slate-200">
+                            {t.nav.subscriptions} ({inspectedClient.subscriptions.length})
+                          </div>
+                          {inspectedClient.subscriptions.length === 0 ? (
+                            <p className="text-slate-500 dark:text-slate-400">—</p>
+                          ) : (
+                            inspectedClient.subscriptions.slice(0, 3).map((sub) => (
+                              <div key={sub.id} className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                {sub.planCode} · {sub.status} · {formatFcfa(sub.monthlyPriceFcfa)}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-3 space-y-1">
+                          <div className="font-semibold text-slate-700 dark:text-slate-200">
+                            {t.nav.agents} ({inspectedClient.agents.length})
+                          </div>
+                          {inspectedClient.agents.length === 0 ? (
+                            <p className="text-slate-500 dark:text-slate-400">—</p>
+                          ) : (
+                            inspectedClient.agents.slice(0, 5).map((ag) => (
+                              <div key={ag.id} className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                {ag.name} ({ag.status} · {ag.billingState})
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-3 space-y-1">
+                          <div className="font-semibold text-slate-700 dark:text-slate-200">
+                            {language === 'fr' ? 'Paiements' : 'Payments'} ({inspectedClient.payments.length}) / {t.saas.invoicesTitle} ({inspectedClient.invoices.length})
+                          </div>
+                          {inspectedClient.payments.length === 0 ? (
+                            <p className="text-slate-500 dark:text-slate-400">—</p>
+                          ) : (
+                            inspectedClient.payments.slice(0, 4).map((p) => (
+                              <div key={p.id} className="font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                {p.orderReference} · {formatPaymentMethodLabel(p.paymentMethod)} · {formatFcfa(p.amountFcfa)} · {p.status}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {adminTab === 'payments' && adminSaasOverview && (
+                <div className="space-y-4">
+                  {refundNotice && (
+                    <div className="rounded border border-blue-500/40 bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
+                      {refundNotice}
+                    </div>
+                  )}
+
+                  {adminSaasOverview.paymentErrors.length > 0 && (
+                    <div className="rounded-md border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-700 dark:text-rose-300">
+                      <span className="font-semibold">
+                        {language === 'fr' ? 'Erreurs / expirations de paiement détectées :' : 'Payment errors / expirations detected:'}{' '}
+                        {adminSaasOverview.paymentErrors.length}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                        <tr>
+                          <th className="py-2 pr-3">{t.saas.orderReference}</th>
+                          <th className="py-2 pr-3">{t.account.emailLabel}</th>
+                          <th className="py-2 pr-3">{t.saas.planLabel}</th>
+                          <th className="py-2 pr-3">{language === 'fr' ? 'Moyen / Prestataire' : 'Method / Provider'}</th>
+                          <th className="py-2 pr-3 text-right">{t.saas.amountFcfa}</th>
+                          <th className="py-2 pr-3">{t.common.status}</th>
+                          <th className="py-2 pr-3">{language === 'fr' ? 'Erreur / Réf. remb.' : 'Failure / Refund Ref'}</th>
+                          <th className="py-2 pr-3 text-right">{t.common.timestamp}</th>
+                          <th className="py-2 text-right">{t.common.action}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {adminSaasOverview.payments.length === 0 ? (
+                          <tr>
+                            <td colSpan={9} className="py-4 text-center text-slate-500 dark:text-slate-400">
+                              {t.common.noResults}
+                            </td>
+                          </tr>
+                        ) : (
+                          adminSaasOverview.payments.map((p) => (
+                            <tr key={p.id}>
+                              <td className="py-2 pr-3 font-mono text-slate-900 dark:text-white whitespace-nowrap">
+                                {p.orderReference}
+                              </td>
+                              <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {p.userEmail || p.userId}
+                              </td>
+                              <td className="py-2 pr-3 whitespace-nowrap">
+                                {p.planCode} ({p.paymentKind})
+                              </td>
+                              <td className="py-2 pr-3 whitespace-nowrap">
+                                <span className="font-medium text-slate-900 dark:text-white">
+                                  {formatPaymentMethodLabel(p.paymentMethod)}
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {' '}
+                                  · {formatProviderLabel(p.provider)}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                {formatFcfa(p.amountFcfa)}
+                              </td>
+                              <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                                <span
+                                  className={
+                                    p.status === 'succeeded'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : p.status === 'pending'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : p.status === 'refunded'
+                                          ? 'text-blue-600 dark:text-blue-400'
+                                          : 'text-rose-600 dark:text-rose-400'
+                                  }
+                                >
+                                  {p.status}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-3 max-w-[200px] truncate">
+                                {p.failureReason ? (
+                                  <span className="text-rose-600 dark:text-rose-400">{p.failureReason}</span>
+                                ) : p.refundReference ? (
+                                  <span className="font-mono text-blue-600 dark:text-blue-400">{p.refundReference}</span>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {(p.paidAt || p.createdAt).slice(0, 16).replace('T', ' ')}
+                              </td>
+                              <td className="py-2 text-right whitespace-nowrap">
+                                {p.status === 'succeeded' ? (
+                                  <button
+                                    type="button"
+                                    disabled={refundBusyId === p.id}
+                                    onClick={() => {
+                                      void handleRefundPayment(p.id);
+                                    }}
+                                    className="rounded border border-rose-500/40 px-2 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50"
+                                  >
+                                    {refundBusyId === p.id
+                                      ? '...'
+                                      : language === 'fr'
+                                        ? 'Rembourser'
+                                        : 'Refund'}
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {adminTab === 'invoices' && adminSaasOverview && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="py-2 pr-3">{t.saas.invoiceNumber}</th>
+                        <th className="py-2 pr-3">{t.account.emailLabel}</th>
+                        <th className="py-2 pr-3">{t.saas.planLabel}</th>
+                        <th className="py-2 pr-3 text-right">{t.saas.amountFcfa}</th>
+                        <th className="py-2 pr-3">{t.common.status}</th>
+                        <th className="py-2 text-right">{t.common.timestamp}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {adminSaasOverview.invoices.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-4 text-center text-slate-500 dark:text-slate-400">
+                            {t.common.noResults}
+                          </td>
+                        </tr>
+                      ) : (
+                        adminSaasOverview.invoices.map((inv) => (
+                          <tr key={inv.id}>
+                            <td className="py-2 pr-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                              {inv.invoiceNumber}
+                            </td>
+                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {inv.userEmail || inv.userId}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              {inv.planCode} (+{inv.extraAgentsCount} extra)
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              {formatFcfa(inv.totalFcfa)}
+                            </td>
+                            <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                              <span
+                                className={
+                                  inv.status === 'paid'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : inv.status === 'pending'
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                }
+                              >
+                                {inv.status}
+                              </span>
+                            </td>
+                            <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {inv.issuedAt.slice(0, 16).replace('T', ' ')}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {adminTab === 'plans' && adminSaasOverview && (
+                <div className="space-y-4">
+                  {planSaveNotice && (
+                    <div className="rounded border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+                      {planSaveNotice}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {adminSaasOverview.plans.map((plan) => {
+                      const draft = planDrafts[plan.code] || {
+                        monthlyPriceFcfa: String(plan.monthlyPriceFcfa),
+                        includedAgents: String(plan.includedAgents),
+                        extraAgentPriceFcfa: String(plan.extraAgentPriceFcfa),
+                      };
+                      return (
+                        <div
+                          key={plan.code}
+                          className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                              {plan.name} ({plan.code})
+                            </span>
+                            <span className="font-mono text-blue-600 dark:text-blue-400">
+                              {formatFcfa(plan.monthlyPriceFcfa)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                {language === 'fr' ? 'Prix mensuel (FCFA)' : 'Monthly (FCFA)'}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={draft.monthlyPriceFcfa}
+                                onChange={(e) =>
+                                  setPlanDrafts((prev) => ({
+                                    ...prev,
+                                    [plan.code]: { ...draft, monthlyPriceFcfa: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                {language === 'fr' ? 'Agents inclus' : 'Included agents'}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={draft.includedAgents}
+                                onChange={(e) =>
+                                  setPlanDrafts((prev) => ({
+                                    ...prev,
+                                    [plan.code]: { ...draft, includedAgents: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                                {language === 'fr' ? 'Agent suppl. (FCFA)' : 'Extra agent (FCFA)'}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={draft.extraAgentPriceFcfa}
+                                onChange={(e) =>
+                                  setPlanDrafts((prev) => ({
+                                    ...prev,
+                                    [plan.code]: { ...draft, extraAgentPriceFcfa: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleSavePlanConfig(plan);
+                            }}
+                            className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                          >
+                            {t.common.save}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {adminTab === 'logs' && (
+                <div className="space-y-6">
+                  {adminSaasOverview && (
+                    <div className="space-y-3">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                          <ShieldAlert className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+                          <span>
+                            {language === 'fr'
+                              ? 'Journal des activités administratives'
+                              : 'Admin Activity Logs'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          {language === 'fr'
+                            ? 'Modifications tarifaires, changements de rôles, statuts comptes et remboursements.'
+                            : 'Pricing updates, role changes, account statuses, and payment refunds.'}
+                        </p>
+                      </div>
+
+                      {adminSaasOverview.adminActivityLogs.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {t.common.noResults}
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                              <tr>
+                                <th className="py-2 pr-3">{language === 'fr' ? 'Administrateur' : 'Admin'}</th>
+                                <th className="py-2 pr-3">{t.common.action}</th>
+                                <th className="py-2 pr-3">{language === 'fr' ? 'Cible' : 'Target'}</th>
+                                <th className="py-2 pr-3">{language === 'fr' ? 'Résumé' : 'Summary'}</th>
+                                <th className="py-2 text-right">{t.common.timestamp}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                              {adminSaasOverview.adminActivityLogs.slice(0, 20).map((act) => (
+                                <tr key={act.id}>
+                                  <td className="py-2 pr-3 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                    {act.adminEmail}
+                                  </td>
+                                  <td className="py-2 pr-3 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                                    {act.actionType}
+                                  </td>
+                                  <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                    {act.targetId || '—'}
+                                  </td>
+                                  <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
+                                    {act.summary}
+                                  </td>
+                                  <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                    {act.createdAt.slice(0, 16).replace('T', ' ')}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                        <FileText className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                        <span>{t.account.adminAuditLogsTitle}</span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        {t.account.adminAuditLogsSubtitle}
+                      </p>
+                    </div>
+
+                    {adminAuditLogs.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {t.account.adminAuditLogsEmpty}
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                            <tr>
+                              <th className="py-2 pr-3">{t.account.emailLabel}</th>
+                              <th className="py-2 pr-3">{t.common.requestId}</th>
+                              <th className="py-2 pr-3">{t.common.agent}</th>
+                              <th className="py-2 pr-3">{t.common.action}</th>
+                              <th className="py-2 pr-3">{t.common.decision}</th>
+                              <th className="py-2 text-right">{t.common.timestamp}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {adminAuditLogs.slice(0, 20).map((entry) => (
+                              <tr key={`${entry.userId}-${entry.logId}-${entry.requestId}`}>
+                                <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                  {entry.userEmail}
+                                </td>
+                                <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {entry.requestId}
+                                </td>
+                                <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                                  {entry.agentName}
+                                </td>
+                                <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
+                                  {entry.requestedAction}
+                                </td>
+                                <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                                  <span
+                                    className={
+                                      entry.decision === 'ALLOW'
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : entry.decision === 'BLOCK'
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-amber-600 dark:text-amber-400'
+                                    }
+                                  >
+                                    {entry.decision}
+                                  </span>
+                                </td>
+                                <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </div>

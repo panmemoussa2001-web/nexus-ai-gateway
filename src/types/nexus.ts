@@ -1,6 +1,8 @@
 export type PageId =
   | 'landing'
   | 'dashboard'
+  | 'subscriptions'
+  | 'billing'
   | 'agents'
   | 'policies'
   | 'simulator'
@@ -194,3 +196,253 @@ export interface AppSettings {
   language: Language;
   theme: ThemeMode;
 }
+
+export type PlanCode = 'STARTER' | 'PRO';
+
+export type SubscriptionStatus = 'pending' | 'active' | 'expired' | 'cancelled' | 'past_due';
+
+export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'expired' | 'refunded';
+
+export type InvoiceStatus = 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
+
+export type ClientAgentStatus = 'active' | 'suspended' | 'pending_payment' | 'deleted';
+
+export type AgentBillingState =
+  | 'included'
+  | 'paid_extra'
+  | 'pending_payment'
+  | 'suspended_unpaid';
+
+export interface BillingPlan {
+  code: PlanCode;
+  name: string;
+  descriptionFr: string;
+  descriptionEn: string;
+  monthlyPriceFcfa: number;
+  includedAgents: number;
+  extraAgentPriceFcfa: number;
+  featuresFr: string[];
+  featuresEn: string[];
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface SubscriptionRecord {
+  id: string;
+  userId: string;
+  planCode: PlanCode;
+  status: SubscriptionStatus;
+  includedAgentsQuota: number;
+  extraAgentsQuota: number;
+  totalAllowedAgents: number;
+  monthlyPriceFcfa: number;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentRulesConfig {
+  override: AgentPermissionOverride;
+  note: string;
+}
+
+export interface SaasClientAgent {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  category: AgentCategory;
+  status: ClientAgentStatus;
+  isIncludedInPlan: boolean;
+  billingState: AgentBillingState;
+  rules: AgentRulesConfig;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InvoiceLineItem {
+  labelFr: string;
+  labelEn: string;
+  quantity: number;
+  unitFcfa: number;
+  totalFcfa: number;
+}
+
+export type PaymentMethodCode = 'wave' | 'orange_money' | 'paypal';
+
+export type PaymentProviderCode = 'wave' | 'orange_money' | 'paypal';
+
+export interface PaymentRecord {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  userFullName?: string;
+  subscriptionId: string | null;
+  orderReference: string;
+  paymentKind: 'subscription' | 'upgrade' | 'renewal' | 'extra_agent';
+  planCode: PlanCode;
+  extraAgentsDelta: number;
+  targetAgentId: string | null;
+  amountFcfa: number;
+  currency: 'XOF';
+  provider: PaymentProviderCode;
+  paymentMethod: PaymentMethodCode;
+  providerSessionId: string | null;
+  providerCaptureId?: string | null;
+  checkoutUrl: string | null;
+  status: PaymentStatus;
+  failureReason: string | null;
+  refundReference?: string | null;
+  refundedAt?: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  userId: string;
+  userEmail?: string;
+  userFullName?: string;
+  subscriptionId: string | null;
+  paymentId: string;
+  planCode: PlanCode;
+  planPriceFcfa: number;
+  extraAgentsCount: number;
+  extraAgentUnitFcfa: number;
+  extraAgentsTotalFcfa: number;
+  totalFcfa: number;
+  currency: 'XOF';
+  status: InvoiceStatus;
+  lineItems: InvoiceLineItem[];
+  issuedAt: string;
+  paidAt: string | null;
+}
+
+export interface WaveReadiness {
+  configured: boolean;
+  apiKeyPresent: boolean;
+  webhookSecretPresent: boolean;
+  appUrlPresent: boolean;
+  missingKeys: string[];
+  webhookUrl: string;
+}
+
+export interface PaymentProviderStatus {
+  provider: PaymentProviderCode;
+  name: string;
+  configured: boolean;
+  missingKeys: string[];
+  webhookUrl: string;
+  supportedMethods: PaymentMethodCode[];
+  enabledMethods: PaymentMethodCode[];
+  contractNoteFr: string;
+  contractNoteEn: string;
+}
+
+export interface PaymentMethodAvailability {
+  method: PaymentMethodCode;
+  labelFr: string;
+  labelEn: string;
+  category: 'mobile_money' | 'online_wallet';
+  enabled: boolean;
+  activeProvider: PaymentProviderCode | null;
+  availableProviders: PaymentProviderCode[];
+  supportedProviders: PaymentProviderCode[];
+  requirementNoteFr: string;
+  requirementNoteEn: string;
+}
+
+export interface MultiProviderReadiness {
+  anyConfigured: boolean;
+  merchantPayoutMode: 'direct_provider_settlement';
+  providers: Record<PaymentProviderCode, PaymentProviderStatus>;
+  methods: PaymentMethodAvailability[];
+}
+
+export interface BillingOverview {
+  subscription: SubscriptionRecord | null;
+  plan: BillingPlan | null;
+  plans: BillingPlan[];
+  agents: SaasClientAgent[];
+  activeAgentsCount: number;
+  suspendedAgentsCount: number;
+  pendingPaymentAgentsCount: number;
+  totalAllowedAgents: number;
+  remainingIncludedSlots: number;
+  currentMonthlyFcfa: number;
+  expiresInDays: number | null;
+  expiringSoon: boolean;
+  payments: PaymentRecord[];
+  invoices: InvoiceRecord[];
+  waveReadiness: WaveReadiness;
+  multiProviderReadiness: MultiProviderReadiness;
+}
+
+export interface AdminSaasMetrics {
+  totalClients: number;
+  activeSubscriptions: number;
+  starterSubscriptions: number;
+  proSubscriptions: number;
+  expiredSubscriptions: number;
+  totalAgentsCreated: number;
+  activeAgentsCount: number;
+  confirmedPaymentsCount: number;
+  pendingPaymentsCount: number;
+  failedPaymentsCount: number;
+  refundedPaymentsCount: number;
+  confirmedRevenueFcfa: number;
+}
+
+export interface AdminPaymentEventSummary {
+  id: string;
+  paymentId: string | null;
+  provider: string;
+  providerEventId: string;
+  eventType: string;
+  signatureValid: boolean;
+  processedAt: string;
+}
+
+export interface AdminActivityLogEntry {
+  id: string;
+  adminUserId: string;
+  adminEmail: string;
+  actionType: string;
+  targetId: string | null;
+  summary: string;
+  createdAt: string;
+}
+
+export interface AdminPayoutSummary {
+  payoutPhoneConfigured: boolean;
+  maskedReceivingPhone: string;
+  pinStored: false;
+  clientExposed: false;
+}
+
+export interface AdminSaasOverview {
+  metrics: AdminSaasMetrics;
+  plans: BillingPlan[];
+  subscriptions: Array<SubscriptionRecord & { userEmail: string; userFullName: string }>;
+  payments: PaymentRecord[];
+  invoices: InvoiceRecord[];
+  paymentErrors: PaymentRecord[];
+  paymentEvents: AdminPaymentEventSummary[];
+  adminActivityLogs: AdminActivityLogEntry[];
+  adminPayoutSummary: AdminPayoutSummary;
+  waveReadiness: WaveReadiness;
+  multiProviderReadiness: MultiProviderReadiness;
+}
+
+export interface AdminClientDetails {
+  user: AuthUser;
+  subscriptions: SubscriptionRecord[];
+  agents: SaasClientAgent[];
+  payments: PaymentRecord[];
+  invoices: InvoiceRecord[];
+}
+

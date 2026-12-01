@@ -6,12 +6,14 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
+import { BillingPage } from './pages/BillingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentationPage } from './pages/DocumentationPage';
 import { LandingPage } from './pages/LandingPage';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SimulatorPage } from './pages/SimulatorPage';
+import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { NexusProvider, useNexus } from './state/NexusContext';
 
 const ActivePageRouter: React.FC = () => {
@@ -22,6 +24,10 @@ const ActivePageRouter: React.FC = () => {
       return <LandingPage />;
     case 'dashboard':
       return <DashboardPage />;
+    case 'subscriptions':
+      return <SubscriptionsPage />;
+    case 'billing':
+      return <BillingPage />;
     case 'agents':
       return <AgentsPage />;
     case 'policies':

@@ -24,23 +24,37 @@ import {
 import {
   ActiveSessionInfo,
   AdminAuditEntry,
+  AdminClientDetails,
+  AdminSaasOverview,
   AdminStatusInfo,
   AdminUserSummary,
   AgentCategory,
+  AgentRulesConfig,
   AppSettings,
   AuditLogEntry,
   AuthUser,
+  BillingOverview,
+  BillingPlan,
   DemoAgent,
   EvaluationResult,
   HumanApprovalRequest,
+  InvoiceRecord,
+  MultiProviderReadiness,
   PageId,
+  PaymentMethodCode,
+  PaymentProviderCode,
+  PaymentRecord,
+  PlanCode,
   PolicyConfig,
+  SaasClientAgent,
   SimulationInput,
   UserPermissions,
   UserRole,
   UserStatus,
+  WaveReadiness,
   WorkspaceMode,
 } from '../types/nexus';
+import { DEFAULT_PLAN_CATALOG, type ExtraAgentQuote } from '../../shared/billing';
 
 const DEMO_STORAGE_KEY = 'nexus_ai_gateway_demo_v1';
 
@@ -133,6 +147,86 @@ interface NexusContextValue {
     input: { role?: UserRole; permissions?: Partial<UserPermissions> }
   ) => Promise<AuthActionResult>;
   listAdminAuditLogs: () => Promise<{ ok: boolean; logs?: AdminAuditEntry[]; error?: string }>;
+  plansCatalog: BillingPlan[];
+  publicWaveReadiness: WaveReadiness | null;
+  publicMultiProviderReadiness: MultiProviderReadiness | null;
+  billingOverview: BillingOverview | null;
+  billingLoading: boolean;
+  refreshBillingOverview: () => Promise<BillingOverview | null>;
+  startWaveCheckout: (input: {
+    kind: 'subscription' | 'upgrade' | 'renewal' | 'extra_agent';
+    planCode?: PlanCode;
+    paymentMethod?: PaymentMethodCode;
+    preferredProvider?: PaymentProviderCode;
+    extraAgentsCount?: number;
+    agentDraft?: {
+      name: string;
+      description: string;
+      category: AgentCategory;
+      rules?: Partial<AgentRulesConfig>;
+    };
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    payment?: PaymentRecord;
+    invoice?: InvoiceRecord;
+    provider?: PaymentProviderCode;
+    paymentMethod?: PaymentMethodCode;
+    waveConfigured?: boolean;
+    waveReadiness?: WaveReadiness;
+    multiProviderReadiness?: MultiProviderReadiness;
+    configMessage?: string;
+  }>;
+  verifyWavePayment: (paymentId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    payment?: PaymentRecord;
+    message?: string;
+  }>;
+  createSaasAgent: (input: {
+    name: string;
+    description: string;
+    category: AgentCategory;
+    rules?: Partial<AgentRulesConfig>;
+  }) => Promise<{
+    ok: boolean;
+    agent?: SaasClientAgent;
+    error?: string;
+    code?: string;
+    quote?: ExtraAgentQuote;
+  }>;
+  updateSaasAgent: (
+    agentId: string,
+    input: {
+      name?: string;
+      description?: string;
+      category?: AgentCategory;
+      status?: 'active' | 'suspended';
+      rules?: Partial<AgentRulesConfig>;
+    }
+  ) => Promise<{ ok: boolean; agent?: SaasClientAgent; error?: string; code?: string }>;
+  deleteSaasAgent: (agentId: string) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  getAdminSaasOverview: () => Promise<{ ok: boolean; overview?: AdminSaasOverview; error?: string }>;
+  getAdminClientDetails: (
+    userId: string
+  ) => Promise<{ ok: boolean; details?: AdminClientDetails; error?: string }>;
+  updatePlanByAdmin: (
+    planCode: PlanCode,
+    input: {
+      monthlyPriceFcfa?: number;
+      includedAgents?: number;
+      extraAgentPriceFcfa?: number;
+      descriptionFr?: string;
+      descriptionEn?: string;
+      isActive?: boolean;
+    }
+  ) => Promise<{ ok: boolean; plan?: BillingPlan; error?: string }>;
+  refundPaymentByAdmin: (
+    paymentId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; payment?: PaymentRecord; error?: string }>;
   loadStarterTemplatesInAccount: () => void;
   agents: DemoAgent[];
   policy: PolicyConfig;
@@ -166,6 +260,15 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminStatus, setAdminStatus] = useState<AdminStatusInfo | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('demo');
   const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
+  const [plansCatalog, setPlansCatalog] = useState<BillingPlan[]>([
+    DEFAULT_PLAN_CATALOG.STARTER,
+    DEFAULT_PLAN_CATALOG.PRO,
+  ]);
+  const [publicWaveReadiness, setPublicWaveReadiness] = useState<WaveReadiness | null>(null);
+  const [publicMultiProviderReadiness, setPublicMultiProviderReadiness] =
+    useState<MultiProviderReadiness | null>(null);
+  const [billingOverview, setBillingOverview] = useState<BillingOverview | null>(null);
+  const [billingLoading, setBillingLoading] = useState(false);
 
   const skipNextAccountSyncRef = useRef(false);
 
@@ -179,6 +282,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const validPages: PageId[] = [
         'landing',
         'dashboard',
+        'subscriptions',
+        'billing',
         'agents',
         'policies',
         'simulator',
@@ -192,6 +297,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ];
       if (pageParam && validPages.includes(pageParam)) {
         return pageParam;
+      }
+      const pathSlug = window.location.pathname.replace(/^\/+|\/+$/g, '') as PageId;
+      if (pathSlug && validPages.includes(pathSlug)) {
+        return pathSlug;
       }
     }
     return 'landing';
@@ -218,15 +327,55 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeLanguage]);
 
-  const refreshBackendHealth = useCallback(async (): Promise<BackendHealthStatus> => {
-    const health = await checkBackendHealth(activeLanguage);
-    setBackendHealth(health);
-    const adminRes = await apiRequest<AdminStatusInfo>('/api/auth/admin-status', {
+  const refreshBillingOverview = useCallback(async (): Promise<BillingOverview | null> => {
+    setBillingLoading(true);
+    const res = await apiRequest<{ overview?: BillingOverview }>('/api/billing/overview', {
       method: 'GET',
       lang: activeLanguage,
     });
+    setBillingLoading(false);
+    if (res.ok && res.data?.overview) {
+      setBillingOverview(res.data.overview);
+      if (res.data.overview.plans?.length) {
+        setPlansCatalog(res.data.overview.plans);
+      }
+      setPublicWaveReadiness(res.data.overview.waveReadiness);
+      if (res.data.overview.multiProviderReadiness) {
+        setPublicMultiProviderReadiness(res.data.overview.multiProviderReadiness);
+      }
+      return res.data.overview;
+    }
+    return null;
+  }, [activeLanguage]);
+
+  const refreshBackendHealth = useCallback(async (): Promise<BackendHealthStatus> => {
+    const health = await checkBackendHealth(activeLanguage);
+    setBackendHealth(health);
+    const [adminRes, plansRes] = await Promise.all([
+      apiRequest<AdminStatusInfo>('/api/auth/admin-status', {
+        method: 'GET',
+        lang: activeLanguage,
+      }),
+      apiRequest<{
+        plans?: BillingPlan[];
+        waveReadiness?: WaveReadiness;
+        multiProviderReadiness?: MultiProviderReadiness;
+      }>('/api/plans', {
+        method: 'GET',
+        lang: activeLanguage,
+      }),
+    ]);
     if (adminRes.ok && adminRes.data) {
       setAdminStatus(adminRes.data);
+    }
+    if (plansRes.ok && plansRes.data?.plans?.length) {
+      setPlansCatalog(plansRes.data.plans);
+      if (plansRes.data.waveReadiness) {
+        setPublicWaveReadiness(plansRes.data.waveReadiness);
+      }
+      if (plansRes.data.multiProviderReadiness) {
+        setPublicMultiProviderReadiness(plansRes.data.multiProviderReadiness);
+      }
     }
     return health;
   }, [activeLanguage]);
@@ -236,19 +385,36 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let active = true;
     (async () => {
       try {
-        const [health, meRes, adminRes] = await Promise.all([
+        const [health, meRes, adminRes, plansRes] = await Promise.all([
           checkBackendHealth('fr'),
           apiRequest<{ user: AuthUser | null }>('/api/auth/me', { method: 'GET', lang: 'fr' }),
           apiRequest<AdminStatusInfo>('/api/auth/admin-status', { method: 'GET', lang: 'fr' }),
+          apiRequest<{
+            plans?: BillingPlan[];
+            waveReadiness?: WaveReadiness;
+            multiProviderReadiness?: MultiProviderReadiness;
+          }>('/api/plans', {
+            method: 'GET',
+            lang: 'fr',
+          }),
         ]);
         if (!active) return;
         setBackendHealth(health);
         if (adminRes.ok && adminRes.data) {
           setAdminStatus(adminRes.data);
         }
+        if (plansRes.ok && plansRes.data?.plans?.length) {
+          setPlansCatalog(plansRes.data.plans);
+          if (plansRes.data.waveReadiness) {
+            setPublicWaveReadiness(plansRes.data.waveReadiness);
+          }
+          if (plansRes.data.multiProviderReadiness) {
+            setPublicMultiProviderReadiness(plansRes.data.multiProviderReadiness);
+          }
+        }
         if (meRes.ok && meRes.data?.user) {
           setUser(meRes.data.user);
-          await fetchAccountWorkspace();
+          await Promise.all([fetchAccountWorkspace(), refreshBillingOverview()]);
           if (active) setWorkspaceMode('account');
         }
       } finally {
@@ -258,7 +424,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       active = false;
     };
-  }, [fetchAccountWorkspace]);
+  }, [fetchAccountWorkspace, refreshBillingOverview]);
 
   // Persist Demo Mode changes strictly to browser localStorage
   useEffect(() => {
@@ -374,8 +540,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setInMemorySessionToken(res.data.sessionToken);
     }
     setUser(res.data.user);
-    await fetchAccountWorkspace();
-    await refreshBackendHealth();
+    await Promise.all([fetchAccountWorkspace(), refreshBillingOverview(), refreshBackendHealth()]);
     setWorkspaceMode('account');
     return { ok: true };
   };
@@ -428,8 +593,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setInMemorySessionToken(res.data.sessionToken);
     }
     setUser(res.data.user);
-    await fetchAccountWorkspace();
-    await refreshBackendHealth();
+    await Promise.all([fetchAccountWorkspace(), refreshBillingOverview(), refreshBackendHealth()]);
     setWorkspaceMode('account');
     return { ok: true };
   };
@@ -522,6 +686,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setInMemorySessionToken(null);
     setUser(null);
     setAccountState(null);
+    setBillingOverview(null);
     setWorkspaceMode('demo');
   };
 
@@ -605,6 +770,191 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     if (!res.ok) return { ok: false, error: res.error };
     return { ok: true, logs: res.data?.logs ?? [] };
+  };
+
+  const startWaveCheckout = async (input: {
+    kind: 'subscription' | 'upgrade' | 'renewal' | 'extra_agent';
+    planCode?: PlanCode;
+    paymentMethod?: PaymentMethodCode;
+    preferredProvider?: PaymentProviderCode;
+    extraAgentsCount?: number;
+    agentDraft?: {
+      name: string;
+      description: string;
+      category: AgentCategory;
+      rules?: Partial<AgentRulesConfig>;
+    };
+  }) => {
+    const res = await apiRequest<{
+      payment?: PaymentRecord;
+      invoice?: InvoiceRecord;
+      provider?: PaymentProviderCode;
+      paymentMethod?: PaymentMethodCode;
+      waveConfigured?: boolean;
+      waveReadiness?: WaveReadiness;
+      multiProviderReadiness?: MultiProviderReadiness;
+      configMessage?: string;
+    }>('/api/payments/checkout', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      lang: activeLanguage,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    if (res.data?.multiProviderReadiness) {
+      setPublicMultiProviderReadiness(res.data.multiProviderReadiness);
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return {
+      ok: true,
+      payment: res.data?.payment,
+      invoice: res.data?.invoice,
+      provider: res.data?.provider,
+      paymentMethod: res.data?.paymentMethod,
+      waveConfigured: res.data?.waveConfigured,
+      waveReadiness: res.data?.waveReadiness,
+      multiProviderReadiness: res.data?.multiProviderReadiness,
+      configMessage: res.data?.configMessage,
+    };
+  };
+
+  const verifyWavePayment = async (paymentId: string) => {
+    const res = await apiRequest<{ payment?: PaymentRecord; message?: string }>(
+      `/api/payments/${encodeURIComponent(paymentId)}/verify`,
+      { method: 'POST', lang: activeLanguage }
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return { ok: true, payment: res.data?.payment, message: res.data?.message };
+  };
+
+  const createSaasAgent = async (input: {
+    name: string;
+    description: string;
+    category: AgentCategory;
+    rules?: Partial<AgentRulesConfig>;
+  }) => {
+    const res = await apiRequest<{ agent?: SaasClientAgent; quote?: ExtraAgentQuote }>(
+      '/api/client/agents',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok || !res.data?.agent) {
+      return {
+        ok: false,
+        error: res.error,
+        code: res.code,
+        quote: res.data?.quote,
+      };
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return { ok: true, agent: res.data.agent };
+  };
+
+  const updateSaasAgent = async (
+    agentId: string,
+    input: {
+      name?: string;
+      description?: string;
+      category?: AgentCategory;
+      status?: 'active' | 'suspended';
+      rules?: Partial<AgentRulesConfig>;
+    }
+  ) => {
+    const res = await apiRequest<{ agent?: SaasClientAgent }>(
+      `/api/client/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok || !res.data?.agent) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return { ok: true, agent: res.data.agent };
+  };
+
+  const deleteSaasAgent = async (agentId: string) => {
+    const res = await apiRequest<{ ok?: boolean }>(
+      `/api/client/agents/${encodeURIComponent(agentId)}`,
+      { method: 'DELETE', lang: activeLanguage }
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return { ok: true };
+  };
+
+  const getAdminSaasOverview = async () => {
+    const res = await apiRequest<{ overview?: AdminSaasOverview }>('/api/admin/saas-overview', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (!res.ok || !res.data?.overview) {
+      return { ok: false, error: res.error };
+    }
+    return { ok: true, overview: res.data.overview };
+  };
+
+  const getAdminClientDetails = async (userId: string) => {
+    const res = await apiRequest<{ details?: AdminClientDetails }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/details`,
+      { method: 'GET', lang: activeLanguage }
+    );
+    if (!res.ok || !res.data?.details) {
+      return { ok: false, error: res.error };
+    }
+    return { ok: true, details: res.data.details };
+  };
+
+  const updatePlanByAdmin = async (
+    planCode: PlanCode,
+    input: {
+      monthlyPriceFcfa?: number;
+      includedAgents?: number;
+      extraAgentPriceFcfa?: number;
+      descriptionFr?: string;
+      descriptionEn?: string;
+      isActive?: boolean;
+    }
+  ) => {
+    const res = await apiRequest<{ plan?: BillingPlan }>(
+      `/api/admin/plans/${encodeURIComponent(planCode)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok || !res.data?.plan) {
+      return { ok: false, error: res.error };
+    }
+    await refreshBackendHealth();
+    return { ok: true, plan: res.data.plan };
+  };
+
+  const refundPaymentByAdmin = async (paymentId: string, reason?: string) => {
+    const res = await apiRequest<{ payment?: PaymentRecord }>(
+      `/api/admin/payments/${encodeURIComponent(paymentId)}/refund`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok || !res.data?.payment) {
+      return { ok: false, error: res.error };
+    }
+    return { ok: true, payment: res.data.payment };
   };
 
   const loadStarterTemplatesInAccount = () => {
@@ -808,6 +1158,21 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setUserAccountStatus,
         updateUserAccess,
         listAdminAuditLogs,
+        plansCatalog,
+        publicWaveReadiness,
+        publicMultiProviderReadiness,
+        billingOverview,
+        billingLoading,
+        refreshBillingOverview,
+        startWaveCheckout,
+        verifyWavePayment,
+        createSaasAgent,
+        updateSaasAgent,
+        deleteSaasAgent,
+        getAdminSaasOverview,
+        getAdminClientDetails,
+        updatePlanByAdmin,
+        refundPaymentByAdmin,
         loadStarterTemplatesInAccount,
         agents: activeWorkspace.agents,
         policy: activeWorkspace.policy,

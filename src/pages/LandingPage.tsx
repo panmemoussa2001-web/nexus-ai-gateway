@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Info, ShieldCheck, UserCheck } from 'lucide-react';
+import { formatFcfa } from '../../shared/billing';
 import heroImage from '../assets/images/nexus_gateway_hero_1794580824725.jpg';
 import { NexusLogo } from '../components/NexusLogo';
 import { useNexus } from '../state/NexusContext';
@@ -7,7 +8,7 @@ import { useNexus } from '../state/NexusContext';
 const HERO_IMAGE_PATH = heroImage;
 
 export const LandingPage: React.FC = () => {
-  const { navigate, settings, user, t } = useNexus();
+  const { navigate, settings, user, plansCatalog, t } = useNexus();
   const [imgError, setImgError] = useState(false);
 
   return (
@@ -152,6 +153,76 @@ export const LandingPage: React.FC = () => {
                     {feature.body}
                   </p>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Commercial SaaS Pricing Preview (FCFA + Wave) */}
+      <section className="border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0A1120]">
+        <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8">
+            <div className="max-w-2xl space-y-2">
+              <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl [text-wrap:balance]">
+                {t.saas.plansTitle}
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
+                {t.saas.plansSubtitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('subscriptions')}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap self-start sm:self-auto"
+            >
+              <span>{t.saas.calculatorTitle}</span>
+              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            {plansCatalog.map((plan) => (
+              <div
+                key={plan.code}
+                className={`rounded-lg border p-6 flex flex-col justify-between gap-5 ${
+                  plan.code === 'PRO'
+                    ? 'border-blue-500/50 bg-slate-50/70 dark:bg-[#0E1729]'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1729]'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                    <span className="font-semibold text-blue-600 dark:text-blue-400">
+                      {plan.name}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {plan.includedAgents > 0 ? t.saas.recommendedLabel : t.saas.noIncludedAgents}
+                    </span>
+                  </div>
+                  <div className="font-mono text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
+                    {formatFcfa(plan.monthlyPriceFcfa, settings.language)}{' '}
+                    <span className="font-sans text-xs font-normal text-slate-500 dark:text-slate-400">
+                      {t.saas.perMonth}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {settings.language === 'fr' ? plan.descriptionFr : plan.descriptionEn}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('subscriptions')}
+                  className={`inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors ${
+                    plan.code === 'PRO'
+                      ? 'bg-blue-600 text-white hover:bg-blue-500'
+                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{t.saas.selectPlanBtn}</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
               </div>
             ))}
           </div>

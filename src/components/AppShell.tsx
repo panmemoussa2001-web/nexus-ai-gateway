@@ -6,6 +6,7 @@ import {
   Bot,
   Building2,
   CheckSquare,
+  CreditCard,
   FileText,
   Home,
   LayoutDashboard,
@@ -13,6 +14,7 @@ import {
   Play,
   Settings as SettingsIcon,
   Shield,
+  Sparkles,
   UserCircle2,
   X,
 } from 'lucide-react';
@@ -40,6 +42,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       items: [
         { id: 'landing', label: t.nav.landing, icon: Home },
         { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
+        { id: 'subscriptions', label: t.nav.subscriptions, icon: Sparkles },
+        { id: 'billing', label: t.nav.billing, icon: CreditCard },
         { id: 'analytics', label: t.nav.analytics, icon: BarChart3 },
       ],
     },
@@ -109,17 +113,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
               <button
                 type="button"
+                onClick={() => handleSelectPage('subscriptions')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                {t.nav.subscriptions}
+              </button>
+              <button
+                type="button"
                 onClick={() => handleSelectPage('policies')}
                 className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 {t.nav.policies}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectPage('simulator')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.nav.simulator}
               </button>
               <button
                 type="button"
@@ -379,7 +383,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
 
         {/* Workspace Content */}
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
           {workspaceSyncError && workspaceMode === 'account' && (
             <div
               role="alert"
