@@ -9,9 +9,9 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
-# After running `npx wrangler d1 create nexus-auth-db`, replace database_id below
+# Cloudflare D1 database binding for nexus-auth-db
 [[d1_databases]]
 binding = "DB"
 database_name = "nexus-auth-db"
-database_id = "REPLACE_WITH_YOUR_CLOUDFLARE_D1_DATABASE_ID"
+database_id = "2fe32a0f-8aad-4110-8523-c8617fa160e1"
 migrations_dir = "migrations"
