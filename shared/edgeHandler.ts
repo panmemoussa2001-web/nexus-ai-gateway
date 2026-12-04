@@ -50,19 +50,26 @@ export interface EdgeEnv {
 
 const SESSION_COOKIE = 'nexus_session';
 
+function normalizeD1Params(params: unknown[]): unknown[] {
+  return params.map((value) => (value === undefined ? null : value));
+}
+
 function createD1Adapter(db: D1Database): SqlDatabase {
   return {
     async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {
-      const stmt = params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql);
+      const bound = normalizeD1Params(params);
+      const stmt = bound.length > 0 ? db.prepare(sql).bind(...bound) : db.prepare(sql);
       return (await stmt.first<T>()) ?? null;
     },
     async all<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
-      const stmt = params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql);
+      const bound = normalizeD1Params(params);
+      const stmt = bound.length > 0 ? db.prepare(sql).bind(...bound) : db.prepare(sql);
       const res = await stmt.all<T>();
       return res.results ?? [];
     },
     async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
-      const stmt = params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql);
+      const bound = normalizeD1Params(params);
+      const stmt = bound.length > 0 ? db.prepare(sql).bind(...bound) : db.prepare(sql);
       const res = await stmt.run();
       return { changes: Number(res.meta?.changes ?? 0) };
     },
@@ -181,6 +188,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     );
   }
 
+  try {
   // CSRF validation for cookie-authenticated mutations (exempt signed payment provider webhooks)
   const pathname = url.pathname;
   const isWebhookRoute = /^\/api\/payments\/(wave|orange_money|paypal)\/webhook$/.test(pathname);
@@ -707,4 +715,25 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   }
 
   return jsonResponse({ error: 'Route API introuvable.', code: 'NOT_FOUND' }, 404);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err ?? 'Unknown edge error');
+    console.error('NEXUS Edge API error:', message);
+    if (/no such table|no such column/i.test(message)) {
+      return jsonResponse(
+        {
+          error:
+            'Base Cloudflare D1 connectée, mais le schéma SQL NEXUS est incomplet. Appliquez les migrations : npx wrangler d1 migrations apply nexus-auth-db --remote',
+          code: 'D1_MIGRATIONS_PENDING',
+        },
+        503
+      );
+    }
+    return jsonResponse(
+      {
+        error: 'Erreur interne du serveur Edge NEXUS. Vérifiez les logs Cloudflare Workers.',
+        code: 'INTERNAL_SERVER_ERROR',
+      },
+      500
+    );
+  }
 }

@@ -96,8 +96,8 @@ export async function apiRequest<T>(
   ) {
     const message =
       lang === 'fr'
-        ? `Le serveur à l’adresse ${targetUrl} a renvoyé une page HTML (HTTP ${response.status}) au lieu d’une réponse API JSON. Sur Cloudflare Pages, vérifiez que /functions/api et la base D1 sont déployés ou renseignez VITE_API_BASE_URL.`
-        : `Server at ${targetUrl} returned HTML (HTTP ${response.status}) instead of JSON API data. Ensure /functions/api + D1 or VITE_API_BASE_URL is configured.`;
+        ? `Le serveur à l’adresse ${targetUrl} a renvoyé une page HTML (HTTP ${response.status}) au lieu d’une réponse API JSON. Sur Cloudflare Workers, vérifiez worker.ts (run_worker_first = ["/api/*"]), le binding D1 DB et les migrations SQL.`
+        : `Server at ${targetUrl} returned HTML (HTTP ${response.status}) instead of JSON API data. On Cloudflare Workers, verify worker.ts (run_worker_first = ["/api/*"]), D1 DB binding, and SQL migrations.`;
     return {
       ok: false,
       status: response.status,
