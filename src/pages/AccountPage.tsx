@@ -541,7 +541,13 @@ export const AccountPage: React.FC = () => {
               </span>
             ) : (
               <span className="text-rose-600 dark:text-rose-400 font-medium">
-                {t.account.backendOffline}
+                {backendHealth.code === 'SESSION_SECRET_MISSING' ||
+                backendHealth.code === 'D1_NOT_BOUND' ||
+                backendHealth.code === 'D1_MIGRATIONS_PENDING'
+                  ? language === 'fr'
+                    ? 'Configuration requise (Worker en ligne)'
+                    : 'Configuration required (Worker online)'
+                  : t.account.backendOffline}
                 {backendHealth.error ? ` — ${backendHealth.error}` : ''}
               </span>
             )}

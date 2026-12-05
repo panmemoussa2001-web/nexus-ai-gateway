@@ -239,8 +239,122 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
     );
     const meAfterJson = (await meAfterLogout.json()) as { user: null };
     assert.equal(meAfterJson.user, null);
+
+    // 5. Login failure (wrong password -> JSON 401) + persistent Remember Me login
+    const badLoginRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          email: 'adama@example.sn',
+          password: 'WrongPassword!',
+          rememberMe: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(badLoginRes.status, 401);
+    assert.match(badLoginRes.headers.get('content-type') ?? '', /application\/json/);
+
+    const loginRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          email: 'adama@example.sn',
+          password: 'Password123!',
+          rememberMe: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    const loginCookie = loginRes.headers.get('set-cookie') ?? '';
+    assert.match(loginCookie, /Max-Age=2592000/);
+    assert.match(loginCookie, /HttpOnly/);
+    assert.match(loginCookie, /SameSite=None/);
+    assert.match(loginCookie, /Secure/);
+
+    // 6. Forgot password -> Reset password -> Login with new password
+    const forgotRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/forgot-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({ email: 'adama@example.sn' }),
+      }),
+      env
+    );
+    assert.equal(forgotRes.status, 200);
+    const forgotJson = (await forgotRes.json()) as { resetPreviewCode?: string };
+    assert.ok(forgotJson.resetPreviewCode);
+
+    const resetRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/reset-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          email: 'adama@example.sn',
+          code: forgotJson.resetPreviewCode,
+          newPassword: 'NewStrongPassword456!',
+          confirmPassword: 'NewStrongPassword456!',
+        }),
+      }),
+      env
+    );
+    assert.equal(resetRes.status, 200);
+
+    const reloginRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          email: 'adama@example.sn',
+          password: 'NewStrongPassword456!',
+        }),
+      }),
+      env
+    );
+    assert.equal(reloginRes.status, 200);
   } finally {
     rawDb.close();
+  }
+});
+
+test('checkBackendHealth preserves SESSION_SECRET_MISSING code and status 503', async () => {
+  const { checkBackendHealth } = await import('../src/lib/apiClient');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        error: 'Variable secrète SESSION_SECRET manquante côté Cloudflare.',
+        code: 'SESSION_SECRET_MISSING',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  try {
+    const health = await checkBackendHealth('fr');
+    assert.equal(health.ok, false);
+    assert.equal(health.code, 'SESSION_SECRET_MISSING');
+    assert.equal(health.httpStatus, 503);
+    assert.match(health.error ?? '', /SESSION_SECRET/);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

@@ -177,11 +177,12 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     );
   }
 
-  if (!env.SESSION_SECRET || env.SESSION_SECRET.trim().length < 16) {
+  const sessionSecret = typeof env.SESSION_SECRET === 'string' ? env.SESSION_SECRET.trim() : '';
+  if (sessionSecret.length < 16) {
     return jsonResponse(
       {
         error:
-          'Variable secrète SESSION_SECRET manquante côté Cloudflare. Configurez SESSION_SECRET (min 32 caractères) via wrangler secret put SESSION_SECRET ou les variables Cloudflare.',
+          'Variable secrète SESSION_SECRET manquante ou trop courte côté Cloudflare (min 16 caractères, 32 recommandés). Ajoutez-la dans Cloudflare Workers → nexus-ai-gateway → Settings → Variables and Secrets (Production, pas uniquement dans Build variables ou GitHub) ou via `npx wrangler secret put SESSION_SECRET`.',
         code: 'SESSION_SECRET_MISSING',
       },
       503
@@ -205,7 +206,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   const hasResend = Boolean(env.RESEND_API_KEY?.trim());
   const sqlAdapter = createD1Adapter(env.DB);
   const service = new NexusAuthService(sqlAdapter, {
-    sessionSecret: env.SESSION_SECRET.trim(),
+    sessionSecret,
     adminBootstrapSecret: env.ADMIN_BOOTSTRAP_SECRET,
     allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
     emailHooks: createTransactionalEmailHooks({

@@ -40,6 +40,8 @@ export interface BackendHealthStatus {
   anyPaymentProviderConfigured?: boolean;
   hasAdmin?: boolean;
   error?: string;
+  code?: string;
+  httpStatus?: number;
   targetUrl: string;
 }
 
@@ -160,6 +162,8 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     return {
       ok: false,
       error: res.error,
+      code: res.code,
+      httpStatus: res.status,
       targetUrl,
     };
   }
