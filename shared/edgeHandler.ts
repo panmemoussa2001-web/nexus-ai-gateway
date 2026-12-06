@@ -270,12 +270,54 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   };
 
   if (pathname === '/api/health' && request.method === 'GET') {
+    const requiredTables = [
+      'users',
+      'sessions',
+      'workspaces',
+      'rate_limits',
+      'ai_agents',
+      'security_policies',
+      'approval_requests',
+      'audit_logs',
+      'plans',
+      'subscriptions',
+      'agents',
+      'payments',
+      'invoices',
+      'payment_events',
+      'admin_activity_logs',
+    ] as const;
+
+    const existingRows = await sqlAdapter.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table'"
+    );
+    const existingSet = new Set(existingRows.map((row) => row.name));
+    const missingTables = requiredTables.filter((tableName) => !existingSet.has(tableName));
+
+    if (missingTables.length > 0) {
+      return jsonResponse(
+        {
+          error: `Base D1 connectée, mais schéma SQL incomplet (tables manquantes : ${missingTables.join(', ')}). Exécutez : npx wrangler d1 migrations apply nexus-auth-db --remote`,
+          code: 'D1_MIGRATIONS_PENDING',
+          missingTables,
+        },
+        503
+      );
+    }
+
+    // Verify additive columns from migrations 0004 and 0005 exist on payments
+    await sqlAdapter.get(
+      'SELECT payment_method, provider_capture_id, refund_reference, refunded_at FROM payments LIMIT 0'
+    );
+
     const adminStatus = await service.getAdminStatus();
     const multiProviderReadiness = getMultiProviderReadiness(paymentEnv, requestOrigin);
     return jsonResponse({
       ok: true,
       service: 'NEXUS AI GATEWAY Cloudflare Worker Auth',
       database: 'cloudflare-d1',
+      schemaVerified: true,
+      tablesVerified: requiredTables.length,
       emailProvider: hasResend ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,

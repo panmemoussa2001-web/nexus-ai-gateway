@@ -111,6 +111,31 @@ test('Worker returns JSON 503 D1_MIGRATIONS_PENDING instead of crashing when D1 
   }
 });
 
+test('Worker detects partial migrations (e.g. missing 0004/0005) via /api/health', async () => {
+  const { d1, rawDb } = createSqliteD1Mock(false);
+  try {
+    const migrationsDir = path.resolve(process.cwd(), 'migrations');
+    for (const file of ['0001_init.sql', '0002_governance_tables.sql', '0003_saas_billing_wave.sql']) {
+      rawDb.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+    }
+
+    const res = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
+      {
+        DB: d1,
+        SESSION_SECRET: TEST_SECRET,
+        ASSETS: { fetch: async () => new Response('ok') },
+      }
+    );
+    assert.equal(res.status, 503);
+    const body = (await res.json()) as { code?: string; missingTables?: string[] };
+    assert.equal(body.code, 'D1_MIGRATIONS_PENDING');
+    assert.deepEqual(body.missingTables, ['admin_activity_logs']);
+  } finally {
+    rawDb.close();
+  }
+});
+
 test('Worker Edge Auth, D1 persistence, cookie security, and static asset routing succeed end-to-end', async () => {
   const { d1, rawDb } = createSqliteD1Mock(true);
   let assetsCalls = 0;
@@ -137,7 +162,7 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
     assert.equal(await pageRes.text(), 'asset:/subscriptions');
     assert.equal(assetsCalls, 1);
 
-    // 2. Health check must succeed without exposing secrets
+    // 2. Health check must succeed without exposing secrets and verify schema
     const healthRes = await worker.fetch(
       new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
       env
@@ -145,9 +170,16 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
     assert.equal(healthRes.status, 200);
     const healthText = await healthRes.text();
     assert.equal(healthText.includes(TEST_SECRET), false);
-    const healthJson = JSON.parse(healthText) as { database: string; ok: boolean };
+    const healthJson = JSON.parse(healthText) as {
+      database: string;
+      ok: boolean;
+      schemaVerified: boolean;
+      tablesVerified: number;
+    };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.database, 'cloudflare-d1');
+    assert.equal(healthJson.schemaVerified, true);
+    assert.equal(healthJson.tablesVerified, 15);
 
     // 3. Plans endpoint returns canonical FCFA plans
     const plansRes = await worker.fetch(

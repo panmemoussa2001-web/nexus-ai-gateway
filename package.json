@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "d1:migrations:list": "wrangler d1 migrations list nexus-auth-db --remote",
+    "d1:migrate:remote": "wrangler d1 migrations apply nexus-auth-db --remote",
+    "deploy:cloudflare": "npx wrangler d1 migrations apply nexus-auth-db --remote && npx wrangler deploy"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
