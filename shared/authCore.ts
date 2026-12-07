@@ -1150,6 +1150,7 @@ export class NexusAuthService {
     userId: string,
     workspace: UserWorkspaceData
   ): Promise<void> {
+    try {
     await this.db.run(
       `INSERT INTO security_policies (
          user_id, max_transaction_amount, prohibited_categories_json,
@@ -1242,6 +1243,13 @@ export class NexusAuthService {
         ]
       );
     }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/no such table/i.test(msg)) {
+        return;
+      }
+      throw err;
+    }
   }
 
   async getRelationalGovernanceRecords(userId: string): Promise<{
@@ -1250,22 +1258,30 @@ export class NexusAuthService {
     approvalsCount: number;
     auditLogsCount: number;
   }> {
-    const [agentRow, policyRow, approvalRow, logRow] = await Promise.all([
-      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM ai_agents WHERE user_id = ?', [userId]),
-      this.db.get<{ user_id: string }>('SELECT user_id FROM security_policies WHERE user_id = ?', [
-        userId,
-      ]),
-      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM approval_requests WHERE user_id = ?', [
-        userId,
-      ]),
-      this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM audit_logs WHERE user_id = ?', [userId]),
-    ]);
-    return {
-      agentsCount: Number(agentRow?.cnt ?? 0),
-      hasPolicyRow: Boolean(policyRow),
-      approvalsCount: Number(approvalRow?.cnt ?? 0),
-      auditLogsCount: Number(logRow?.cnt ?? 0),
-    };
+    try {
+      const [agentRow, policyRow, approvalRow, logRow] = await Promise.all([
+        this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM ai_agents WHERE user_id = ?', [userId]),
+        this.db.get<{ user_id: string }>('SELECT user_id FROM security_policies WHERE user_id = ?', [
+          userId,
+        ]),
+        this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM approval_requests WHERE user_id = ?', [
+          userId,
+        ]),
+        this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM audit_logs WHERE user_id = ?', [userId]),
+      ]);
+      return {
+        agentsCount: Number(agentRow?.cnt ?? 0),
+        hasPolicyRow: Boolean(policyRow),
+        approvalsCount: Number(approvalRow?.cnt ?? 0),
+        auditLogsCount: Number(logRow?.cnt ?? 0),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/no such table/i.test(msg)) {
+        return { agentsCount: 0, hasPolicyRow: false, approvalsCount: 0, auditLogsCount: 0 };
+      }
+      throw err;
+    }
   }
 
   async getWorkspace(userId: string): Promise<UserWorkspaceData | null> {

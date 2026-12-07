@@ -111,15 +111,14 @@ test('Worker returns JSON 503 D1_MIGRATIONS_PENDING instead of crashing when D1 
   }
 });
 
-test('Worker detects partial migrations (e.g. missing 0004/0005) via /api/health', async () => {
+test('Worker separates core auth tables (0001) from extended tables (0002..0005) in /api/health', async () => {
   const { d1, rawDb } = createSqliteD1Mock(false);
   try {
     const migrationsDir = path.resolve(process.cwd(), 'migrations');
-    for (const file of ['0001_init.sql', '0002_governance_tables.sql', '0003_saas_billing_wave.sql']) {
-      rawDb.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
-    }
+    rawDb.exec(fs.readFileSync(path.join(migrationsDir, '0001_init.sql'), 'utf8'));
 
-    const res = await worker.fetch(
+    // With only the 4 auth tables from 0001_init.sql, auth is operational (200) and optional tables are listed
+    const health0001 = await worker.fetch(
       new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
       {
         DB: d1,
@@ -127,10 +126,293 @@ test('Worker detects partial migrations (e.g. missing 0004/0005) via /api/health
         ASSETS: { fetch: async () => new Response('ok') },
       }
     );
-    assert.equal(res.status, 503);
-    const body = (await res.json()) as { code?: string; missingTables?: string[] };
-    assert.equal(body.code, 'D1_MIGRATIONS_PENDING');
-    assert.deepEqual(body.missingTables, ['admin_activity_logs']);
+    assert.equal(health0001.status, 200);
+    const body0001 = (await health0001.json()) as {
+      ok: boolean;
+      authSchemaReady: boolean;
+      schemaVerified: boolean;
+      tablesVerified: number;
+      missingOptionalTables: string[];
+    };
+    assert.equal(body0001.ok, true);
+    assert.equal(body0001.authSchemaReady, true);
+    assert.equal(body0001.schemaVerified, false);
+    assert.equal(body0001.tablesVerified, 4);
+    assert.equal(body0001.missingOptionalTables.includes('admin_activity_logs'), true);
+
+    // Apply 0002 and 0003: still partial until 0004/0005
+    rawDb.exec(fs.readFileSync(path.join(migrationsDir, '0002_governance_tables.sql'), 'utf8'));
+    rawDb.exec(fs.readFileSync(path.join(migrationsDir, '0003_saas_billing_wave.sql'), 'utf8'));
+    const healthPartial = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
+      {
+        DB: d1,
+        SESSION_SECRET: TEST_SECRET,
+        ASSETS: { fetch: async () => new Response('ok') },
+      }
+    );
+    assert.equal(healthPartial.status, 200);
+    const bodyPartial = (await healthPartial.json()) as {
+      schemaVerified: boolean;
+      missingOptionalTables: string[];
+    };
+    assert.equal(bodyPartial.schemaVerified, false);
+    assert.deepEqual(bodyPartial.missingOptionalTables, ['admin_activity_logs']);
+
+    // Missing core auth table -> 503 D1_MIGRATIONS_PENDING
+    rawDb.exec('DROP TABLE rate_limits;');
+    const missingCoreRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
+      {
+        DB: d1,
+        SESSION_SECRET: TEST_SECRET,
+        ASSETS: { fetch: async () => new Response('ok') },
+      }
+    );
+    assert.equal(missingCoreRes.status, 503);
+    const missingCoreBody = (await missingCoreRes.json()) as { code?: string; missingTables?: string[] };
+    assert.equal(missingCoreBody.code, 'D1_MIGRATIONS_PENDING');
+    assert.deepEqual(missingCoreBody.missingTables, ['rate_limits']);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('Worker Auth works end-to-end when ONLY 0001 tables (users, sessions, workspaces, rate_limits) exist', async () => {
+  const { d1, rawDb } = createSqliteD1Mock(false);
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  rawDb.exec(fs.readFileSync(path.join(migrationsDir, '0001_init.sql'), 'utf8'));
+
+  const env: EdgeEnv & { ASSETS: { fetch(req: Request): Promise<Response> } } = {
+    DB: d1,
+    SESSION_SECRET: TEST_SECRET,
+    ALLOW_DEV_MAIL_PREVIEW: 'true',
+    APP_URL: 'https://nexus-ai-gateway.example.workers.dev',
+    ASSETS: { fetch: async () => new Response('ok') },
+  };
+
+  try {
+    // /api/plans degrades gracefully with billingSchemaReady: false instead of crashing
+    const plansRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/plans'),
+      env
+    );
+    assert.equal(plansRes.status, 200);
+    const plansJson = (await plansRes.json()) as { billingSchemaReady: boolean; plans: unknown[] };
+    assert.equal(plansJson.billingSchemaReady, false);
+    assert.deepEqual(plansJson.plans, []);
+
+    // 1. Register User A & User B on 0001-only D1
+    const registerUser = async (fullName: string, email: string) => {
+      const regRes = await worker.fetch(
+        new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://nexus-ai-gateway.example.workers.dev',
+          },
+          body: JSON.stringify({
+            fullName,
+            email,
+            organization: 'Org Test',
+            password: 'StrongPassword1!',
+            confirmPassword: 'StrongPassword1!',
+          }),
+        }),
+        env
+      );
+      assert.equal(regRes.status, 201);
+      const regBody = (await regRes.json()) as { verificationPreviewCode?: string };
+      assert.ok(regBody.verificationPreviewCode);
+
+      const verRes = await worker.fetch(
+        new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/verify-email', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://nexus-ai-gateway.example.workers.dev',
+          },
+          body: JSON.stringify({ email, code: regBody.verificationPreviewCode }),
+        }),
+        env
+      );
+      assert.equal(verRes.status, 200);
+      const verBody = (await verRes.json()) as { sessionToken: string; sessionId: string };
+      return verBody;
+    };
+
+    const userASession1 = await registerUser('Alice Client', 'alice@nexus-test.sn');
+    const userBSession = await registerUser('Bob Client', 'bob@nexus-test.sn');
+
+    // Duplicate email must be rejected (409)
+    const dupRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          fullName: 'Alice Dup',
+          email: 'alice@nexus-test.sn',
+          password: 'StrongPassword1!',
+          confirmPassword: 'StrongPassword1!',
+        }),
+      }),
+      env
+    );
+    assert.equal(dupRes.status, 409);
+
+    // 2. Login + session creation + billing/overview non-crashing
+    const loginRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://nexus-ai-gateway.example.workers.dev',
+        },
+        body: JSON.stringify({
+          email: 'alice@nexus-test.sn',
+          password: 'StrongPassword1!',
+          rememberMe: false,
+        }),
+      }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    const aliceLogin = (await loginRes.json()) as { sessionToken: string; sessionId: string };
+    assert.ok(aliceLogin.sessionToken);
+
+    const billingRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/billing/overview', {
+        headers: { Authorization: `Bearer ${aliceLogin.sessionToken}` },
+      }),
+      env
+    );
+    assert.equal(billingRes.status, 200);
+    const billingJson = (await billingRes.json()) as { billingSchemaReady: boolean; overview: null };
+    assert.equal(billingJson.billingSchemaReady, false);
+    assert.equal(billingJson.overview, null);
+
+    // 4. Data isolation between User A and User B
+    const saveARes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/workspace', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceLogin.sessionToken}`,
+        },
+        body: JSON.stringify({
+          agents: [
+            {
+              id: 'AG-ALICE-01',
+              name: 'Alice Secret Agent',
+              purpose: 'Private workflow',
+              category: 'read_reporting',
+              status: 'enabled',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+          policy: {
+            maxTransactionAmount: 9999,
+            prohibitedCategories: ['data_deletion'],
+            approvalRequiredCategories: ['financial_transaction'],
+            allowedCategories: ['read_reporting'],
+            agentPermissions: {},
+          },
+          approvals: [],
+          auditLogs: [],
+          settings: { appName: 'NEXUS AI GATEWAY', language: 'fr', theme: 'dark' },
+        }),
+      }),
+      env
+    );
+    assert.equal(saveARes.status, 200);
+
+    const wsBRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/workspace', {
+        headers: { Authorization: `Bearer ${userBSession.sessionToken}` },
+      }),
+      env
+    );
+    assert.equal(wsBRes.status, 200);
+    const wsBJson = (await wsBRes.json()) as { workspace: { agents: Array<{ id: string }> } };
+    assert.equal(wsBJson.workspace.agents.length, 0);
+
+    // User B cannot revoke User A's session
+    const crossRevokeRes = await worker.fetch(
+      new Request(
+        `https://nexus-ai-gateway.example.workers.dev/api/auth/sessions/${encodeURIComponent(aliceLogin.sessionId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${userBSession.sessionToken}` },
+        }
+      ),
+      env
+    );
+    assert.equal(crossRevokeRes.status, 404);
+
+    // 3. Logout & session revocation
+    const logoutRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aliceLogin.sessionToken}` },
+      }),
+      env
+    );
+    assert.equal(logoutRes.status, 200);
+
+    const meAfterLogout = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/me', {
+        headers: { Authorization: `Bearer ${aliceLogin.sessionToken}` },
+      }),
+      env
+    );
+    const meAfterJson = (await meAfterLogout.json()) as { user: null };
+    assert.equal(meAfterJson.user, null);
+
+    // Alice can still revoke her earlier session by ID
+    const revokeOwnRes = await worker.fetch(
+      new Request(
+        `https://nexus-ai-gateway.example.workers.dev/api/auth/sessions/${encodeURIComponent(userASession1.sessionId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${userASession1.sessionToken}` },
+        }
+      ),
+      env
+    );
+    assert.equal(revokeOwnRes.status, 200);
+
+    // 5. Rate limiting persisted in rate_limits (5 bad attempts allowed to return 401, 6th returns 429 RATE_LIMITED)
+    for (let i = 1; i <= 5; i += 1) {
+      const failRes = await worker.fetch(
+        new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '196.1.95.10',
+          },
+          body: JSON.stringify({ email: 'bob@nexus-test.sn', password: 'WrongPassword!' }),
+        }),
+        env
+      );
+      assert.equal(failRes.status, 401);
+    }
+    const blockedRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '196.1.95.10',
+        },
+        body: JSON.stringify({ email: 'bob@nexus-test.sn', password: 'StrongPassword1!' }),
+      }),
+      env
+    );
+    assert.equal(blockedRes.status, 429);
+    const blockedBody = (await blockedRes.json()) as { code?: string };
+    assert.equal(blockedBody.code, 'RATE_LIMITED');
   } finally {
     rawDb.close();
   }

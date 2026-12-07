@@ -537,7 +537,11 @@ export const AccountPage: React.FC = () => {
               </span>
             ) : backendHealth.ok ? (
               <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                {t.account.backendOnline} ({backendHealth.database})
+                {backendHealth.database === 'cloudflare-d1'
+                  ? language === 'fr'
+                    ? 'Base D1 opérationnelle (cloudflare-d1)'
+                    : 'D1 Database Operational (cloudflare-d1)'
+                  : `${t.account.backendOnline} (${backendHealth.database})`}
               </span>
             ) : (
               <span className="text-rose-600 dark:text-rose-400 font-medium">

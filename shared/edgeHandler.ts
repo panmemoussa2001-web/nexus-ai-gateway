@@ -270,11 +270,8 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   };
 
   if (pathname === '/api/health' && request.method === 'GET') {
-    const requiredTables = [
-      'users',
-      'sessions',
-      'workspaces',
-      'rate_limits',
+    const requiredAuthTables = ['users', 'sessions', 'workspaces', 'rate_limits'] as const;
+    const extendedTables = [
       'ai_agents',
       'security_policies',
       'approval_requests',
@@ -292,32 +289,54 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       "SELECT name FROM sqlite_master WHERE type = 'table'"
     );
     const existingSet = new Set(existingRows.map((row) => row.name));
-    const missingTables = requiredTables.filter((tableName) => !existingSet.has(tableName));
+    const missingAuthTables = requiredAuthTables.filter((tableName) => !existingSet.has(tableName));
 
-    if (missingTables.length > 0) {
+    if (missingAuthTables.length > 0) {
       return jsonResponse(
         {
-          error: `Base D1 connectée, mais schéma SQL incomplet (tables manquantes : ${missingTables.join(', ')}). Exécutez : npx wrangler d1 migrations apply nexus-auth-db --remote`,
+          error: `Base D1 connectée, mais tables d’authentification manquantes : ${missingAuthTables.join(', ')}. Exécutez : npx wrangler d1 migrations apply nexus-auth-db --remote`,
           code: 'D1_MIGRATIONS_PENDING',
-          missingTables,
+          missingTables: missingAuthTables,
         },
         503
       );
     }
 
-    // Verify additive columns from migrations 0004 and 0005 exist on payments
-    await sqlAdapter.get(
-      'SELECT payment_method, provider_capture_id, refund_reference, refunded_at FROM payments LIMIT 0'
-    );
+    // Verify required permissions_json column from 0001_init.sql exists on users
+    await sqlAdapter.get('SELECT permissions_json FROM users LIMIT 0');
+
+    const missingOptionalTables = extendedTables.filter((tableName) => !existingSet.has(tableName));
+    let fullSchemaVerified = missingOptionalTables.length === 0;
+
+    if (fullSchemaVerified) {
+      try {
+        await sqlAdapter.get(
+          'SELECT payment_method, provider_capture_id, refund_reference, refunded_at FROM payments LIMIT 0'
+        );
+        const plansCountRow = await sqlAdapter.get<{ cnt: number }>(
+          "SELECT COUNT(*) AS cnt FROM plans WHERE code IN ('STARTER', 'PRO')"
+        );
+        if (Number(plansCountRow?.cnt ?? 0) < 2) {
+          fullSchemaVerified = false;
+        }
+      } catch {
+        fullSchemaVerified = false;
+      }
+    }
 
     const adminStatus = await service.getAdminStatus();
     const multiProviderReadiness = getMultiProviderReadiness(paymentEnv, requestOrigin);
+    const tablesVerified =
+      requiredAuthTables.length + (extendedTables.length - missingOptionalTables.length);
+
     return jsonResponse({
       ok: true,
       service: 'NEXUS AI GATEWAY Cloudflare Worker Auth',
       database: 'cloudflare-d1',
-      schemaVerified: true,
-      tablesVerified: requiredTables.length,
+      authSchemaReady: true,
+      schemaVerified: fullSchemaVerified,
+      tablesVerified,
+      missingOptionalTables,
       emailProvider: hasResend ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -567,12 +586,26 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   // ==================== SAAS PLANS, BILLING, WAVE & CLIENT AGENTS ====================
 
   if (pathname === '/api/plans' && request.method === 'GET') {
-    const plans = await saasService.listPlans(false);
-    return jsonResponse({
-      plans,
-      waveReadiness: getWaveReadiness(paymentEnv, requestOrigin),
-      multiProviderReadiness: getMultiProviderReadiness(paymentEnv, requestOrigin),
-    });
+    try {
+      const plans = await saasService.listPlans(false);
+      return jsonResponse({
+        plans,
+        billingSchemaReady: true,
+        waveReadiness: getWaveReadiness(paymentEnv, requestOrigin),
+        multiProviderReadiness: getMultiProviderReadiness(paymentEnv, requestOrigin),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/no such table/i.test(msg)) {
+        return jsonResponse({
+          plans: [],
+          billingSchemaReady: false,
+          waveReadiness: getWaveReadiness(paymentEnv, requestOrigin),
+          multiProviderReadiness: getMultiProviderReadiness(paymentEnv, requestOrigin),
+        });
+      }
+      throw err;
+    }
   }
 
   if (pathname === '/api/payments/readiness' && request.method === 'GET') {
@@ -585,8 +618,16 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   if (pathname === '/api/billing/overview' && request.method === 'GET') {
     const session = await service.getAuthenticatedSession(extractToken(request));
     if (!session) return jsonResponse({ error: 'Authentification requise.', code: 'UNAUTHORIZED' }, 401);
-    const overview = await saasService.getBillingOverview(session.user.id, requestOrigin);
-    return jsonResponse({ overview });
+    try {
+      const overview = await saasService.getBillingOverview(session.user.id, requestOrigin);
+      return jsonResponse({ overview, billingSchemaReady: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/no such table/i.test(msg)) {
+        return jsonResponse({ overview: null, billingSchemaReady: false });
+      }
+      throw err;
+    }
   }
 
   if (
