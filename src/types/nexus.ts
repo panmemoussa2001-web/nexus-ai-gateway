@@ -1,18 +1,27 @@
 export type PageId =
   | 'landing'
   | 'dashboard'
+  | 'organizations'
   | 'subscriptions'
   | 'billing'
   | 'agents'
   | 'policies'
   | 'simulator'
   | 'approvals'
+  | 'integrations'
+  | 'api'
   | 'audit'
   | 'analytics'
+  | 'messaging'
   | 'settings'
   | 'documentation'
   | 'about'
-  | 'account';
+  | 'account'
+  | 'owner-revenue'
+  | 'owner-clients'
+  | 'owner-contacts'
+  | 'owner-messaging'
+  | 'owner-security';
 
 export type WorkspaceMode = 'demo' | 'account';
 
@@ -445,4 +454,364 @@ export interface AdminClientDetails {
   payments: PaymentRecord[];
   invoices: InvoiceRecord[];
 }
+
+// ==================== MULTI-TENANT ORGANIZATIONS & TEAMS ====================
+
+export type OrgRole = 'owner' | 'admin' | 'security_officer' | 'operator' | 'viewer';
+
+export interface OrganizationRecord {
+  id: string;
+  name: string;
+  slug: string;
+  sector: string;
+  country: string;
+  currency: string;
+  ownerUserId: string;
+  status: 'active' | 'suspended';
+  planCode: PlanCode;
+  myRole?: OrgRole;
+  membersCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrganizationMemberRecord {
+  id: string;
+  organizationId: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  role: OrgRole;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrganizationInvitationRecord {
+  id: string;
+  organizationId: string;
+  email: string;
+  role: Exclude<OrgRole, 'owner'>;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  createdAt: string;
+  previewToken?: string;
+}
+
+// ==================== SERVER GOVERNANCE ENGINE & POLICY VERSIONING ====================
+
+export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
+
+export type ActionExecutionStatus =
+  | 'not_executed'
+  | 'awaiting_approval'
+  | 'blocked'
+  | 'executed_no_connector'
+  | 'executed_connector'
+  | 'execution_failed'
+  | 'rejected';
+
+export interface PolicyVersionRecord {
+  id: string;
+  organizationId: string | null;
+  userId: string;
+  versionNumber: number;
+  name: string;
+  status: 'draft' | 'active' | 'archived';
+  maxTransactionAmount: number;
+  prohibitedCategories: ActionCategory[];
+  approvalRequiredCategories: ActionCategory[];
+  allowedCategories: ActionCategory[];
+  agentPermissions: Record<string, AgentPermissionOverride>;
+  notes: string;
+  createdByUserId: string;
+  createdAt: string;
+  activatedAt: string | null;
+}
+
+export interface GatewayActionRecord {
+  id: string;
+  requestId: string;
+  organizationId: string | null;
+  userId: string;
+  agentId: string;
+  agentName: string;
+  requestedAction: string;
+  category: ActionCategory;
+  amount: number;
+  currency: string;
+  riskLevel: RiskLevel;
+  integrationId: string | null;
+  description: string;
+  decision: DecisionType;
+  triggeredRule: RuleId;
+  policyVersionId: string | null;
+  executionStatus: ActionExecutionStatus;
+  executionDetail: string;
+  executedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GovernanceApprovalRecord {
+  id: string;
+  requestId: string;
+  actionId: string;
+  organizationId: string | null;
+  userId: string;
+  agentId: string;
+  agentName: string;
+  requestedAction: string;
+  category: ActionCategory;
+  amount: number;
+  riskLevel: RiskLevel;
+  description: string;
+  reasonFr: string;
+  reasonEn: string;
+  triggeredRule: RuleId;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewerUserId: string | null;
+  reviewerComment: string;
+  executedOnce: boolean;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface ImmutableAuditEvent {
+  id: string;
+  eventSeq: number;
+  organizationId: string | null;
+  userId: string;
+  actorUserId: string | null;
+  actorEmail: string;
+  source: 'gateway_action' | 'human_decision' | 'policy_change' | 'integration' | 'api_key' | 'security' | 'billing';
+  requestId: string | null;
+  agentId: string | null;
+  agentName: string | null;
+  requestedAction: string | null;
+  category: string | null;
+  amount: number;
+  riskLevel: RiskLevel;
+  decision: string | null;
+  triggeredRule: string | null;
+  executionStatus: string | null;
+  summaryFr: string;
+  summaryEn: string;
+  prevHash: string;
+  eventHash: string;
+  createdAt: string;
+}
+
+// ==================== INTEGRATIONS & PUBLIC API V1 ====================
+
+export type IntegrationCategory =
+  | 'crm'
+  | 'email'
+  | 'ecommerce'
+  | 'accounting'
+  | 'orders'
+  | 'payments'
+  | 'productivity'
+  | 'internal_app'
+  | 'custom_api';
+
+export interface IntegrationRecord {
+  id: string;
+  organizationId: string | null;
+  userId: string;
+  name: string;
+  category: IntegrationCategory;
+  providerLabel: string;
+  baseUrl: string;
+  authType: 'bearer' | 'api_key_header' | 'hmac_webhook' | 'none';
+  maskedSecret: string;
+  status: 'active' | 'disabled' | 'error';
+  rateLimitPerMin: number;
+  lastTestedAt: string | null;
+  lastTestStatus: string | null;
+  lastTestDetail: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntegrationLogRecord {
+  id: string;
+  integrationId: string;
+  actionRequestId: string | null;
+  direction: 'outbound' | 'test' | 'webhook_inbound';
+  targetUrl: string;
+  httpStatus: number | null;
+  success: boolean;
+  latencyMs: number;
+  detail: string;
+  createdAt: string;
+}
+
+export type ApiKeyScope =
+  | 'agents:read'
+  | 'agents:write'
+  | 'actions:execute'
+  | 'approvals:read'
+  | 'approvals:write'
+  | 'audit:read'
+  | 'integrations:read'
+  | 'integrations:write';
+
+export interface ApiKeyRecord {
+  id: string;
+  organizationId: string | null;
+  userId: string;
+  name: string;
+  keyPrefix: string;
+  scopes: ApiKeyScope[];
+  rateLimitPerMin: number;
+  status: 'active' | 'revoked';
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+// ==================== OWNER SECURITY, SELECTIVE CONTACTS & MESSAGING ====================
+
+export interface OwnerSecuritySummary {
+  configured: boolean;
+  maskedPhone: string;
+  phoneVerified: boolean;
+  secondaryMethod: 'backup_codes' | 'email_2fa' | 'totp';
+  smsProviderConfigured: boolean;
+  smsProviderLabel: string;
+  smsHonestStatusFr: string;
+  smsHonestStatusEn: string;
+  alerts: {
+    onNewClient: boolean;
+    onPaymentReceived: boolean;
+    onPaymentFailed: boolean;
+    onCriticalAgentAction: boolean;
+    onNewContactRequest: boolean;
+    onSensitiveSecurityEvent: boolean;
+  };
+  updatedAt: string | null;
+}
+
+export interface OwnerNotificationRecord {
+  id: string;
+  eventType: string;
+  severity: 'info' | 'warning' | 'critical';
+  channel: 'in_app' | 'email' | 'sms';
+  deliveryStatus: 'recorded' | 'sent' | 'provider_not_configured' | 'failed';
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export type ContactRequestStatus = 'new' | 'reviewing' | 'accepted' | 'refused' | 'suspended' | 'blocked';
+
+export interface ContactRequestRecord {
+  id: string;
+  userId: string | null;
+  fullName: string;
+  email: string;
+  companyName: string;
+  sector: string;
+  country: string;
+  needSummary: string;
+  estimatedAgents: number;
+  status: ContactRequestStatus;
+  internalNotes: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApprovedClientRecord {
+  id: string;
+  userId: string;
+  userFullName?: string;
+  userEmail?: string;
+  organizationId: string | null;
+  contactRequestId: string | null;
+  status: 'accepted' | 'paying' | 'suspended' | 'revoked';
+  messagingEnabled: boolean;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ConversationCategory = 'prospect' | 'accepted' | 'paying' | 'suspended' | 'refused';
+
+export interface ConversationRecord {
+  id: string;
+  clientUserId: string;
+  clientFullName?: string;
+  clientEmail?: string;
+  organizationId: string | null;
+  subject: string;
+  category: ConversationCategory;
+  status: 'open' | 'archived' | 'muted_by_owner';
+  assignedStaffUserId: string | null;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export interface MessageAttachment {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentPreview?: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  conversationId: string;
+  senderUserId: string;
+  senderName?: string;
+  senderRole: 'owner' | 'staff' | 'client';
+  body: string;
+  attachments: MessageAttachment[];
+  isInternalForward: boolean;
+  readByOwner: boolean;
+  readByClient: boolean;
+  createdAt: string;
+}
+
+// ==================== MONETIZATION CATALOG & REVENUE LEDGER ====================
+
+export type RevenueType =
+  | 'monthly_subscription'
+  | 'annual_subscription'
+  | 'extra_agent'
+  | 'usage_credits'
+  | 'custom_plan'
+  | 'paid_api_access'
+  | 'setup_configuration'
+  | 'paid_integration'
+  | 'premium_support'
+  | 'professional_contract';
+
+export interface ServiceCatalogItem {
+  code: string;
+  revenueType: RevenueType;
+  nameFr: string;
+  nameEn: string;
+  descriptionFr: string;
+  descriptionEn: string;
+  unitPriceFcfa: number;
+  billingUnit: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface FinancialBreakdown {
+  confirmedRevenueFcfa: number;
+  pendingRevenueFcfa: number;
+  refundedRevenueFcfa: number;
+  failedPaymentsCount: number;
+  monthlyRevenueFcfa: number;
+  annualRevenueFcfa: number;
+  extraAgentsRevenueFcfa: number;
+  creditsAndServicesRevenueFcfa: number;
+}
+
 

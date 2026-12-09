@@ -29,8 +29,19 @@ export interface TranslationPack {
     documentation: string;
     about: string;
     account: string;
+    organizations: string;
+    integrations: string;
+    api: string;
+    messaging: string;
+    ownerRevenue: string;
+    ownerClients: string;
+    ownerContacts: string;
+    ownerMessaging: string;
+    ownerSecurity: string;
     overviewGroup: string;
     governanceGroup: string;
+    enterpriseSpaceGroup: string;
+    ownerSpaceGroup: string;
     systemGroup: string;
   };
   common: {
@@ -449,8 +460,19 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       documentation: 'Documentation',
       about: 'About & Founder',
       account: 'Account & Access',
+      organizations: 'Organizations & Teams',
+      integrations: 'Connectors & Apps',
+      api: 'API Keys & v1',
+      messaging: 'Contact & Messaging',
+      ownerRevenue: 'Owner: Revenue & Catalog',
+      ownerClients: 'Owner: Clients & Orgs',
+      ownerContacts: 'Owner: Contact Queue',
+      ownerMessaging: 'Owner: Direct Inbox',
+      ownerSecurity: 'Owner: Security & Alerts',
       overviewGroup: 'Platform',
       governanceGroup: 'Governance & Control',
+      enterpriseSpaceGroup: 'Enterprise Workspace',
+      ownerSpaceGroup: 'NEXUS Owner Space',
       systemGroup: 'Company & System',
     },
     common: {
@@ -983,8 +1005,19 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       documentation: 'Documentation',
       about: 'À propos & Fondateur',
       account: 'Compte & Accès',
+      organizations: 'Organisations & Équipes',
+      integrations: 'Connecteurs & Outils',
+      api: 'API v1 & Clés',
+      messaging: 'Contact & Messagerie',
+      ownerRevenue: 'Revenus & Catalogue',
+      ownerClients: 'Clients & Organisations',
+      ownerContacts: 'Demandes de contact',
+      ownerMessaging: 'Messagerie Propriétaire',
+      ownerSecurity: 'Sécurité & Alertes',
       overviewGroup: 'Plateforme',
       governanceGroup: 'Gouvernance & Contrôle',
+      enterpriseSpaceGroup: 'Espace Entreprise',
+      ownerSpaceGroup: 'Espace Propriétaire NEXUS',
       systemGroup: 'Entreprise & Système',
     },
     common: {

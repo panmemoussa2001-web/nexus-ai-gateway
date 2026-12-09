@@ -9,13 +9,20 @@ import {
   CreditCard,
   FileText,
   Home,
+  Inbox,
+  KeyRound,
   LayoutDashboard,
+  Lock,
   Menu,
+  MessageSquare,
   Play,
+  Plug,
   Settings as SettingsIcon,
   Shield,
   Sparkles,
+  TrendingUp,
   UserCircle2,
+  Users,
   X,
 } from 'lucide-react';
 import { useNexus } from '../state/NexusContext';
@@ -35,6 +42,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const pendingCount = approvals.filter((a) => a.status === 'pending').length;
+  const isOwnerAdmin = workspaceMode === 'account' && user?.role === 'admin';
 
   const navGroups: Array<{ label: string; items: NavItem[] }> = [
     {
@@ -62,6 +70,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { id: 'audit', label: t.nav.audit, icon: FileText },
       ],
     },
+    {
+      label: t.nav.enterpriseSpaceGroup,
+      items: [
+        { id: 'organizations', label: t.nav.organizations, icon: Users },
+        { id: 'integrations', label: t.nav.integrations, icon: Plug },
+        { id: 'api', label: t.nav.api, icon: KeyRound },
+        { id: 'messaging', label: t.nav.messaging, icon: MessageSquare },
+      ],
+    },
+    ...(isOwnerAdmin
+      ? [
+          {
+            label: t.nav.ownerSpaceGroup,
+            items: [
+              { id: 'owner-revenue' as PageId, label: t.nav.ownerRevenue, icon: TrendingUp },
+              { id: 'owner-clients' as PageId, label: t.nav.ownerClients, icon: Building2 },
+              { id: 'owner-contacts' as PageId, label: t.nav.ownerContacts, icon: Inbox },
+              { id: 'owner-messaging' as PageId, label: t.nav.ownerMessaging, icon: MessageSquare },
+              { id: 'owner-security' as PageId, label: t.nav.ownerSecurity, icon: Lock },
+            ],
+          },
+        ]
+      : []),
     {
       label: t.nav.systemGroup,
       items: [

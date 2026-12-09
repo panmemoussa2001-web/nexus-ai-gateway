@@ -35,6 +35,12 @@ export interface BackendHealthStatus {
   ok: boolean;
   service?: string;
   database?: string;
+  schemaVerified?: boolean;
+  tablesVerified?: number;
+  enterpriseSchemaReady?: boolean;
+  enterpriseTablesVerified?: number;
+  enterpriseTablesTotal?: number;
+  missingEnterpriseTables?: string[];
   emailProvider?: string;
   waveConfigured?: boolean;
   anyPaymentProviderConfigured?: boolean;
@@ -152,6 +158,12 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     ok?: boolean;
     service?: string;
     database?: string;
+    schemaVerified?: boolean;
+    tablesVerified?: number;
+    enterpriseSchemaReady?: boolean;
+    enterpriseTablesVerified?: number;
+    enterpriseTablesTotal?: number;
+    missingEnterpriseTables?: string[];
     emailProvider?: string;
     waveConfigured?: boolean;
     anyPaymentProviderConfigured?: boolean;
@@ -172,6 +184,12 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     ok: true,
     service: res.data.service,
     database: res.data.database,
+    schemaVerified: res.data.schemaVerified,
+    tablesVerified: res.data.tablesVerified,
+    enterpriseSchemaReady: res.data.enterpriseSchemaReady,
+    enterpriseTablesVerified: res.data.enterpriseTablesVerified,
+    enterpriseTablesTotal: res.data.enterpriseTablesTotal,
+    missingEnterpriseTables: res.data.missingEnterpriseTables,
     emailProvider: res.data.emailProvider,
     waveConfigured: res.data.waveConfigured,
     anyPaymentProviderConfigured: res.data.anyPaymentProviderConfigured,
@@ -179,3 +197,29 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     targetUrl,
   };
 }
+
+export async function downloadAuthenticatedCsv(path: string, filename: string): Promise<boolean> {
+  const targetUrl = resolveApiUrl(path);
+  const headers = new Headers({ 'X-Requested-With': 'XMLHttpRequest' });
+  if (inMemorySessionToken) {
+    headers.set('Authorization', `Bearer ${inMemorySessionToken}`);
+  }
+  const response = await fetch(targetUrl, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+  if (!response.ok) return false;
+  const csvText = await response.text();
+  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+

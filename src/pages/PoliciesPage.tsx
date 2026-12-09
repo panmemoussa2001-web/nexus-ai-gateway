@@ -1,8 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Check, RotateCcw, Shield } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Check, History, Play, RotateCcw, Shield } from 'lucide-react';
 import { DEFAULT_POLICY } from '../data/seedData';
+import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
-import { ActionCategory, AgentPermissionOverride, PolicyConfig, RuleId } from '../types/nexus';
+import {
+  ActionCategory,
+  AgentPermissionOverride,
+  PolicyConfig,
+  PolicyVersionRecord,
+  RuleId,
+} from '../types/nexus';
 
 const CONFIGURABLE_CATEGORIES: ActionCategory[] = [
   'read_reporting',
@@ -23,19 +30,51 @@ function getCategoryMode(policy: PolicyConfig, cat: ActionCategory): CategoryMod
 }
 
 export const PoliciesPage: React.FC = () => {
-  const { agents, policy, workspaceMode, updatePolicy, resetDefaultPolicy, canPerform, t } =
-    useNexus();
+  const {
+    user,
+    agents,
+    policy,
+    workspaceMode,
+    activeOrganizationId,
+    settings,
+    updatePolicy,
+    resetDefaultPolicy,
+    canPerform,
+    t,
+  } = useNexus();
+  const isFr = settings.language === 'fr';
   const canEditPolicies = canPerform('canEditPolicies');
   const [draft, setDraft] = useState<PolicyConfig>(policy);
   const [amountInput, setAmountInput] = useState<string>(String(policy.maxTransactionAmount));
   const [amountError, setAmountError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState(false);
 
+  const [versions, setVersions] = useState<PolicyVersionRecord[]>([]);
+  const [versionName, setVersionName] = useState('');
+  const [versionFeedback, setVersionFeedback] = useState<string | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<string | null>(null);
+
+  const loadVersions = useCallback(async () => {
+    if (!user || workspaceMode !== 'account') {
+      setVersions([]);
+      return;
+    }
+    const q = activeOrganizationId ? `?organizationId=${encodeURIComponent(activeOrganizationId)}` : '';
+    const res = await apiRequest<{ versions?: PolicyVersionRecord[] }>(`/api/governance/policies${q}`, {
+      method: 'GET',
+      lang: settings.language,
+    });
+    if (res.ok && res.data?.versions) {
+      setVersions(res.data.versions);
+    }
+  }, [user, workspaceMode, activeOrganizationId, settings.language]);
+
   useEffect(() => {
     setDraft(policy);
     setAmountInput(String(policy.maxTransactionAmount));
     setAmountError(null);
-  }, [policy, workspaceMode]);
+    void loadVersions();
+  }, [policy, workspaceMode, loadVersions]);
 
   const handleCategoryModeChange = (cat: ActionCategory, mode: CategoryMode) => {
     setSavedBanner(false);
@@ -315,6 +354,143 @@ export const PoliciesPage: React.FC = () => {
           </div>
         </aside>
       </form>
+
+      {/* Enterprise Policy Versioning & Dry-Run (Account Mode) */}
+      {user && workspaceMode === 'account' && (
+        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-blue-500" aria-hidden="true" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                {isFr
+                  ? `Versions de politiques serveur & Test Dry-Run (${versions.length})`
+                  : `Server Policy Versions & Dry-Run (${versions.length})`}
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                setDryRunResult(null);
+                const parsed = Number(amountInput) || draft.maxTransactionAmount;
+                const res = await apiRequest<{ evaluation?: { decision: string; riskLevel: string; triggeredRule: string } }>(
+                  '/api/governance/policies/dry-run',
+                  {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      agentId: agents[0]?.id ?? 'AGT-DRYRUN',
+                      requestedAction: 'Virement fournisseur test (dry-run)',
+                      category: 'financial_transaction',
+                      amount: Math.max(parsed + 500, 2500),
+                      description: 'Test dry-run de dépassement de plafond avant activation.',
+                      draftPolicy: { ...draft, maxTransactionAmount: parsed },
+                    }),
+                    lang: settings.language,
+                  }
+                );
+                if (res.ok && res.data?.evaluation) {
+                  setDryRunResult(
+                    `Dry-Run (${Math.max(parsed + 500, 2500)}) -> ${res.data.evaluation.decision} (${res.data.evaluation.triggeredRule}, risque ${res.data.evaluation.riskLevel})`
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/20"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isFr ? 'Tester brouillon (Dry-Run)' : 'Dry-Run Draft Policy'}</span>
+            </button>
+          </div>
+
+          {dryRunResult && (
+            <div className="rounded border border-blue-500/30 bg-blue-500/10 px-3 py-2 font-mono text-xs text-blue-800 dark:text-blue-200">
+              {dryRunResult}
+            </div>
+          )}
+
+          {versionFeedback && (
+            <div className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              {versionFeedback}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={versionName}
+              onChange={(e) => setVersionName(e.target.value)}
+              placeholder={isFr ? 'Nom de version (ex. Politique Q4 Stricte)' : 'Version label (e.g. Strict Q4 Policy)'}
+              className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              disabled={!canEditPolicies}
+              onClick={async () => {
+                setVersionFeedback(null);
+                const parsed = Number(amountInput) || draft.maxTransactionAmount;
+                const res = await apiRequest<{ version?: PolicyVersionRecord }>('/api/governance/policies', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    organizationId: activeOrganizationId,
+                    name: versionName || `Version ${new Date().toISOString().slice(0, 10)}`,
+                    policy: { ...draft, maxTransactionAmount: parsed },
+                    activate: true,
+                  }),
+                  lang: settings.language,
+                });
+                if (res.ok && res.data?.version) {
+                  setVersionName('');
+                  setVersionFeedback(
+                    isFr
+                      ? `Version v${res.data.version.versionNumber} créée et activée.`
+                      : `Version v${res.data.version.versionNumber} created and activated.`
+                  );
+                  await loadVersions();
+                }
+              }}
+              className="rounded-md bg-slate-900 dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              {isFr ? 'Publier nouvelle version active' : 'Publish Active Version'}
+            </button>
+          </div>
+
+          {versions.length > 0 && (
+            <div className="space-y-2">
+              {versions.map((v) => (
+                <div
+                  key={v.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                      v{v.versionNumber}
+                    </span>{' '}
+                    <span className="font-semibold text-slate-900 dark:text-white">{v.name}</span>
+                    <span className="ml-2 font-mono text-slate-500">
+                      (max ${v.maxTransactionAmount} · {v.status})
+                    </span>
+                  </div>
+                  {v.status !== 'active' && (
+                    <button
+                      type="button"
+                      disabled={!canEditPolicies}
+                      onClick={async () => {
+                        await apiRequest(`/api/governance/policies/${encodeURIComponent(v.id)}/activate`, {
+                          method: 'POST',
+                          lang: settings.language,
+                        });
+                        await loadVersions();
+                      }}
+                      className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      {isFr ? 'Restaurer' : 'Rollback / Activate'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

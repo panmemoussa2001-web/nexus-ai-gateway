@@ -5,6 +5,7 @@ import {
   Check,
   CreditCard,
   ExternalLink,
+  Layers,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -17,8 +18,23 @@ import {
   PaymentMethodSelector,
 } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
+import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
-import type { InvoiceRecord, PaymentMethodCode, PaymentRecord, PlanCode } from '../types/nexus';
+import type {
+  InvoiceRecord,
+  PaymentMethodCode,
+  PaymentRecord,
+  PlanCode,
+  ServiceCatalogItem,
+} from '../types/nexus';
+
+interface AnnualQuoteData {
+  monthlyTotalFcfa: number;
+  grossAnnualFcfa: number;
+  discountPct: number;
+  savingsFcfa: number;
+  netAnnualFcfa: number;
+}
 
 export const SubscriptionsPage: React.FC = () => {
   const {
@@ -29,6 +45,7 @@ export const SubscriptionsPage: React.FC = () => {
     publicMultiProviderReadiness,
     settings,
     startWaveCheckout,
+    refreshBillingOverview,
     navigate,
     t,
   } = useNexus();
@@ -37,6 +54,7 @@ export const SubscriptionsPage: React.FC = () => {
   const multiReadiness = billingOverview?.multiProviderReadiness ?? publicMultiProviderReadiness;
   const readiness = billingOverview?.waveReadiness ?? publicWaveReadiness;
 
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [desiredAgents, setDesiredAgents] = useState<number>(1);
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodCode>(() =>
     getDefaultSelectedMethod(multiReadiness)
@@ -49,6 +67,20 @@ export const SubscriptionsPage: React.FC = () => {
     waveConfigured: boolean;
     configMessage?: string;
   } | null>(null);
+  const [annualOrderNotice, setAnnualOrderNotice] = useState<{
+    orderReference: string;
+    amountFcfa: number;
+    checkoutUrl: string | null;
+    provider: string;
+    label: string;
+  } | null>(null);
+
+  // Annual quotes + 10-stream enterprise catalog
+  const [starterQuote, setStarterQuote] = useState<AnnualQuoteData | null>(null);
+  const [proQuote, setProQuote] = useState<AnnualQuoteData | null>(null);
+  const [catalogItems, setCatalogItems] = useState<ServiceCatalogItem[]>([]);
+  const [catalogQtyByCode, setCatalogQtyByCode] = useState<Record<string, number>>({});
+  const [buyingServiceCode, setBuyingServiceCode] = useState<string | null>(null);
 
   const activeSubscription =
     billingOverview?.subscription?.status === 'active' ? billingOverview.subscription : null;
@@ -62,6 +94,23 @@ export const SubscriptionsPage: React.FC = () => {
     }
   }, [multiReadiness, isSelectedMethodEnabled]);
 
+  useEffect(() => {
+    let active = true;
+    const loadCatalog = async () => {
+      const res = await apiRequest<{ catalog: ServiceCatalogItem[] }>(
+        '/api/monetization/catalog',
+        { method: 'GET', lang: settings.language }
+      );
+      if (active && res.ok && res.data?.catalog) {
+        setCatalogItems(res.data.catalog);
+      }
+    };
+    void loadCatalog();
+    return () => {
+      active = false;
+    };
+  }, [settings.language]);
+
   const starterPlan = plansCatalog.find((p) => p.code === 'STARTER') ?? plansCatalog[0];
   const proPlan = plansCatalog.find((p) => p.code === 'PRO') ?? plansCatalog[1] ?? plansCatalog[0];
 
@@ -74,19 +123,98 @@ export const SubscriptionsPage: React.FC = () => {
     [proPlan, desiredAgents]
   );
 
+  useEffect(() => {
+    if (billingCycle !== 'annual') return;
+    let active = true;
+    const extraStarter = Math.max(0, desiredAgents - starterPlan.includedAgents);
+    const extraPro = Math.max(0, desiredAgents - proPlan.includedAgents);
+    const loadQuotes = async () => {
+      const [qS, qP] = await Promise.all([
+        apiRequest<{ quote: AnnualQuoteData }>(
+          `/api/monetization/annual-quote?plan=STARTER&extraAgents=${extraStarter}`,
+          { method: 'GET', lang: settings.language }
+        ),
+        apiRequest<{ quote: AnnualQuoteData }>(
+          `/api/monetization/annual-quote?plan=PRO&extraAgents=${extraPro}`,
+          { method: 'GET', lang: settings.language }
+        ),
+      ]);
+      if (!active) return;
+      if (qS.ok && qS.data?.quote) setStarterQuote(qS.data.quote);
+      if (qP.ok && qP.data?.quote) setProQuote(qP.data.quote);
+    };
+    void loadQuotes();
+    return () => {
+      active = false;
+    };
+  }, [billingCycle, desiredAgents, starterPlan.includedAgents, proPlan.includedAgents, settings.language]);
+
+  const computeLocalAnnual = (monthlyTotalFcfa: number): AnnualQuoteData => {
+    const gross = monthlyTotalFcfa * 12;
+    const net = Math.round(gross * 0.85);
+    return {
+      monthlyTotalFcfa,
+      grossAnnualFcfa: gross,
+      discountPct: 15,
+      savingsFcfa: gross - net,
+      netAnnualFcfa: net,
+    };
+  };
+
   const handleSubscribe = async (planCode: PlanCode) => {
     setCheckoutError(null);
+    setAnnualOrderNotice(null);
     if (!user) {
       navigate('account');
       return;
     }
 
     const planObj = planCode === 'PRO' ? proPlan : starterPlan;
+    const extraForOrder = Math.max(0, desiredAgents - planObj.includedAgents);
+
+    if (billingCycle === 'annual') {
+      setSubmittingPlan(planCode);
+      const res = await apiRequest<{
+        ok: boolean;
+        orderReference: string;
+        amountFcfa: number;
+        checkoutUrl: string | null;
+        provider: string;
+      }>('/api/monetization/checkout', {
+        method: 'POST',
+        lang: settings.language,
+        body: JSON.stringify({
+          kind: 'annual_subscription',
+          planCode,
+          extraAgentsCount: extraForOrder,
+          paymentMethod: selectedMethod,
+        }),
+      });
+      setSubmittingPlan(null);
+      if (!res.ok || !res.data) {
+        setCheckoutError(
+          res.error ??
+            (isFr
+              ? 'Impossible d’initier la commande annuelle.'
+              : 'Unable to initiate annual order.')
+        );
+        return;
+      }
+      setAnnualOrderNotice({
+        orderReference: res.data.orderReference,
+        amountFcfa: res.data.amountFcfa,
+        checkoutUrl: res.data.checkoutUrl,
+        provider: res.data.provider,
+        label: isFr ? `Abonnement annuel ${planCode} (-15%)` : `Annual ${planCode} Plan (-15%)`,
+      });
+      await refreshBillingOverview();
+      return;
+    }
+
     const isUpgrade =
       Boolean(activeSubscription) &&
       activeSubscription?.planCode === 'STARTER' &&
       planCode === 'PRO';
-    const extraForOrder = Math.max(0, desiredAgents - planObj.includedAgents);
 
     setSubmittingPlan(planCode);
     const res = await startWaveCheckout({
@@ -115,6 +243,51 @@ export const SubscriptionsPage: React.FC = () => {
     });
   };
 
+  const handleCatalogCheckout = async (item: ServiceCatalogItem) => {
+    setCheckoutError(null);
+    setAnnualOrderNotice(null);
+    if (!user) {
+      navigate('account');
+      return;
+    }
+    const qty = Math.max(1, catalogQtyByCode[item.code] ?? 1);
+    setBuyingServiceCode(item.code);
+    const res = await apiRequest<{
+      ok: boolean;
+      orderReference: string;
+      amountFcfa: number;
+      checkoutUrl: string | null;
+      provider: string;
+    }>('/api/monetization/checkout', {
+      method: 'POST',
+      lang: settings.language,
+      body: JSON.stringify({
+        kind: 'catalog_service',
+        serviceCode: item.code,
+        quantity: qty,
+        paymentMethod: selectedMethod,
+      }),
+    });
+    setBuyingServiceCode(null);
+    if (!res.ok || !res.data) {
+      setCheckoutError(
+        res.error ??
+          (isFr
+            ? 'Impossible d’initier la commande de service B2B.'
+            : 'Unable to start B2B service checkout.')
+      );
+      return;
+    }
+    setAnnualOrderNotice({
+      orderReference: res.data.orderReference,
+      amountFcfa: res.data.amountFcfa,
+      checkoutUrl: res.data.checkoutUrl,
+      provider: res.data.provider,
+      label: `${isFr ? item.nameFr : item.nameEn} (×${qty})`,
+    });
+    await refreshBillingOverview();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
@@ -127,16 +300,46 @@ export const SubscriptionsPage: React.FC = () => {
           </p>
         </div>
 
-        {user && (
-          <button
-            type="button"
-            onClick={() => navigate('billing')}
-            className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap self-start sm:self-auto"
-          >
-            <CreditCard className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
-            <span>{t.nav.billing}</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {/* Monthly vs Annual (-15%) Switch */}
+          <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1">
+            <button
+              type="button"
+              onClick={() => setBillingCycle('monthly')}
+              data-testid="billing-cycle-monthly"
+              className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+                billingCycle === 'monthly'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isFr ? 'Mensuel' : 'Monthly'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingCycle('annual')}
+              data-testid="billing-cycle-annual"
+              className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+                billingCycle === 'annual'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isFr ? 'Annuel (-15%)' : 'Annual (-15%)'}
+            </button>
+          </div>
+
+          {user && (
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <CreditCard className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+              <span>{t.nav.billing}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <WaveConfigBanner readiness={readiness} multiReadiness={multiReadiness} />
@@ -154,6 +357,45 @@ export const SubscriptionsPage: React.FC = () => {
         >
           {checkoutError}
         </div>
+      )}
+
+      {annualOrderNotice && (
+        <section
+          aria-label={isFr ? 'Commande annuelle ou service B2B' : 'Annual or B2B order'}
+          className="rounded-lg border border-emerald-500/40 bg-white dark:bg-[#0E1729] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <div className="font-mono text-xs text-emerald-600 dark:text-emerald-400">
+              {annualOrderNotice.orderReference} · {annualOrderNotice.provider.toUpperCase()}
+            </div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              {annualOrderNotice.label} — {formatFcfa(annualOrderNotice.amountFcfa, settings.language)}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {annualOrderNotice.checkoutUrl &&
+              isTrustedProviderCheckoutUrl(annualOrderNotice.checkoutUrl) && (
+                <a
+                  href={annualOrderNotice.checkoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  <span>{t.saas.wavePayBtn}</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+            <button
+              type="button"
+              onClick={() => navigate('billing')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span>{t.nav.billing}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Pending / Created Order Summary */}
@@ -223,9 +465,19 @@ export const SubscriptionsPage: React.FC = () => {
         {[starterPlan, proPlan].map((plan) => {
           const isPro = plan.code === 'PRO';
           const calc = isPro ? proCalc : starterCalc;
-          const isCurrentPlan = activeSubscription?.planCode === plan.code;
+          const annualQuote = isPro
+            ? proQuote ?? computeLocalAnnual(calc.totalMonthlyFcfa)
+            : starterQuote ?? computeLocalAnnual(calc.totalMonthlyFcfa);
+          const displayOrderAmount =
+            billingCycle === 'annual' ? annualQuote.netAnnualFcfa : calc.totalMonthlyFcfa;
+
+          const isCurrentPlan =
+            billingCycle === 'monthly' && activeSubscription?.planCode === plan.code;
           const isUpgradeCandidate =
-            Boolean(activeSubscription) && activeSubscription?.planCode === 'STARTER' && isPro;
+            billingCycle === 'monthly' &&
+            Boolean(activeSubscription) &&
+            activeSubscription?.planCode === 'STARTER' &&
+            isPro;
           const features = isFr ? plan.featuresFr : plan.featuresEn;
 
           return (
@@ -297,12 +549,17 @@ export const SubscriptionsPage: React.FC = () => {
               <div className="space-y-3 pt-2">
                 <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 flex items-center justify-between text-xs">
                   <span className="text-slate-600 dark:text-slate-400">
-                    {isFr
-                      ? `Estimation pour ${desiredAgents} agent(s) actif(s)`
-                      : `Estimate for ${desiredAgents} active agent(s)`}
+                    {billingCycle === 'annual'
+                      ? isFr
+                        ? `Annuel (-15%, économie ${formatFcfa(annualQuote.savingsFcfa, 'fr')}) · ${desiredAgents} agent(s)`
+                        : `Annual (-15%, save ${formatFcfa(annualQuote.savingsFcfa, 'en')}) · ${desiredAgents} agent(s)`
+                      : isFr
+                        ? `Estimation pour ${desiredAgents} agent(s) actif(s)`
+                        : `Estimate for ${desiredAgents} active agent(s)`}
                   </span>
                   <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                    {formatFcfa(calc.totalMonthlyFcfa, settings.language)} {t.saas.perMonth}
+                    {formatFcfa(displayOrderAmount, settings.language)}{' '}
+                    {billingCycle === 'annual' ? (isFr ? '/ an' : '/ yr') : t.saas.perMonth}
                   </span>
                 </div>
 
@@ -336,7 +593,7 @@ export const SubscriptionsPage: React.FC = () => {
                           ? t.saas.currentPlanBtn
                           : isUpgradeCandidate
                             ? t.saas.upgradeToProBtn
-                            : `${t.saas.selectPlanBtn} · ${formatPaymentMethodLabel(selectedMethod)} (${formatFcfa(calc.totalMonthlyFcfa, settings.language)})`}
+                            : `${t.saas.selectPlanBtn} · ${formatPaymentMethodLabel(selectedMethod)} (${formatFcfa(displayOrderAmount, settings.language)})`}
                   </span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
@@ -435,6 +692,100 @@ export const SubscriptionsPage: React.FC = () => {
           </table>
         </div>
       </section>
+
+      {/* Enterprise Service Catalog & B2B Credits (10 revenue streams) */}
+      {catalogItems.length > 0 && (
+        <section
+          data-testid="enterprise-catalog-section"
+          className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                {isFr
+                  ? 'Catalogue Services Entreprise, Crédits & Déploiements B2B'
+                  : 'Enterprise Services, Usage Credits & B2B Deployments'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isFr
+                  ? 'Commandez des packs de crédits d’actions IA, un accès API dédié, des intégrations avancées ou un accompagnement sur mesure.'
+                  : 'Order AI action credit packs, dedicated API access, advanced integrations, or enterprise onboarding.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {catalogItems.map((item) => {
+              const qty = catalogQtyByCode[item.code] ?? 1;
+              const isBusy = buyingServiceCode === item.code;
+              return (
+                <article
+                  key={item.code}
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] uppercase text-blue-600 dark:text-blue-400">
+                        {item.revenueType}
+                      </span>
+                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                        {formatFcfa(item.unitPriceFcfa, settings.language)}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      {isFr ? item.nameFr : item.nameEn}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {isFr ? item.descriptionFr : item.descriptionEn}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <label htmlFor={`qty-${item.code}`} className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isFr ? 'Qté' : 'Qty'}
+                      </label>
+                      <input
+                        id={`qty-${item.code}`}
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={qty}
+                        onChange={(e) =>
+                          setCatalogQtyByCode((prev) => ({
+                            ...prev,
+                            [item.code]: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                          }))
+                        }
+                        className="w-14 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2 py-1 font-mono text-xs text-slate-900 dark:text-white tabular-nums"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy || (Boolean(user) && !isSelectedMethodEnabled)}
+                      onClick={() => {
+                        void handleCatalogCheckout(item);
+                      }}
+                      className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      {!user
+                        ? isFr
+                          ? 'Connexion requise'
+                          : 'Sign in'
+                        : isBusy
+                          ? '...'
+                          : isFr
+                            ? `Commander (${formatFcfa(item.unitPriceFcfa * qty, 'fr')})`
+                            : `Order (${formatFcfa(item.unitPriceFcfa * qty, 'en')})`}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

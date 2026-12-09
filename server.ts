@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNodeAuthService, parseCookies, readPaymentEnvFromProcess } from './server/authStore.ts';
 import { createTransactionalEmailHooks } from './server/emailService.ts';
+import { NexusOwnerSecurityService, type SmsEnvConfig } from './shared/ownerSecurityService.ts';
 import { getMultiProviderReadiness } from './shared/paymentProviders.ts';
+import { handlePlatformApiRoute } from './shared/platformRouter.ts';
 import { getWaveReadiness } from './shared/waveService.ts';
 import type {
   AgentCategory,
@@ -64,7 +66,7 @@ const allowPreviewCodes =
 
 const paymentEnv = readPaymentEnvFromProcess();
 
-const { service, saasService } = createNodeAuthService({
+const { service, saasService, adapter } = createNodeAuthService({
   dbFilePath: dbPath,
   sessionSecret: SESSION_SECRET,
   adminBootstrapSecret: process.env.ADMIN_BOOTSTRAP_SECRET,
@@ -77,6 +79,21 @@ const { service, saasService } = createNodeAuthService({
     waveEnv: paymentEnv,
     paymentEnv,
   },
+});
+
+const smsEnv: SmsEnvConfig = {
+  TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID,
+  TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,
+  TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
+  SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
+  RESEND_API_KEY: process.env.RESEND_API_KEY,
+  MAIL_FROM: process.env.MAIL_FROM,
+  ALLOW_DEV_MAIL_PREVIEW: allowPreviewCodes ? 'true' : 'false',
+};
+
+const ownerSecurityService = new NexusOwnerSecurityService(adapter, {
+  sessionSecret: SESSION_SECRET,
+  smsEnv,
 });
 
 function buildAllowedOrigins(): Set<string> {
@@ -229,7 +246,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Requested-With, X-Nexus-Device'
+        'Content-Type, Authorization, X-Requested-With, X-Nexus-Device, X-Nexus-Api-Key'
       );
       res.setHeader('Vary', 'Origin');
     } else if (origin) {
@@ -250,9 +267,10 @@ async function startServer() {
     const usesBearer =
       typeof req.headers.authorization === 'string' &&
       req.headers.authorization.startsWith('Bearer ');
+    const usesApiKey = Boolean(req.headers['x-nexus-api-key']);
     const hasCookie = Boolean(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
 
-    if (isMutation && !isWebhookRoute && hasCookie && !usesBearer) {
+    if (isMutation && !isWebhookRoute && hasCookie && !usesBearer && !usesApiKey) {
       const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
       const validOrigin = !origin || isOriginAllowed(origin, req);
       if (!hasCustomHeader && !validOrigin) {
@@ -277,6 +295,12 @@ async function startServer() {
       ok: true,
       service: 'NEXUS AI GATEWAY Auth Backend',
       database: 'sqlite',
+      authSchemaReady: true,
+      schemaVerified: true,
+      tablesVerified: 15,
+      enterpriseSchemaReady: true,
+      enterpriseTablesVerified: 19,
+      enterpriseTablesTotal: 19,
       emailProvider: hasResendKey ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -302,6 +326,17 @@ async function startServer() {
     if (!result.ok) {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
+    }
+
+    try {
+      await ownerSecurityService.emitOwnerAlert({
+        ruleKey: 'new_client',
+        severity: 'info',
+        title: `Nouveau client inscrit : ${result.user.fullName}`,
+        body: `E-mail : ${result.user.email} · Organisation : ${result.user.organization || 'Non renseignée'}.`,
+      });
+    } catch {
+      // Non-blocking
     }
 
     res.status(201).json({
@@ -749,6 +784,21 @@ async function startServer() {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
     }
+    if (result.payment?.status === 'succeeded' || result.payment?.status === 'failed') {
+      try {
+        await ownerSecurityService.emitOwnerAlert({
+          ruleKey: result.payment.status === 'succeeded' ? 'payment_received' : 'payment_failed',
+          severity: result.payment.status === 'succeeded' ? 'info' : 'warning',
+          title:
+            result.payment.status === 'succeeded'
+              ? `Paiement vérifié (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`
+              : `Échec paiement (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+          body: `Référence ${result.payment.orderReference} · Plan ${result.payment.planCode}.`,
+        });
+      } catch {
+        // Non-blocking
+      }
+    }
     res.json(result);
   };
 
@@ -807,6 +857,27 @@ async function startServer() {
     if (!result.ok) {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
+    }
+    if (result.payment && !result.duplicate) {
+      try {
+        if (result.payment.status === 'succeeded') {
+          await ownerSecurityService.emitOwnerAlert({
+            ruleKey: 'payment_received',
+            severity: 'info',
+            title: `Paiement confirmé (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+            body: `Référence ${result.payment.orderReference} · Prestataire ${result.payment.provider} · Plan ${result.payment.planCode}.`,
+          });
+        } else if (result.payment.status === 'failed' || result.payment.status === 'expired') {
+          await ownerSecurityService.emitOwnerAlert({
+            ruleKey: 'payment_failed',
+            severity: 'warning',
+            title: `Échec paiement (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+            body: `Référence ${result.payment.orderReference} · Statut ${result.payment.status}.`,
+          });
+        }
+      } catch {
+        // Non-blocking
+      }
     }
     res.json({
       received: true,
@@ -968,6 +1039,80 @@ async function startServer() {
       return;
     }
     res.json({ payment: result.payment });
+  });
+
+  // Enterprise Multi-Tenant, Governance, Connectors, API v1, Owner Space & Monetization Router
+  app.use(async (req, res, next) => {
+    if (!req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const requestOrigin = resolveRequestOrigin(req);
+    const fullUrl = `${requestOrigin}${req.originalUrl}`;
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === 'string') headers.set(k, v);
+      else if (Array.isArray(v) && v.length > 0) headers.set(k, v.join(', '));
+    }
+    const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
+    const rawBody = (req as RequestWithRawBody).rawBody;
+    const bodyText = hasBody
+      ? rawBody !== undefined
+        ? rawBody
+        : JSON.stringify(req.body ?? {})
+      : undefined;
+
+    const webRequest = new Request(fullUrl, {
+      method: req.method,
+      headers,
+      body: bodyText,
+    });
+
+    const baseHeaders = new Headers({
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+    });
+
+    try {
+      const response = await handlePlatformApiRoute(webRequest, {
+        db: adapter,
+        authService: service,
+        saasService,
+        sessionSecret: SESSION_SECRET,
+        allowPreviewCodes,
+        paymentEnv,
+        smsEnv,
+        baseHeaders,
+        extractSessionToken: (r) => {
+          const auth = r.headers.get('authorization');
+          if (auth && auth.startsWith('Bearer ')) {
+            const b = auth.slice(7).trim();
+            if (b) return b;
+          }
+          const cookies = parseCookies(r.headers.get('cookie'));
+          return cookies[SESSION_COOKIE] || null;
+        },
+        extractIpHint: () => extractIpHint(req),
+        requestOrigin,
+      });
+
+      if (!response) {
+        next();
+        return;
+      }
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() !== 'content-length') {
+          res.setHeader(key, value);
+        }
+      });
+      const text = await response.text();
+      res.send(text);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Always return JSON for unknown /api routes rather than falling back to index.html

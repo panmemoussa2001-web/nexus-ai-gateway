@@ -1,0 +1,673 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../worker';
+import type { D1Database, D1PreparedStatement } from './edgeHandler';
+import { NodeSqliteAdapter } from '../server/sqliteStore';
+import { NexusAuthService } from './authCore';
+import { NexusSaasService } from './saasService';
+import { NexusOrganizationService } from './organizationService';
+import { NexusGovernanceService } from './governanceService';
+import { NexusIntegrationAndApiService } from './integrationAndApiService';
+import { NexusOwnerSecurityService } from './ownerSecurityService';
+import { NexusContactAndMessagingService } from './contactAndMessagingService';
+import { computeAnnualSubscriptionQuote, NexusMonetizationService } from './monetizationService';
+import { validateSafeHttpsUrl } from './cryptoHelpers';
+
+const TEST_SECRET = 'nexus-enterprise-test-session-secret-32-chars-ok';
+
+function createD1MemoryShim(): { d1: D1Database; rawDb: DatabaseSync } {
+  const rawDb = new DatabaseSync(':memory:');
+  rawDb.exec('PRAGMA foreign_keys = ON;');
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  for (const file of files) {
+    const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    rawDb.exec(sql);
+  }
+
+  const d1: D1Database = {
+    prepare(query: string): D1PreparedStatement {
+      let boundValues: unknown[] = [];
+      const stmtApi: D1PreparedStatement = {
+        bind(...values: unknown[]): D1PreparedStatement {
+          for (const val of values) {
+            if (val === undefined) {
+              throw new Error("D1_TYPE_ERROR: Type 'undefined' not supported for value");
+            }
+          }
+          boundValues = values;
+          return stmtApi;
+        },
+        async first<T = Record<string, unknown>>(): Promise<T | null> {
+          const stmt = rawDb.prepare(query);
+          const row = stmt.get(...(boundValues as never[])) as T | undefined;
+          return row ?? null;
+        },
+        async all<T = Record<string, unknown>>(): Promise<{ results?: T[] }> {
+          const stmt = rawDb.prepare(query);
+          const rows = stmt.all(...(boundValues as never[])) as T[];
+          return { results: rows };
+        },
+        async run(): Promise<{ meta?: { changes?: number } }> {
+          const stmt = rawDb.prepare(query);
+          const result = stmt.run(...(boundValues as never[]));
+          return { meta: { changes: Number(result.changes ?? 0) } };
+        },
+      };
+      return stmtApi;
+    },
+  };
+
+  return { d1, rawDb };
+}
+
+function createServiceHarness() {
+  const adapter = new NodeSqliteAdapter(':memory:');
+  const auth = new NexusAuthService(adapter, {
+    sessionSecret: TEST_SECRET,
+    allowPreviewCodes: true,
+    adminBootstrapSecret: 'claim-owner-secret',
+  });
+  const saas = new NexusSaasService(adapter, {});
+  const orgs = new NexusOrganizationService(adapter, { allowPreviewTokens: true });
+  const integrations = new NexusIntegrationAndApiService(adapter, { sessionSecret: TEST_SECRET });
+  const gov = new NexusGovernanceService(adapter, { integrationService: integrations, orgService: orgs });
+  const ownerSec = new NexusOwnerSecurityService(adapter, { sessionSecret: TEST_SECRET });
+  const contactMsg = new NexusContactAndMessagingService(adapter);
+  const monetization = new NexusMonetizationService(adapter, saas);
+  return { adapter, rawDb: adapter, auth, saas, orgs, integrations, gov, ownerSec, contactMsg, monetization };
+}
+
+async function createVerifiedUser(
+  auth: NexusAuthService,
+  email: string,
+  fullName: string,
+  password = 'StrongPassword123!'
+) {
+  const reg = await auth.registerUser({
+    fullName,
+    email,
+    organization: 'Test Corp',
+    password,
+  });
+  assert.equal(reg.ok, true);
+  if (!reg.ok) throw new Error('register failed');
+  const code = reg.verificationPreviewCode;
+  assert.ok(code);
+  const ver = await auth.verifyEmail({ email, code: code! }, { ipHint: '127.0.0.1' });
+  assert.equal(ver.ok, true);
+  if (!ver.ok) throw new Error('verify failed');
+  return ver.user;
+}
+
+test('1. Worker /api/health verifies 15 core/extended tables AND 19 enterprise tables after 0001..0010 migrations', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  try {
+    const env = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+    const res = await worker.fetch(new Request('https://nexus.workers.dev/api/health'), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      tablesVerified: number;
+      schemaVerified: boolean;
+      enterpriseSchemaReady: boolean;
+      enterpriseTablesVerified: number;
+      enterpriseTablesTotal: number;
+      missingEnterpriseTables: string[];
+    };
+    assert.equal(body.ok, true);
+    assert.equal(body.schemaVerified, true);
+    assert.equal(body.tablesVerified, 15);
+    assert.equal(body.enterpriseSchemaReady, true);
+    assert.equal(body.enterpriseTablesVerified, 19);
+    assert.equal(body.enterpriseTablesTotal, 19);
+    assert.deepEqual(body.missingEnterpriseTables, []);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('2. Multi-tenant organizations, cross-org isolation, invitations, and RBAC updates', async () => {
+  const { rawDb, auth, orgs } = createServiceHarness();
+  try {
+    const ownerA = await createVerifiedUser(auth, 'owner-a@entreprise.sn', 'Amadou Diallo');
+    const memberB = await createVerifiedUser(auth, 'sec-b@entreprise.sn', 'Fatou Ndiaye');
+    const outsiderC = await createVerifiedUser(auth, 'outsider@other.sn', 'Outsider User');
+
+    const created = await orgs.createOrganization(ownerA.id, {
+      name: 'Banque Atlantique IA',
+      sector: 'banking_insurance',
+      country: 'SN',
+      currency: 'XOF',
+    });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+
+    // Cross-org access denied for non-member outsiderC
+    const denied = await orgs.listMembersAndInvitations(created.organization.id, outsiderC.id);
+    assert.equal(denied.ok, false);
+    if (!denied.ok) assert.equal(denied.status, 403);
+
+    // Owner invites memberB
+    const invite = await orgs.inviteMember(created.organization.id, ownerA.id, {
+      email: 'sec-b@entreprise.sn',
+      role: 'security_officer',
+    });
+    assert.equal(invite.ok, true);
+    if (!invite.ok || !invite.invitation.previewToken) return;
+
+    const accepted = await orgs.acceptInvitation(memberB.id, memberB.email, invite.invitation.previewToken);
+    assert.equal(accepted.ok, true);
+
+    const listRes = await orgs.listMembersAndInvitations(created.organization.id, memberB.id);
+    assert.equal(listRes.ok, true);
+    if (listRes.ok) {
+      assert.equal(listRes.members.length, 2);
+    }
+
+    // Owner updates memberB role
+    const patch = await orgs.updateMemberRoleOrStatus(created.organization.id, ownerA.id, memberB.id, {
+      role: 'admin',
+      status: 'active',
+    });
+    assert.equal(patch.ok, true);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('3. SSRF protection blocks unsafe URLs and integration secrets remain encrypted & masked', async () => {
+  assert.equal(validateSafeHttpsUrl('http://crm.example.com/hook').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://127.0.0.1/admin').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://169.254.169.254/latest/meta-data').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://10.0.0.5/internal').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://192.168.1.10/api').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://localhost:3000/test').ok, false);
+  assert.equal(validateSafeHttpsUrl('https://api.stripe.com/v1/hooks').ok, true);
+
+  const { rawDb, auth, integrations } = createServiceHarness();
+  try {
+    const client = await createVerifiedUser(auth, 'client-int@corp.sn', 'Client Int');
+    const bad = await integrations.createIntegration(client.id, {
+      name: 'Local SSRF Attempt',
+      category: 'custom_api',
+      baseUrl: 'https://169.254.169.254/latest',
+      apiSecret: 'secret-token-value',
+    });
+    assert.equal(bad.ok, false);
+
+    const good = await integrations.createIntegration(client.id, {
+      name: 'CRM Enterprise Production',
+      category: 'crm',
+      providerLabel: 'HubSpot Custom',
+      baseUrl: 'https://hooks.enterprise-crm.example/webhook',
+      authType: 'hmac_webhook',
+      apiSecret: 'super-secret-api-credential-12345',
+      rateLimitPerMin: 20,
+    });
+    assert.equal(good.ok, true);
+    if (!good.ok) return;
+
+    // Returned integration must mask secret and never expose plaintext apiSecret or webhookSecret
+    assert.ok(!good.integration.maskedSecret.includes('super-secret-api-credential-12345'));
+    const rawRow = await integrations.listIntegrations(client.id);
+    assert.equal(rawRow.length, 1);
+    assert.equal(JSON.stringify(rawRow).includes('super-secret-api-credential-12345'), false);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('4. 9-step governance engine, policy versioning, atomic single-execution approval, SHA-256 chain & tamper detection', async () => {
+  const { rawDb, adapter, auth, orgs, gov } = createServiceHarness();
+  try {
+    const user = await createVerifiedUser(auth, 'gov@bank.sn', 'Chief Risk Officer');
+    // Insert active subscription & agent directly so quota/subscription check passes realistically
+    const now = new Date().toISOString();
+    const future = new Date(Date.now() + 30 * 86400_000).toISOString();
+    await adapter.run(
+      `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at)
+       VALUES (?, ?, 'PRO', 'active', 1, 2, 14000, ?, ?, 0, ?, ?)`,
+      ['SUB-TEST-1', user.id, now, future, now, now]
+    );
+    await adapter.run(
+      `INSERT INTO agents (id, user_id, name, description, category, status, is_included_in_plan, billing_state, rules_json, created_at, updated_at)
+       VALUES (?, ?, 'FinOps Bot', 'Automated treasury agent', 'Finance', 'active', 1, 'included', '{"override":"inherit","note":""}', ?, ?)`,
+      ['AGT-FIN-1', user.id, now, now]
+    );
+
+    // Policy v1 + v2 + rollback
+    const v1 = await gov.createPolicyVersion(user.id, user.id, user.email, {
+      name: 'Politique Initiale',
+      policy: {
+        maxTransactionAmount: 5000,
+        prohibitedCategories: ['data_deletion'],
+        approvalRequiredCategories: ['financial_transaction'],
+        allowedCategories: ['read_reporting', 'system_monitoring'],
+        agentPermissions: {},
+      },
+      activate: true,
+    });
+    assert.equal(v1.ok, true);
+    if (!v1.ok) return;
+
+    const v2 = await gov.createPolicyVersion(user.id, user.id, user.email, {
+      name: 'Politique Stricte',
+      policy: {
+        maxTransactionAmount: 1000,
+        prohibitedCategories: ['data_deletion', 'confidential_access'],
+        approvalRequiredCategories: ['financial_transaction', 'external_communication'],
+        allowedCategories: ['read_reporting'],
+        agentPermissions: {},
+      },
+      activate: true,
+    });
+    assert.equal(v2.ok, true);
+
+    const rollback = await gov.activatePolicyVersion(user.id, user.id, user.email, v1.version.id);
+    assert.equal(rollback.ok, true);
+
+    // Dry-run test
+    const dry = await gov.dryRunPolicyTest(user.id, {
+      agentId: 'AGT-FIN-1',
+      requestedAction: 'Export weekly report',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Read-only finance weekly KPI export',
+    });
+    assert.equal(dry.ok, true);
+    if (dry.ok) assert.equal(dry.evaluation.decision, 'ALLOW');
+
+    // Submit allowed action (no connector -> honest executed_no_connector)
+    const allowRes = await gov.submitGatewayAction(user.id, user.id, user.email, {
+      agentId: 'AGT-FIN-1',
+      requestedAction: 'Generate KPI summary',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Generate verified KPI summary for board meeting',
+    });
+    assert.equal(allowRes.ok, true);
+    if (allowRes.ok) {
+      assert.equal(allowRes.action.decision, 'ALLOW');
+      assert.equal(allowRes.action.executionStatus, 'executed_no_connector');
+    }
+
+    // Submit approval-required financial action
+    const pendRes = await gov.submitGatewayAction(user.id, user.id, user.email, {
+      agentId: 'AGT-FIN-1',
+      requestedAction: 'Wire transfer supplier',
+      category: 'financial_transaction',
+      amount: 3500,
+      description: 'Execute supplier wire settlement',
+    });
+    assert.equal(pendRes.ok, true);
+    if (!pendRes.ok || !pendRes.approvalRequest) {
+      assert.fail('Expected approval request');
+    }
+    assert.equal(pendRes.action.executionStatus, 'awaiting_approval');
+
+    // Approve once -> succeeds
+    const app1 = await gov.reviewApprovalRequest(
+      user.id,
+      user.id,
+      user.email,
+      pendRes.approvalRequest.requestId,
+      'approved',
+      'Validated invoice #88'
+    );
+    assert.equal(app1.ok, true);
+
+    // Replay approval -> rejected 409 ALREADY_REVIEWED (single execution guarantee)
+    const app2 = await gov.reviewApprovalRequest(
+      user.id,
+      user.id,
+      user.email,
+      pendRes.approvalRequest.requestId,
+      'approved',
+      'Duplicate attempt'
+    );
+    assert.equal(app2.ok, false);
+    if (!app2.ok) assert.equal(app2.status, 409);
+
+    // Verify SHA-256 chain intact
+    const chainOk = await gov.verifyAuditChain(user.id);
+    assert.equal(chainOk.valid, true);
+    assert.ok(chainOk.totalEvents >= 4);
+
+    // Verify CSV formula neutralization
+    await orgs.createOrganization(user.id, { name: 'Bank SN' });
+    const csv = await gov.exportAuditEventsCsv(user.id);
+    assert.ok(csv.includes('Seq,ID,CreatedAt'));
+
+    // Simulate tampering on an audit row -> tamper detector catches it immediately
+    await adapter.run(
+      `UPDATE audit_events SET summary_fr = '=CMD("evil")' WHERE event_seq = 1 AND user_id = ?`,
+      [user.id]
+    );
+    const chainBroken = await gov.verifyAuditChain(user.id);
+    assert.equal(chainBroken.valid, false);
+    assert.equal(chainBroken.brokenAtSeq, 1);
+
+    const csvSafe = await gov.exportAuditEventsCsv(user.id);
+    assert.ok(csvSafe.includes("'=CMD"));
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('5. Outbound HTTPS connector dispatch signs HMAC header and handles public API v1 key scopes/revocation', async () => {
+  const { rawDb, adapter, auth } = createServiceHarness();
+  try {
+    let capturedHeaders: Record<string, string> = {};
+    const mockFetch = async (_url: string, init?: RequestInit): Promise<Response> => {
+      const hdrs = new Headers(init?.headers);
+      hdrs.forEach((v, k) => {
+        capturedHeaders[k.toLowerCase()] = v;
+      });
+      return new Response(JSON.stringify({ received: true }), { status: 200 });
+    };
+
+    const integrations = new NexusIntegrationAndApiService(adapter, {
+      sessionSecret: TEST_SECRET,
+      fetchFn: mockFetch,
+    });
+    const orgs = new NexusOrganizationService(adapter);
+    const gov = new NexusGovernanceService(adapter, { integrationService: integrations, orgService: orgs });
+
+    const user = await createVerifiedUser(auth, 'api-user@tech.sn', 'API Lead');
+    const now = new Date().toISOString();
+    const future = new Date(Date.now() + 30 * 86400_000).toISOString();
+    await adapter.run(
+      `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at)
+       VALUES (?, ?, 'PRO', 'active', 1, 0, 10000, ?, ?, 0, ?, ?)`,
+      ['SUB-API-1', user.id, now, future, now, now]
+    );
+    await adapter.run(
+      `INSERT INTO agents (id, user_id, name, description, category, status, is_included_in_plan, billing_state, rules_json, created_at, updated_at)
+       VALUES (?, ?, 'Webhook Bot', 'Webhook dispatcher', 'Operations', 'active', 1, 'included', '{"override":"inherit","note":""}', ?, ?)`,
+      ['AGT-WH-1', user.id, now, now]
+    );
+
+    const intRes = await integrations.createIntegration(user.id, {
+      name: 'ERP Webhook',
+      category: 'orders',
+      baseUrl: 'https://erp.example.com/nexus-hook',
+      authType: 'hmac_webhook',
+      apiSecret: 'erp-token',
+    });
+    assert.equal(intRes.ok, true);
+    if (!intRes.ok) return;
+
+    const actionRes = await gov.submitGatewayAction(user.id, user.id, user.email, {
+      agentId: 'AGT-WH-1',
+      requestedAction: 'Generate weekly report',
+      category: 'read_reporting',
+      amount: 0,
+      description: 'Read verified monthly analytics reporting summary',
+      integrationId: intRes.integration.id,
+    });
+    assert.equal(actionRes.ok, true);
+    if (actionRes.ok) {
+      assert.equal(actionRes.action.executionStatus, 'executed_connector');
+      assert.ok(capturedHeaders['x-nexus-signature']);
+      assert.ok(capturedHeaders['x-nexus-integration-id']);
+    }
+
+    // Create scoped API key (agents:read only, minimum rateLimitPerMin = 5)
+    const keyRes = await integrations.createApiKey(user.id, {
+      name: 'CI Reader Key',
+      scopes: ['agents:read'],
+      rateLimitPerMin: 5,
+    });
+    assert.equal(keyRes.ok, true);
+    if (!keyRes.ok) return;
+
+    // Missing scope rejected 403
+    const scopeFail = await integrations.authenticateApiKey(keyRes.plaintextKey, 'actions:execute');
+    assert.equal(scopeFail.ok, false);
+    if (!scopeFail.ok) assert.equal(scopeFail.status, 403);
+
+    // Rate limit enforced (5 allowed, 6th returns 429)
+    for (let i = 0; i < 5; i++) {
+      const okRes = await integrations.authenticateApiKey(keyRes.plaintextKey, 'agents:read');
+      assert.equal(okRes.ok, true);
+    }
+    const limited = await integrations.authenticateApiKey(keyRes.plaintextKey, 'agents:read');
+    assert.equal(limited.ok, false);
+    if (!limited.ok) assert.equal(limited.status, 429);
+
+    // Revocation immediate
+    await integrations.revokeApiKey(user.id, keyRes.apiKey.id);
+    const revoked = await integrations.authenticateApiKey(keyRes.plaintextKey, 'agents:read');
+    assert.equal(revoked.ok, false);
+    if (!revoked.ok) assert.equal(revoked.status, 401);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('6. Owner private security: phone encrypted & masked, password re-auth required, honest SMS status, backup codes', async () => {
+  const { rawDb, adapter, auth, ownerSec } = createServiceHarness();
+  try {
+    const owner = await createVerifiedUser(auth, 'owner@nexus-gateway.sn', 'Owner NEXUS', 'OwnerPass!2026');
+    const claim = await auth.claimAdminRole(owner.id, 'claim-owner-secret');
+    assert.equal(claim.ok, true);
+
+    const client = await createVerifiedUser(auth, 'normal-client@corp.sn', 'Client User');
+
+    // Normal client cannot access owner security
+    const forbidden = await ownerSec.getSecuritySummary(client.id);
+    assert.equal(forbidden.ok, false);
+    if (!forbidden.ok) assert.equal(forbidden.status, 403);
+
+    // Wrong password rejected for phone update
+    const badReauth = await ownerSec.updatePhoneWithReauth(owner.id, {
+      currentPassword: 'WrongPassword!',
+      phone: '+221771234567',
+    });
+    assert.equal(badReauth.ok, false);
+
+    // Valid password encrypts and masks phone
+    const phoneOk = await ownerSec.updatePhoneWithReauth(owner.id, {
+      currentPassword: 'OwnerPass!2026',
+      phone: '+221771234567',
+    });
+    assert.equal(phoneOk.ok, true);
+    if (phoneOk.ok) {
+      assert.equal(phoneOk.security.configured, true);
+      assert.ok(!phoneOk.security.maskedPhone.includes('7712345'));
+      assert.ok(phoneOk.security.maskedPhone.includes('••••'));
+    }
+
+    // Stored DB ciphertext must NOT contain plaintext phone
+    const dbRow = await adapter.get<{ encrypted_phone: string; masked_phone: string }>(
+      'SELECT encrypted_phone, masked_phone FROM owner_security_settings WHERE owner_user_id = ?',
+      [owner.id]
+    );
+    assert.ok(dbRow);
+    assert.ok(!dbRow!.encrypted_phone.includes('771234567'));
+
+    // OTP send returns honest smsDelivered: false + logs provider_not_configured when Twilio/webhook not set
+    const otpRes = await ownerSec.sendPhoneOtp(owner.id);
+    assert.equal(otpRes.ok, true);
+    if (otpRes.ok) {
+      assert.equal(otpRes.smsDelivered, false);
+      assert.ok(otpRes.detail.includes('non configur'));
+    }
+
+    // Emit alert when SMS unconfigured -> stored cleanly as recorded/in_app without fake SMS success
+    await ownerSec.emitOwnerAlert({
+      ruleKey: 'new_client',
+      severity: 'info',
+      title: 'Test alert',
+      body: 'New client registered',
+    });
+    const notes = await ownerSec.listNotifications(owner.id);
+    assert.equal(notes.ok, true);
+    if (notes.ok) assert.ok(notes.notifications.length >= 3);
+
+    // Regenerate backup codes
+    const backup = await ownerSec.updateSecurityConfig(owner.id, {
+      secondaryMethod: 'backup_codes',
+      regenerateBackupCodes: true,
+    });
+    assert.equal(backup.ok, true);
+    if (backup.ok) assert.equal(backup.generatedBackupCodes?.length, 8);
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('7. Selective contact intake, anti-bypass blocking, gated messaging & internal forwards hidden from client', async () => {
+  const { rawDb, auth, contactMsg } = createServiceHarness();
+  try {
+    const owner = await createVerifiedUser(auth, 'owner@nexus.sn', 'Owner');
+    await auth.claimAdminRole(owner.id, 'claim-owner-secret');
+
+    const prospect = await createVerifiedUser(auth, 'prospect@acme.sn', 'Prospect CEO');
+
+    // Messaging starts locked before owner acceptance
+    const lockedAccess = await contactMsg.getClientMessagingAccess(prospect.id, prospect.email);
+    assert.equal(lockedAccess.canMessage, false);
+
+    // Submit selective contact request
+    const reqRes = await contactMsg.submitContactRequest({
+      userId: prospect.id,
+      fullName: 'Prospect CEO',
+      email: prospect.email,
+      companyName: 'ACME Africa',
+      sector: 'commerce',
+      country: 'SN',
+      needSummary: 'Governance for 4 customer-support AI agents with Wave billing.',
+      estimatedAgents: 4,
+      ipHint: '10.1.1.1',
+    });
+    assert.equal(reqRes.ok, true);
+    if (!reqRes.ok) return;
+
+    // Owner accepts request -> unlocks messaging
+    const accept = await contactMsg.reviewContactRequest(owner.id, reqRes.contactRequest.id, {
+      status: 'accepted',
+      messagingEnabled: true,
+      internalNotes: 'Qualified enterprise buyer',
+    });
+    assert.equal(accept.ok, true);
+
+    const unlocked = await contactMsg.getClientMessagingAccess(prospect.id, prospect.email);
+    assert.equal(unlocked.canMessage, true);
+
+    // Client creates conversation
+    const conv = await contactMsg.createClientConversation(prospect.id, prospect.email, {
+      subject: 'Déploiement 4 agents',
+      body: 'Bonjour, nous souhaitons connecter notre CRM.',
+    });
+    assert.equal(conv.ok, true);
+    if (!conv.ok) return;
+
+    // Owner posts an internal forward note + a public reply
+    await contactMsg.replyAsOwner(owner.id, conv.conversation.id, {
+      body: 'Note interne équipe technique : vérifier SSRF',
+      isInternalForward: true,
+    });
+    await contactMsg.replyAsOwner(owner.id, conv.conversation.id, {
+      body: 'Bonjour, notre équipe est prête pour la connexion CRM.',
+      isInternalForward: false,
+    });
+
+    // Client conversation list MUST hide isInternalForward messages
+    const clientConvs = await contactMsg.listClientConversations(prospect.id);
+    assert.equal(clientConvs.length, 1);
+    assert.equal(clientConvs[0].messages.some((m) => m.body.includes('Note interne')), false);
+    assert.equal(clientConvs[0].messages.some((m) => m.body.includes('prête pour la connexion')), true);
+
+    // Owner blocks another spammer -> anti-bypass prevents re-submission even with different account
+    const spamRes = await contactMsg.submitContactRequest({
+      userId: null,
+      fullName: 'Spammer',
+      email: 'spam@bad.example',
+      companyName: 'Bad Co',
+      sector: 'other',
+      country: 'XX',
+      needSummary: 'Test spam request payload content',
+      estimatedAgents: 1,
+      ipHint: '198.51.100.1',
+    });
+    assert.equal(spamRes.ok, true);
+    if (spamRes.ok) {
+      await contactMsg.reviewContactRequest(owner.id, spamRes.contactRequest.id, { status: 'blocked' });
+      const retryBlocked = await contactMsg.submitContactRequest({
+        userId: null,
+        fullName: 'Spammer Retry',
+        email: 'SPAM@bad.example',
+        companyName: 'Bad Co 2',
+        sector: 'other',
+        country: 'XX',
+        needSummary: 'Trying to bypass block with uppercase email',
+        estimatedAgents: 1,
+        ipHint: '198.51.100.2',
+      });
+      assert.equal(retryBlocked.ok, false);
+      if (!retryBlocked.ok) assert.equal(retryBlocked.status, 403);
+    }
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('8. Monetization: 10-stream service catalog, annual -15% math, and real financial breakdown separation', async () => {
+  const { rawDb, adapter, auth, monetization } = createServiceHarness();
+  try {
+    // Verify 10 seeded revenue streams
+    const catalog = await monetization.listServiceCatalog(true);
+    assert.equal(catalog.length >= 10, true);
+
+    // Verify annual -15% discount formula on PRO (10 000 FCFA) + 1 extra agent (2 000 FCFA) = 12 000 FCFA/mo
+    // Gross annual = 144 000 FCFA; -15% = 122 400 FCFA; Savings = 21 600 FCFA
+    const quote = computeAnnualSubscriptionQuote({
+      monthlyPriceFcfa: 10000,
+      extraAgentsCount: 1,
+      extraAgentPriceFcfa: 2000,
+      discountPct: 15,
+    });
+    assert.equal(quote.monthlyTotalFcfa, 12000);
+    assert.equal(quote.grossAnnualFcfa, 144000);
+    assert.equal(quote.netAnnualFcfa, 122400);
+    assert.equal(quote.savingsFcfa, 21600);
+
+    // Financial summary must strictly separate confirmed vs pending vs refunded vs failed
+    const owner = await createVerifiedUser(auth, 'owner@fin.sn', 'Owner');
+    await auth.claimAdminRole(owner.id, 'claim-owner-secret');
+
+    const now = new Date().toISOString();
+    await adapter.run(
+      `INSERT INTO payments (id, user_id, order_reference, payment_kind, plan_code, extra_agents_delta, amount_fcfa, currency, provider, payment_method, status, metadata_json, created_at, updated_at)
+       VALUES
+       ('P1', ?, 'ORD-1', 'subscription', 'STARTER', 0, 5000, 'XOF', 'wave', 'wave', 'succeeded', '{"billingCycle":"monthly"}', ?, ?),
+       ('P2', ?, 'ORD-2', 'subscription', 'PRO', 0, 102000, 'XOF', 'orange_money', 'orange_money', 'pending', '{"billingCycle":"annual"}', ?, ?),
+       ('P3', ?, 'ORD-3', 'extra_agent', 'PRO', 1, 2000, 'XOF', 'wave', 'wave', 'refunded', '{}', ?, ?),
+       ('P4', ?, 'ORD-4', 'subscription', 'PRO', 0, 10000, 'XOF', 'paypal', 'paypal', 'failed', '{}', ?, ?)`,
+      [owner.id, now, now, owner.id, now, now, owner.id, now, now, owner.id, now, now]
+    );
+
+    const summary = await monetization.getOwnerFinancialSummary(owner.id);
+    assert.equal(summary.ok, true);
+    if (summary.ok) {
+      assert.equal(summary.breakdown.confirmedRevenueFcfa, 5000);
+      assert.equal(summary.breakdown.pendingRevenueFcfa, 102000);
+      assert.equal(summary.breakdown.refundedRevenueFcfa, 2000);
+      assert.equal(summary.breakdown.failedPaymentsCount, 1);
+    }
+  } finally {
+    rawDb.close();
+  }
+});

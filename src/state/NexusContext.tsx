@@ -40,6 +40,7 @@ import {
   HumanApprovalRequest,
   InvoiceRecord,
   MultiProviderReadiness,
+  OrganizationRecord,
   PageId,
   PaymentMethodCode,
   PaymentProviderCode,
@@ -118,6 +119,10 @@ interface NexusContextValue {
   refreshBackendHealth: () => Promise<BackendHealthStatus>;
   workspaceMode: WorkspaceMode;
   switchMode: (mode: WorkspaceMode) => void;
+  organizations: OrganizationRecord[];
+  activeOrganizationId: string | null;
+  setActiveOrganizationId: (orgId: string | null) => void;
+  refreshOrganizations: () => Promise<OrganizationRecord[]>;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<AuthActionResult>;
   register: (input: {
     fullName: string;
@@ -269,6 +274,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     useState<MultiProviderReadiness | null>(null);
   const [billingOverview, setBillingOverview] = useState<BillingOverview | null>(null);
   const [billingLoading, setBillingLoading] = useState(false);
+  const [organizations, setOrganizations] = useState<OrganizationRecord[]>([]);
+  const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(null);
 
   const skipNextAccountSyncRef = useRef(false);
 
@@ -294,6 +301,15 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'documentation',
         'about',
         'account',
+        'organizations',
+        'integrations',
+        'api',
+        'messaging',
+        'owner-revenue',
+        'owner-clients',
+        'owner-contacts',
+        'owner-messaging',
+        'owner-security',
       ];
       if (pageParam && validPages.includes(pageParam)) {
         return pageParam;
@@ -325,6 +341,23 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         settings: wsRes.data.workspace.settings ?? DEFAULT_SETTINGS,
       });
     }
+  }, [activeLanguage]);
+
+  const refreshOrganizations = useCallback(async (): Promise<OrganizationRecord[]> => {
+    const res = await apiRequest<{ organizations?: OrganizationRecord[] }>('/api/orgs', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (res.ok && res.data?.organizations) {
+      setOrganizations(res.data.organizations);
+      setActiveOrganizationId((prev) =>
+        prev && res.data!.organizations!.some((o) => o.id === prev)
+          ? prev
+          : res.data!.organizations![0]?.id ?? null
+      );
+      return res.data.organizations;
+    }
+    return [];
   }, [activeLanguage]);
 
   const refreshBillingOverview = useCallback(async (): Promise<BillingOverview | null> => {
@@ -414,7 +447,11 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (meRes.ok && meRes.data?.user) {
           setUser(meRes.data.user);
-          await Promise.all([fetchAccountWorkspace(), refreshBillingOverview()]);
+          await Promise.all([
+            fetchAccountWorkspace(),
+            refreshBillingOverview(),
+            refreshOrganizations(),
+          ]);
           if (active) setWorkspaceMode('account');
         }
       } finally {
@@ -424,7 +461,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       active = false;
     };
-  }, [fetchAccountWorkspace, refreshBillingOverview]);
+  }, [fetchAccountWorkspace, refreshBillingOverview, refreshOrganizations]);
 
   // Persist Demo Mode changes strictly to browser localStorage
   useEffect(() => {
@@ -540,7 +577,12 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setInMemorySessionToken(res.data.sessionToken);
     }
     setUser(res.data.user);
-    await Promise.all([fetchAccountWorkspace(), refreshBillingOverview(), refreshBackendHealth()]);
+    await Promise.all([
+      fetchAccountWorkspace(),
+      refreshBillingOverview(),
+      refreshBackendHealth(),
+      refreshOrganizations(),
+    ]);
     setWorkspaceMode('account');
     return { ok: true };
   };
@@ -593,7 +635,12 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setInMemorySessionToken(res.data.sessionToken);
     }
     setUser(res.data.user);
-    await Promise.all([fetchAccountWorkspace(), refreshBillingOverview(), refreshBackendHealth()]);
+    await Promise.all([
+      fetchAccountWorkspace(),
+      refreshBillingOverview(),
+      refreshBackendHealth(),
+      refreshOrganizations(),
+    ]);
     setWorkspaceMode('account');
     return { ok: true };
   };
@@ -687,6 +734,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setUser(null);
     setAccountState(null);
     setBillingOverview(null);
+    setOrganizations([]);
+    setActiveOrganizationId(null);
     setWorkspaceMode('demo');
   };
 
@@ -1143,6 +1192,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshBackendHealth,
         workspaceMode,
         switchMode,
+        organizations,
+        activeOrganizationId,
+        setActiveOrganizationId,
+        refreshOrganizations,
         login,
         register,
         verifyEmail,

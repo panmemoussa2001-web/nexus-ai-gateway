@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   ArrowRight,
   Bot,
@@ -19,8 +20,18 @@ import {
   PaymentMethodSelector,
 } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
+import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type { InvoiceRecord, PaymentMethodCode } from '../types/nexus';
+
+interface UsageLedgerItem {
+  id: string;
+  metricType: string;
+  creditsDelta: number;
+  amountFcfa: number;
+  note: string;
+  createdAt: string;
+}
 
 export const BillingPage: React.FC = () => {
   const {
@@ -45,7 +56,12 @@ export const BillingPage: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [renewBusy, setRenewBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
+
+  // Usage credits ledger
+  const [creditsBalance, setCreditsBalance] = useState<number>(0);
+  const [usageRecords, setUsageRecords] = useState<UsageLedgerItem[]>([]);
 
   const selectedMethodInfo = multiReadiness?.methods.find((m) => m.method === selectedMethod);
   const isSelectedMethodEnabled = Boolean(selectedMethodInfo?.enabled);
@@ -55,6 +71,27 @@ export const BillingPage: React.FC = () => {
       setSelectedMethod(getDefaultSelectedMethod(multiReadiness));
     }
   }, [multiReadiness, isSelectedMethodEnabled]);
+
+  const loadUsageCredits = useCallback(async () => {
+    if (!user) return;
+    const res = await apiRequest<{ creditsBalance: number; records: UsageLedgerItem[] }>(
+      '/api/monetization/usage',
+      { method: 'GET', lang: settings.language }
+    );
+    if (res.ok && res.data) {
+      setCreditsBalance(res.data.creditsBalance);
+      setUsageRecords(res.data.records ?? []);
+    }
+  }, [user, settings.language]);
+
+  useEffect(() => {
+    if (user) {
+      void loadUsageCredits();
+    } else {
+      setCreditsBalance(0);
+      setUsageRecords([]);
+    }
+  }, [user, loadUsageCredits]);
 
   if (!user) {
     return (
@@ -131,6 +168,37 @@ export const BillingPage: React.FC = () => {
     }
   };
 
+  const handleToggleCancel = async () => {
+    if (!sub) return;
+    setActionError(null);
+    setActionMsg(null);
+    setCancelBusy(true);
+    const nextCancel = !sub.cancelAtPeriodEnd;
+    const res = await apiRequest<{ ok: boolean; cancelAtPeriodEnd: boolean }>(
+      '/api/subscriptions/cancel',
+      {
+        method: 'POST',
+        lang: settings.language,
+        body: JSON.stringify({ cancelAtPeriodEnd: nextCancel }),
+      }
+    );
+    setCancelBusy(false);
+    if (!res.ok) {
+      setActionError(res.error ?? 'Impossible de mettre à jour la résiliation.');
+      return;
+    }
+    setActionMsg(
+      nextCancel
+        ? isFr
+          ? 'Résiliation programmée à la fin de la période en cours.'
+          : 'Cancellation scheduled at the end of the current period.'
+        : isFr
+          ? 'Renouvellement de l’abonnement réactivé.'
+          : 'Subscription renewal reactivated.'
+    );
+    await refreshBillingOverview();
+  };
+
   const handleVerifyPayment = async (paymentId: string) => {
     setActionError(null);
     setActionMsg(null);
@@ -189,6 +257,7 @@ export const BillingPage: React.FC = () => {
           disabled={billingLoading}
           onClick={() => {
             void refreshBillingOverview();
+            void loadUsageCredits();
           }}
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 self-start sm:self-auto"
         >
@@ -287,11 +356,16 @@ export const BillingPage: React.FC = () => {
           <>
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
               <div>
-                <div className="flex items-center gap-2 text-xs font-mono text-blue-600 dark:text-blue-400">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-blue-600 dark:text-blue-400">
                   <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{user.email}</span>
                   <span aria-hidden="true">·</span>
                   <span>{sub.id}</span>
+                  {sub.cancelAtPeriodEnd && (
+                    <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-sans font-semibold text-amber-700 dark:text-amber-300">
+                      {isFr ? 'Résiliation à l’échéance' : 'Cancels at period end'}
+                    </span>
+                  )}
                 </div>
                 <h2 className="mt-1 font-display text-xl font-bold text-slate-900 dark:text-white">
                   {t.saas.planLabel} {sub.planCode} — {statusLabel(sub.status)}
@@ -324,6 +398,25 @@ export const BillingPage: React.FC = () => {
                   <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t.saas.createAgentBtn}</span>
                 </button>
+                {sub.status === 'active' && (
+                  <button
+                    type="button"
+                    disabled={cancelBusy}
+                    onClick={() => {
+                      void handleToggleCancel();
+                    }}
+                    data-testid="toggle-cancel-subscription-btn"
+                    className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    {sub.cancelAtPeriodEnd
+                      ? isFr
+                        ? 'Annuler la résiliation'
+                        : 'Keep subscription'
+                      : isFr
+                        ? 'Résilier à l’échéance'
+                        : 'Cancel at period end'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -378,6 +471,59 @@ export const BillingPage: React.FC = () => {
               </div>
             )}
           </>
+        )}
+      </section>
+
+      {/* Usage & Credits Balance */}
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-blue-500" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              {isFr ? 'Crédits d’usage & Consommation' : 'Usage Credits & Consumption'}
+            </h2>
+          </div>
+          <div className="font-mono text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+            {creditsBalance.toLocaleString('fr-FR')} {isFr ? 'crédits' : 'credits'}
+          </div>
+        </div>
+        {usageRecords.length === 0 ? (
+          <div className="p-5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            {isFr
+              ? 'Aucun mouvement de crédit enregistré. Vous pouvez commander un pack de crédits dans l’onglet Abonnements.'
+              : 'No credit ledger movements yet. You can order credit packs from the Subscriptions tab.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-2.5">{isFr ? 'Métrique' : 'Metric'}</th>
+                  <th className="px-4 py-2.5">{isFr ? 'Crédits' : 'Credits'}</th>
+                  <th className="px-4 py-2.5">{t.saas.amountFcfa}</th>
+                  <th className="px-4 py-2.5">{isFr ? 'Note' : 'Note'}</th>
+                  <th className="px-4 py-2.5 text-right">{t.common.timestamp}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {usageRecords.map((rec) => (
+                  <tr key={rec.id}>
+                    <td className="px-4 py-2.5 font-mono text-xs">{rec.metricType}</td>
+                    <td className="px-4 py-2.5 font-mono font-semibold tabular-nums">
+                      {rec.creditsDelta >= 0 ? `+${rec.creditsDelta}` : rec.creditsDelta}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                      {formatFcfa(rec.amountFcfa, settings.language)}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{rec.note}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-500 dark:text-slate-400">
+                      {rec.createdAt.slice(0, 16).replace('T', ' ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

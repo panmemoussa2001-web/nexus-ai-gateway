@@ -4,12 +4,17 @@ import { AboutPage } from './pages/AboutPage';
 import { AccountPage } from './pages/AccountPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ApiPlatformPage } from './pages/ApiPlatformPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BillingPage } from './pages/BillingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentationPage } from './pages/DocumentationPage';
+import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LandingPage } from './pages/LandingPage';
+import { MessagingClientPage } from './pages/MessagingClientPage';
+import { OrganizationsPage } from './pages/OrganizationsPage';
+import { OwnerSpacePage } from './pages/OwnerSpacePage';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SimulatorPage } from './pages/SimulatorPage';
@@ -40,6 +45,20 @@ const ActivePageRouter: React.FC = () => {
       return <AuditLogsPage />;
     case 'analytics':
       return <AnalyticsPage />;
+    case 'organizations':
+      return <OrganizationsPage />;
+    case 'integrations':
+      return <IntegrationsPage />;
+    case 'api':
+      return <ApiPlatformPage />;
+    case 'messaging':
+      return <MessagingClientPage />;
+    case 'owner-revenue':
+    case 'owner-clients':
+    case 'owner-contacts':
+    case 'owner-messaging':
+    case 'owner-security':
+      return <OwnerSpacePage />;
     case 'settings':
       return <SettingsPage />;
     case 'documentation':

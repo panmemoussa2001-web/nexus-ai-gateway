@@ -2,8 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, Play, ShieldCheck } from 'lucide-react';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { ACTION_CATEGORY_LIST, validateSimulationInput } from '../engine/policyEngine';
+import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
-import { ActionCategory, EvaluationResult } from '../types/nexus';
+import {
+  ActionCategory,
+  EvaluationResult,
+  GatewayActionRecord,
+  IntegrationRecord,
+} from '../types/nexus';
 
 interface DemoPreset {
   labelEn: string;
@@ -80,7 +86,17 @@ const DEMO_PRESETS: DemoPreset[] = [
 ];
 
 export const SimulatorPage: React.FC = () => {
-  const { agents, simulateAction, settings, canPerform, navigate, t } = useNexus();
+  const {
+    user,
+    workspaceMode,
+    activeOrganizationId,
+    agents,
+    simulateAction,
+    settings,
+    canPerform,
+    navigate,
+    t,
+  } = useNexus();
   const canSimulate = canPerform('canSimulate');
   const isFr = settings.language === 'fr';
 
@@ -95,6 +111,9 @@ export const SimulatorPage: React.FC = () => {
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<EvaluationResult | null>(null);
+  const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
+  const [selectedIntegrationId, setSelectedIntegrationId] = useState<string>('');
+  const [serverAction, setServerAction] = useState<GatewayActionRecord | null>(null);
 
   useEffect(() => {
     if (agents.length === 0) {
@@ -103,6 +122,22 @@ export const SimulatorPage: React.FC = () => {
       setAgentId(agents[0].id);
     }
   }, [agents, agentId]);
+
+  useEffect(() => {
+    if (user && workspaceMode === 'account') {
+      apiRequest<{ integrations?: IntegrationRecord[] }>('/api/integrations', {
+        method: 'GET',
+        lang: settings.language,
+      }).then((res) => {
+        if (res.ok && res.data?.integrations) {
+          setIntegrations(res.data.integrations.filter((i) => i.status === 'active'));
+        }
+      });
+    } else {
+      setIntegrations([]);
+      setServerAction(null);
+    }
+  }, [user, workspaceMode, settings.language]);
 
   const applyPreset = (preset: DemoPreset) => {
     setRequestedAction(isFr ? preset.actionFr : preset.actionEn);
@@ -138,6 +173,30 @@ export const SimulatorPage: React.FC = () => {
     }
 
     setErrors({});
+    setServerAction(null);
+    if (user && workspaceMode === 'account') {
+      apiRequest<{ action?: GatewayActionRecord; evaluation?: EvaluationResult }>(
+        '/api/governance/actions',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            organizationId: activeOrganizationId,
+            agentId,
+            requestedAction,
+            category,
+            amount: parsedAmount,
+            description,
+            integrationId: selectedIntegrationId || null,
+          }),
+          lang: settings.language,
+        }
+      ).then((res) => {
+        if (res.ok && res.data?.evaluation) {
+          setResult(res.data.evaluation);
+          setServerAction(res.data.action ?? null);
+        }
+      });
+    }
     const evaluation = simulateAction({
       agentId,
       requestedAction,
@@ -367,6 +426,34 @@ export const SimulatorPage: React.FC = () => {
             )}
           </div>
 
+          {user && workspaceMode === 'account' && (
+            <div>
+              <label
+                htmlFor="sim-integration"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                {isFr
+                  ? 'Connecteur cible HTTPS (optionnel — exécuté uniquement si ALLOW)'
+                  : 'Target HTTPS Connector (optional — executed only on ALLOW)'}
+              </label>
+              <select
+                id="sim-integration"
+                value={selectedIntegrationId}
+                onChange={(e) => setSelectedIntegrationId(e.target.value)}
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="">
+                  {isFr ? 'Évaluation seule (aucun connecteur externe)' : 'Evaluation only (no external connector)'}
+                </option>
+                {integrations.map((intItem) => (
+                  <option key={intItem.id} value={intItem.id}>
+                    {intItem.name} ({intItem.category} · {intItem.baseUrl})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="submit"
@@ -474,6 +561,15 @@ export const SimulatorPage: React.FC = () => {
                       </dd>
                     </div>
                   </div>
+
+                  {serverAction && (
+                    <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-2.5 text-xs space-y-1">
+                      <div className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                        {serverAction.requestId} · risque {serverAction.riskLevel.toUpperCase()} · {serverAction.executionStatus}
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300">{serverAction.executionDetail}</div>
+                    </div>
+                  )}
                 </dl>
 
                 {result.decision === 'HUMAN APPROVAL REQUIRED' && (

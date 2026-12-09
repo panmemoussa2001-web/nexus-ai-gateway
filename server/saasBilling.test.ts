@@ -975,7 +975,7 @@ test('Direct Official Providers: Orange Money SN WebPay, PayPal REST v2 + Admin 
   }
 });
 
-test('D1/SQLite non-destructive migrations 0001..0005 execute cleanly in order', async () => {
+test('D1/SQLite non-destructive migrations 0001..0010 execute cleanly in order', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-mig-test-'));
   const db = new DatabaseSync(path.join(dir, 'mig.db'));
@@ -991,6 +991,11 @@ test('D1/SQLite non-destructive migrations 0001..0005 execute cleanly in order',
       '0003_saas_billing_wave.sql',
       '0004_multi_payment_methods.sql',
       '0005_refunds_and_capture.sql',
+      '0006_organizations_and_teams.sql',
+      '0007_governance_engine_and_policies.sql',
+      '0008_integrations_and_api_keys.sql',
+      '0009_owner_security_contacts_messaging.sql',
+      '0010_monetization_catalog_usage.sql',
     ]);
     for (const f of files) {
       const sql = fs.readFileSync(path.join(migDir, f), 'utf8');

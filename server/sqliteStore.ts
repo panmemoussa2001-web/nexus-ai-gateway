@@ -314,6 +314,428 @@ CREATE TABLE IF NOT EXISTS admin_activity_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_activity_created ON admin_activity_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS organizations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  sector TEXT NOT NULL DEFAULT 'technology',
+  country TEXT NOT NULL DEFAULT 'SN',
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  owner_user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  plan_code TEXT NOT NULL DEFAULT 'STARTER',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_organizations_owner ON organizations(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_organizations_status ON organizations(status);
+
+CREATE TABLE IF NOT EXISTS organization_members (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'security_officer', 'operator', 'viewer')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  invited_by_user_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (organization_id, user_id),
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_members_org ON organization_members(organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_org_members_user ON organization_members(user_id, status);
+
+CREATE TABLE IF NOT EXISTS organization_invitations (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'security_officer', 'operator', 'viewer')),
+  token_hash TEXT NOT NULL UNIQUE,
+  invited_by_user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked', 'expired')),
+  expires_at TEXT NOT NULL,
+  accepted_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_org_invitations_org ON organization_invitations(organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_org_invitations_email ON organization_invitations(email, status);
+
+CREATE TABLE IF NOT EXISTS policy_versions (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  version_number INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'archived')),
+  max_transaction_amount REAL NOT NULL DEFAULT 5000,
+  prohibited_categories_json TEXT NOT NULL,
+  approval_required_categories_json TEXT NOT NULL,
+  allowed_categories_json TEXT NOT NULL,
+  agent_permissions_json TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_by_user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  activated_at TEXT,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_policy_versions_user_status ON policy_versions(user_id, status, version_number DESC);
+CREATE INDEX IF NOT EXISTS idx_policy_versions_org ON policy_versions(organization_id, status);
+
+CREATE TABLE IF NOT EXISTS gateway_actions (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  requested_action TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'XOF',
+  risk_level TEXT NOT NULL DEFAULT 'low' CHECK (risk_level IN ('low', 'medium', 'high', 'critical')),
+  integration_id TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  description TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('ALLOW', 'BLOCK', 'HUMAN APPROVAL REQUIRED')),
+  triggered_rule TEXT NOT NULL,
+  policy_version_id TEXT,
+  execution_status TEXT NOT NULL CHECK (
+    execution_status IN (
+      'not_executed',
+      'awaiting_approval',
+      'blocked',
+      'executed_no_connector',
+      'executed_connector',
+      'execution_failed',
+      'rejected'
+    )
+  ),
+  execution_detail TEXT NOT NULL DEFAULT '',
+  executed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_actions_user_created ON gateway_actions(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gateway_actions_org_created ON gateway_actions(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gateway_actions_decision ON gateway_actions(decision);
+
+CREATE TABLE IF NOT EXISTS governance_approval_requests (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  action_id TEXT NOT NULL,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  requested_action TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  risk_level TEXT NOT NULL DEFAULT 'medium' CHECK (risk_level IN ('low', 'medium', 'high', 'critical')),
+  description TEXT NOT NULL,
+  reason_fr TEXT NOT NULL,
+  reason_en TEXT NOT NULL,
+  triggered_rule TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  reviewer_user_id TEXT,
+  reviewer_comment TEXT NOT NULL DEFAULT '',
+  executed_once INTEGER NOT NULL DEFAULT 0,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (action_id) REFERENCES gateway_actions(id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (reviewer_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gov_approvals_user_status ON governance_approval_requests(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_gov_approvals_org_status ON governance_approval_requests(organization_id, status);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id TEXT PRIMARY KEY,
+  event_seq INTEGER NOT NULL,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  actor_user_id TEXT,
+  actor_email TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL CHECK (
+    source IN ('gateway_action', 'human_decision', 'policy_change', 'integration', 'api_key', 'security', 'billing')
+  ),
+  request_id TEXT,
+  agent_id TEXT,
+  agent_name TEXT,
+  requested_action TEXT,
+  category TEXT,
+  amount REAL NOT NULL DEFAULT 0,
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  decision TEXT,
+  triggered_rule TEXT,
+  execution_status TEXT,
+  summary_fr TEXT NOT NULL,
+  summary_en TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  event_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_audit_events_user_seq ON audit_events(user_id, event_seq DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_events_org_seq ON audit_events(organization_id, event_seq DESC);
+
+CREATE TABLE IF NOT EXISTS integrations (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (
+    category IN (
+      'crm',
+      'email',
+      'ecommerce',
+      'accounting',
+      'orders',
+      'payments',
+      'productivity',
+      'internal_app',
+      'custom_api'
+    )
+  ),
+  provider_label TEXT NOT NULL DEFAULT '',
+  base_url TEXT NOT NULL DEFAULT '',
+  auth_type TEXT NOT NULL DEFAULT 'bearer' CHECK (auth_type IN ('bearer', 'api_key_header', 'hmac_webhook', 'none')),
+  encrypted_secret TEXT,
+  masked_secret TEXT NOT NULL DEFAULT '',
+  webhook_signing_secret_encrypted TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled', 'error')),
+  rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
+  last_tested_at TEXT,
+  last_test_status TEXT,
+  last_test_detail TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_integrations_user ON integrations(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_integrations_org ON integrations(organization_id, status);
+
+CREATE TABLE IF NOT EXISTS integration_logs (
+  id TEXT PRIMARY KEY,
+  integration_id TEXT NOT NULL,
+  organization_id TEXT,
+  action_request_id TEXT,
+  direction TEXT NOT NULL CHECK (direction IN ('outbound', 'test', 'webhook_inbound')),
+  target_url TEXT NOT NULL,
+  http_status INTEGER,
+  success INTEGER NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (integration_id) REFERENCES integrations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_integration_logs_int ON integration_logs(integration_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL,
+  rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+  last_used_at TEXT,
+  expires_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
+
+CREATE TABLE IF NOT EXISTS owner_security_settings (
+  id TEXT PRIMARY KEY CHECK (id = 'OWNER_PRIMARY'),
+  owner_user_id TEXT NOT NULL,
+  encrypted_phone TEXT,
+  masked_phone TEXT NOT NULL DEFAULT 'Non configuré',
+  phone_verified INTEGER NOT NULL DEFAULT 0,
+  phone_otp_hash TEXT,
+  phone_otp_expires_at TEXT,
+  secondary_method TEXT NOT NULL DEFAULT 'backup_codes' CHECK (secondary_method IN ('backup_codes', 'email_2fa', 'totp')),
+  backup_codes_hashes_json TEXT NOT NULL DEFAULT '[]',
+  sms_provider TEXT NOT NULL DEFAULT 'none' CHECK (sms_provider IN ('none', 'twilio', 'webhook')),
+  alert_on_new_client INTEGER NOT NULL DEFAULT 1,
+  alert_on_payment_received INTEGER NOT NULL DEFAULT 1,
+  alert_on_payment_failed INTEGER NOT NULL DEFAULT 1,
+  alert_on_critical_agent_action INTEGER NOT NULL DEFAULT 1,
+  alert_on_new_contact_request INTEGER NOT NULL DEFAULT 1,
+  alert_on_sensitive_security_event INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS owner_notifications (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'critical')),
+  channel TEXT NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'email', 'sms')),
+  delivery_status TEXT NOT NULL DEFAULT 'recorded' CHECK (delivery_status IN ('recorded', 'sent', 'provider_not_configured', 'failed')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  read_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_owner_notifications_owner ON owner_notifications(owner_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS contact_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  email_hash TEXT NOT NULL,
+  company_name TEXT NOT NULL,
+  sector TEXT NOT NULL,
+  country TEXT NOT NULL,
+  need_summary TEXT NOT NULL,
+  estimated_agents INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewing', 'accepted', 'refused', 'suspended', 'blocked')),
+  internal_notes TEXT NOT NULL DEFAULT '',
+  ip_hint TEXT NOT NULL DEFAULT '',
+  reviewed_by_user_id TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contact_requests_status ON contact_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_contact_requests_email_hash ON contact_requests(email_hash);
+
+CREATE TABLE IF NOT EXISTS blocked_contact_identities (
+  email_hash TEXT PRIMARY KEY,
+  reason TEXT NOT NULL DEFAULT '',
+  blocked_by_user_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approved_clients (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE,
+  organization_id TEXT,
+  contact_request_id TEXT,
+  status TEXT NOT NULL DEFAULT 'accepted' CHECK (status IN ('accepted', 'paying', 'suspended', 'revoked')),
+  messaging_enabled INTEGER NOT NULL DEFAULT 1,
+  notes TEXT NOT NULL DEFAULT '',
+  approved_by_user_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL,
+  FOREIGN KEY (contact_request_id) REFERENCES contact_requests(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approved_clients_status ON approved_clients(status);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  client_user_id TEXT NOT NULL,
+  organization_id TEXT,
+  subject TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'prospect' CHECK (category IN ('prospect', 'accepted', 'paying', 'suspended', 'refused')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'archived', 'muted_by_owner')),
+  assigned_staff_user_id TEXT,
+  last_message_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (client_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_client ON conversations(client_user_id, last_message_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_cat_status ON conversations(category, status, last_message_at DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  sender_user_id TEXT NOT NULL,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('owner', 'staff', 'client')),
+  body TEXT NOT NULL,
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  is_internal_forward INTEGER NOT NULL DEFAULT 0,
+  read_by_owner INTEGER NOT NULL DEFAULT 0,
+  read_by_client INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  FOREIGN KEY (sender_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS service_catalog (
+  code TEXT PRIMARY KEY,
+  revenue_type TEXT NOT NULL CHECK (
+    revenue_type IN (
+      'monthly_subscription',
+      'annual_subscription',
+      'extra_agent',
+      'usage_credits',
+      'custom_plan',
+      'paid_api_access',
+      'setup_configuration',
+      'paid_integration',
+      'premium_support',
+      'professional_contract'
+    )
+  ),
+  name_fr TEXT NOT NULL,
+  name_en TEXT NOT NULL,
+  description_fr TEXT NOT NULL,
+  description_en TEXT NOT NULL,
+  unit_price_fcfa INTEGER NOT NULL,
+  billing_unit TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO service_catalog (
+  code, revenue_type, name_fr, name_en, description_fr, description_en, unit_price_fcfa, billing_unit, is_active, updated_at
+) VALUES
+('REV_SUB_MONTHLY', 'monthly_subscription', 'Abonnement mensuel STARTER / PRO', 'Monthly Subscription STARTER / PRO', 'Formules de base mensuelles à 5 000 FCFA (STARTER) ou 10 000 FCFA (PRO, 1 agent inclus).', 'Base monthly subscriptions at 5,000 FCFA (STARTER) or 10,000 FCFA (PRO, 1 agent included).', 10000, 'month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_SUB_ANNUAL', 'annual_subscription', 'Abonnement annuel (-15% configurables)', 'Annual Subscription (15% configurable discount)', 'Engagement annuel avec remise configurable sur les plans STARTER et PRO.', 'Annual commitment with configurable discount on STARTER and PRO plans.', 102000, 'year', 1, '2026-01-01T00:00:00.000Z'),
+('REV_EXTRA_AGENT', 'extra_agent', 'Agent IA supplémentaire', 'Additional AI Agent', 'Extension unitaire de capacité (+2 000 FCFA / mois par agent IA actif supplémentaire).', 'Per-agent capacity expansion (+2,000 FCFA / month per active AI agent).', 2000, 'agent/month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_USAGE_CREDITS_1000', 'usage_credits', 'Pack 1 000 crédits d’exécution & API', '1,000 Execution & API Credits Pack', 'Crédits prépayés pour évaluations d’actions à fort volume et appels connecteurs.', 'Prepaid metered credits for high-volume gateway checks and connector dispatches.', 15000, '1000_credits', 1, '2026-01-01T00:00:00.000Z'),
+('REV_CUSTOM_ENTERPRISE', 'custom_plan', 'Plan Entreprise sur mesure', 'Custom Enterprise Plan', 'Quota multi-organisations dédié, SLA prioritaire et politique multi-équipes.', 'Dedicated multi-organization quotas, priority SLA, and team governance.', 150000, 'month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_PAID_API_TIER', 'paid_api_access', 'Accès API Publique v1 Haut Débit', 'High-Throughput Public API v1 Access', 'Clés API multi-environnements, débit étendu et journalisation dédiée.', 'Multi-environment API keys, extended rate limits, and dedicated request logging.', 25000, 'month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_SETUP_ONBOARDING', 'setup_configuration', 'Configuration & Déploiement initial', 'Initial Setup & Governance Configuration', 'Paramétrage complet des politiques de sécurité, rôles et connecteurs entreprise.', 'Full setup of security policies, RBAC roles, and enterprise connectors.', 75000, 'one_time', 1, '2026-01-01T00:00:00.000Z'),
+('REV_PAID_CONNECTOR', 'paid_integration', 'Connecteur métier certifié (ERP/Banque/CRM)', 'Managed Business Integration Add-on', 'Activation et supervision d’un connecteur critique (banque, ERP, paiement ou CRM).', 'Managed setup and monitoring for a critical business integration.', 20000, 'connector/month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_PREMIUM_SUPPORT', 'premium_support', 'Support prioritaire & Conseil gouvernance IA', 'Priority Support & AI Governance Consulting', 'Accompagnement dédié sécurité, conformité et revue mensuelle des journaux.', 'Dedicated security guidance, compliance review, and priority response.', 50000, 'month', 1, '2026-01-01T00:00:00.000Z'),
+('REV_PRO_CONTRACT', 'professional_contract', 'Contrat professionnel annuel / multi-filiales', 'Professional Multi-Entity Contract', 'Licence annuelle groupe avec facturation centralisée et gouvernance multi-pays.', 'Group annual licensing with centralized billing and multi-country governance.', 600000, 'year', 1, '2026-01-01T00:00:00.000Z');
+
+CREATE TABLE IF NOT EXISTS usage_records (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT,
+  user_id TEXT NOT NULL,
+  metric_type TEXT NOT NULL CHECK (
+    metric_type IN ('action_evaluation', 'api_call', 'connector_dispatch', 'credit_topup', 'service_purchase')
+  ),
+  credits_delta INTEGER NOT NULL DEFAULT 0,
+  amount_fcfa INTEGER NOT NULL DEFAULT 0,
+  reference_id TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_usage_records_user ON usage_records(user_id, created_at DESC);
 `;
 
 function toSqliteParams(params: unknown[] = []): SQLiteValue[] {
@@ -370,6 +792,16 @@ export class NodeSqliteAdapter implements SqlDatabase {
     }
     if (!payCols.some((c) => c.name === 'refunded_at')) {
       this.db.exec(`ALTER TABLE payments ADD COLUMN refunded_at TEXT`);
+    }
+    const subCols = this.db.prepare('PRAGMA table_info(subscriptions)').all() as Array<{ name?: string }>;
+    if (!subCols.some((c) => c.name === 'billing_cycle')) {
+      this.db.exec(`ALTER TABLE subscriptions ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'monthly'`);
+    }
+    if (!subCols.some((c) => c.name === 'annual_discount_pct')) {
+      this.db.exec(`ALTER TABLE subscriptions ADD COLUMN annual_discount_pct INTEGER NOT NULL DEFAULT 15`);
+    }
+    if (!subCols.some((c) => c.name === 'organization_id')) {
+      this.db.exec(`ALTER TABLE subscriptions ADD COLUMN organization_id TEXT`);
     }
   }
 

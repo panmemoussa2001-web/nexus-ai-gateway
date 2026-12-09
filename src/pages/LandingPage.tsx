@@ -63,6 +63,13 @@ export const LandingPage: React.FC = () => {
                 >
                   <span>{t.landing.ctaSecondary}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('messaging')}
+                  className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:underline whitespace-nowrap"
+                >
+                  <span>{t.nav.messaging}</span>
+                </button>
               </div>
             </div>
 
@@ -335,6 +342,13 @@ export const LandingPage: React.FC = () => {
               className="hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               {t.nav.documentation}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('messaging')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              {t.nav.messaging}
             </button>
             <button
               type="button"

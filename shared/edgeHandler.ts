@@ -1,5 +1,7 @@
 import { NexusAuthService, parseCookies, type SqlDatabase } from './authCore';
+import { NexusOwnerSecurityService, type SmsEnvConfig } from './ownerSecurityService';
 import { getMultiProviderReadiness, type PaymentEnvConfig } from './paymentProviders';
+import { handlePlatformApiRoute } from './platformRouter';
 import { NexusSaasService } from './saasService';
 import { getWaveReadiness } from './waveService';
 import { createTransactionalEmailHooks } from '../server/emailService';
@@ -46,6 +48,10 @@ export interface EdgeEnv {
   PAYPAL_WEBHOOK_ID?: string;
   PAYPAL_ENV?: string;
   PAYPAL_CURRENCY?: string;
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_FROM_NUMBER?: string;
+  SMS_WEBHOOK_URL?: string;
 }
 
 const SESSION_COOKIE = 'nexus_session';
@@ -152,7 +158,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     baseHeaders.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     baseHeaders.set(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-Requested-With, X-Nexus-Device'
+      'Content-Type, Authorization, X-Requested-With, X-Nexus-Device, X-Nexus-Api-Key'
     );
   }
 
@@ -195,8 +201,9 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   const isWebhookRoute = /^\/api\/payments\/(wave|orange_money|paypal)\/webhook$/.test(pathname);
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
   const hasBearer = Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
+  const hasApiKey = Boolean(request.headers.get('x-nexus-api-key'));
   const hasCookie = Boolean(parseCookies(request.headers.get('cookie'))[SESSION_COOKIE]);
-  if (isMutation && !isWebhookRoute && hasCookie && !hasBearer) {
+  if (isMutation && !isWebhookRoute && hasCookie && !hasBearer && !hasApiKey) {
     const hasCustomHeader = request.headers.get('x-requested-with') === 'XMLHttpRequest';
     if (!hasCustomHeader && !(origin && corsAllowed)) {
       return jsonResponse({ error: 'Requête refusée par la protection CSRF.', code: 'CSRF_FORBIDDEN' }, 403);
@@ -230,6 +237,19 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     PAYPAL_CURRENCY: env.PAYPAL_CURRENCY,
   };
   const saasService = new NexusSaasService(sqlAdapter, { waveEnv: paymentEnv, paymentEnv });
+  const smsEnv: SmsEnvConfig = {
+    TWILIO_ACCOUNT_SID: env.TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN,
+    TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
+    SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
+    RESEND_API_KEY: env.RESEND_API_KEY,
+    MAIL_FROM: env.MAIL_FROM,
+    ALLOW_DEV_MAIL_PREVIEW: env.ALLOW_DEV_MAIL_PREVIEW,
+  };
+  const ownerSecurityService = new NexusOwnerSecurityService(sqlAdapter, {
+    sessionSecret,
+    smsEnv,
+  });
 
   const ipHint = request.headers.get('cf-connecting-ip') || 'unknown';
   const userAgent =
@@ -252,6 +272,27 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     });
     if (!res.ok) {
       return jsonResponse({ error: res.error, code: res.code }, res.status);
+    }
+    if (res.payment && !res.duplicate) {
+      try {
+        if (res.payment.status === 'succeeded') {
+          await ownerSecurityService.emitOwnerAlert({
+            ruleKey: 'payment_received',
+            severity: 'info',
+            title: `Paiement confirmé (${res.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+            body: `Référence ${res.payment.orderReference} · Prestataire ${res.payment.provider} · Plan ${res.payment.planCode}.`,
+          });
+        } else if (res.payment.status === 'failed' || res.payment.status === 'expired') {
+          await ownerSecurityService.emitOwnerAlert({
+            ruleKey: 'payment_failed',
+            severity: 'warning',
+            title: `Échec paiement (${res.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+            body: `Référence ${res.payment.orderReference} · Statut ${res.payment.status}.`,
+          });
+        }
+      } catch {
+        // Non-blocking when enterprise 0009 migration is not yet applied
+      }
     }
     return jsonResponse({
       received: true,
@@ -387,6 +428,30 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       }
     }
 
+    const enterpriseTables = [
+      'organizations',
+      'organization_members',
+      'organization_invitations',
+      'policy_versions',
+      'gateway_actions',
+      'governance_approval_requests',
+      'audit_events',
+      'integrations',
+      'integration_logs',
+      'api_keys',
+      'owner_security_settings',
+      'owner_notifications',
+      'contact_requests',
+      'blocked_contact_identities',
+      'approved_clients',
+      'conversations',
+      'messages',
+      'service_catalog',
+      'usage_records',
+    ] as const;
+    const missingEnterpriseTables = enterpriseTables.filter((tableName) => !existingSet.has(tableName));
+    const enterpriseTablesVerified = enterpriseTables.length - missingEnterpriseTables.length;
+
     const adminStatus = await service.getAdminStatus();
     const multiProviderReadiness = getMultiProviderReadiness(paymentEnv, requestOrigin);
     const tablesVerified =
@@ -401,6 +466,10 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       tablesVerified,
       missingOptionalTables,
       missingOptionalColumns,
+      enterpriseSchemaReady: missingEnterpriseTables.length === 0,
+      enterpriseTablesVerified,
+      enterpriseTablesTotal: enterpriseTables.length,
+      missingEnterpriseTables,
       emailProvider: hasResend ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -423,6 +492,16 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       { ipHint }
     );
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
+    try {
+      await ownerSecurityService.emitOwnerAlert({
+        ruleKey: 'new_client',
+        severity: 'info',
+        title: `Nouveau client inscrit : ${res.user.fullName}`,
+        body: `E-mail : ${res.user.email} · Organisation : ${res.user.organization || 'Non renseignée'}.`,
+      });
+    } catch {
+      // Non-blocking when enterprise 0009 migration is not yet applied
+    }
     return jsonResponse(
       {
         user: res.user,
@@ -740,6 +819,21 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     const paymentId = decodeURIComponent(verifyPaymentMatch[1]);
     const res = await saasService.verifyPaymentStatus(session.user.id, paymentId);
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
+    if (res.payment?.status === 'succeeded' || res.payment?.status === 'failed') {
+      try {
+        await ownerSecurityService.emitOwnerAlert({
+          ruleKey: res.payment.status === 'succeeded' ? 'payment_received' : 'payment_failed',
+          severity: res.payment.status === 'succeeded' ? 'info' : 'warning',
+          title:
+            res.payment.status === 'succeeded'
+              ? `Paiement vérifié (${res.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`
+              : `Échec paiement (${res.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+          body: `Référence ${res.payment.orderReference} · Plan ${res.payment.planCode}.`,
+        });
+      } catch {
+        // Non-blocking
+      }
+    }
     return jsonResponse(res);
   }
 
@@ -860,6 +954,23 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     );
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
     return jsonResponse({ payment: res.payment });
+  }
+
+  const platformResponse = await handlePlatformApiRoute(request, {
+    db: sqlAdapter,
+    authService: service,
+    saasService,
+    sessionSecret,
+    allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+    paymentEnv,
+    smsEnv,
+    baseHeaders,
+    extractSessionToken: extractToken,
+    extractIpHint: () => ipHint,
+    requestOrigin,
+  });
+  if (platformResponse) {
+    return platformResponse;
   }
 
   return jsonResponse({ error: 'Route API introuvable.', code: 'NOT_FOUND' }, 404);
