@@ -170,9 +170,70 @@ test('Worker separates core auth tables (0001) from extended tables (0002..0005)
       }
     );
     assert.equal(missingCoreRes.status, 503);
-    const missingCoreBody = (await missingCoreRes.json()) as { code?: string; missingTables?: string[] };
+    const missingCoreBody = (await missingCoreRes.json()) as {
+      code?: string;
+      error?: string;
+      missingTables?: string[];
+    };
     assert.equal(missingCoreBody.code, 'D1_MIGRATIONS_PENDING');
     assert.deepEqual(missingCoreBody.missingTables, ['rate_limits']);
+    assert.match(missingCoreBody.error ?? '', /rate_limits/);
+
+    // Missing core column (legacy users table without permissions_json) -> 503 listing missingColumns
+    rawDb.exec('ALTER TABLE users DROP COLUMN permissions_json;');
+    rawDb.exec(`
+      CREATE TABLE rate_limits (
+        bucket_key TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        window_start_ms INTEGER NOT NULL,
+        blocked_until_ms INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    const missingColRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/health'),
+      {
+        DB: d1,
+        SESSION_SECRET: TEST_SECRET,
+        ASSETS: { fetch: async () => new Response('ok') },
+      }
+    );
+    assert.equal(missingColRes.status, 503);
+    const missingColBody = (await missingColRes.json()) as {
+      code?: string;
+      error?: string;
+      missingColumns?: string[];
+    };
+    assert.equal(missingColBody.code, 'D1_MIGRATIONS_PENDING');
+    assert.deepEqual(missingColBody.missingColumns, ['users.permissions_json']);
+    assert.match(missingColBody.error ?? '', /users\.permissions_json/);
+
+    // Auth route hitting missing column also returns exact missing detail instead of generic message
+    const regColMissingRes = await worker.fetch(
+      new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Test User',
+          email: 'test-col@nexus.sn',
+          password: 'Password123!',
+          confirmPassword: 'Password123!',
+        }),
+      }),
+      {
+        DB: d1,
+        SESSION_SECRET: TEST_SECRET,
+        ASSETS: { fetch: async () => new Response('ok') },
+      }
+    );
+    assert.equal(regColMissingRes.status, 503);
+    const regColMissingBody = (await regColMissingRes.json()) as {
+      code?: string;
+      error?: string;
+      missingColumns?: string[];
+    };
+    assert.equal(regColMissingBody.code, 'D1_MIGRATIONS_PENDING');
+    assert.deepEqual(regColMissingBody.missingColumns, ['users.permissions_json']);
+    assert.match(regColMissingBody.error ?? '', /users\.permissions_json/);
   } finally {
     rawDb.close();
   }

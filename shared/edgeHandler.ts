@@ -270,7 +270,48 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   };
 
   if (pathname === '/api/health' && request.method === 'GET') {
-    const requiredAuthTables = ['users', 'sessions', 'workspaces', 'rate_limits'] as const;
+    const coreAuthSchema: Record<'users' | 'sessions' | 'workspaces' | 'rate_limits', readonly string[]> = {
+      users: [
+        'id',
+        'full_name',
+        'email',
+        'organization',
+        'password_hash',
+        'role',
+        'permissions_json',
+        'status',
+        'email_verified',
+        'email_verification_hash',
+        'email_verification_expires_at',
+        'password_reset_hash',
+        'password_reset_expires_at',
+        'created_at',
+        'updated_at',
+        'last_login_at',
+      ],
+      sessions: [
+        'id',
+        'user_id',
+        'token_hash',
+        'device_label',
+        'ip_hint',
+        'created_at',
+        'last_seen_at',
+        'expires_at',
+        'revoked_at',
+      ],
+      workspaces: [
+        'user_id',
+        'agents_json',
+        'policy_json',
+        'approvals_json',
+        'audit_logs_json',
+        'settings_json',
+        'updated_at',
+      ],
+      rate_limits: ['bucket_key', 'attempts', 'window_start_ms', 'blocked_until_ms'],
+    };
+    const requiredAuthTables = Object.keys(coreAuthSchema) as Array<keyof typeof coreAuthSchema>;
     const extendedTables = [
       'ai_agents',
       'security_policies',
@@ -291,35 +332,57 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     const existingSet = new Set(existingRows.map((row) => row.name));
     const missingAuthTables = requiredAuthTables.filter((tableName) => !existingSet.has(tableName));
 
-    if (missingAuthTables.length > 0) {
+    const missingAuthColumns: string[] = [];
+    for (const tableName of requiredAuthTables) {
+      if (!existingSet.has(tableName)) continue;
+      const colRows = await sqlAdapter.all<{ name: string }>(`PRAGMA table_info(${tableName})`);
+      const existingCols = new Set(colRows.map((col) => col.name));
+      for (const expectedCol of coreAuthSchema[tableName]) {
+        if (!existingCols.has(expectedCol)) {
+          missingAuthColumns.push(`${tableName}.${expectedCol}`);
+        }
+      }
+    }
+
+    if (missingAuthTables.length > 0 || missingAuthColumns.length > 0) {
+      const details: string[] = [];
+      if (missingAuthTables.length > 0) {
+        details.push(`tables manquantes : ${missingAuthTables.join(', ')}`);
+      }
+      if (missingAuthColumns.length > 0) {
+        details.push(`colonnes manquantes : ${missingAuthColumns.join(', ')}`);
+      }
       return jsonResponse(
         {
-          error: `Base D1 connectée, mais tables d’authentification manquantes : ${missingAuthTables.join(', ')}. Exécutez : npx wrangler d1 migrations apply nexus-auth-db --remote`,
+          error: `Base Cloudflare D1 connectée, mais schéma d’authentification incomplet (${details.join(' ; ')}).`,
           code: 'D1_MIGRATIONS_PENDING',
           missingTables: missingAuthTables,
+          missingColumns: missingAuthColumns,
         },
         503
       );
     }
 
-    // Verify required permissions_json column from 0001_init.sql exists on users
-    await sqlAdapter.get('SELECT permissions_json FROM users LIMIT 0');
-
     const missingOptionalTables = extendedTables.filter((tableName) => !existingSet.has(tableName));
-    let fullSchemaVerified = missingOptionalTables.length === 0;
+    const missingOptionalColumns: string[] = [];
+    if (existingSet.has('payments')) {
+      const paymentColRows = await sqlAdapter.all<{ name: string }>('PRAGMA table_info(payments)');
+      const paymentCols = new Set(paymentColRows.map((col) => col.name));
+      for (const col of ['payment_method', 'provider_capture_id', 'refund_reference', 'refunded_at']) {
+        if (!paymentCols.has(col)) {
+          missingOptionalColumns.push(`payments.${col}`);
+        }
+      }
+    }
+
+    let fullSchemaVerified =
+      missingOptionalTables.length === 0 && missingOptionalColumns.length === 0;
 
     if (fullSchemaVerified) {
-      try {
-        await sqlAdapter.get(
-          'SELECT payment_method, provider_capture_id, refund_reference, refunded_at FROM payments LIMIT 0'
-        );
-        const plansCountRow = await sqlAdapter.get<{ cnt: number }>(
-          "SELECT COUNT(*) AS cnt FROM plans WHERE code IN ('STARTER', 'PRO')"
-        );
-        if (Number(plansCountRow?.cnt ?? 0) < 2) {
-          fullSchemaVerified = false;
-        }
-      } catch {
+      const plansCountRow = await sqlAdapter.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM plans WHERE code IN ('STARTER', 'PRO')"
+      );
+      if (Number(plansCountRow?.cnt ?? 0) < 2) {
         fullSchemaVerified = false;
       }
     }
@@ -337,6 +400,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       schemaVerified: fullSchemaVerified,
       tablesVerified,
       missingOptionalTables,
+      missingOptionalColumns,
       emailProvider: hasResend ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -802,12 +866,24 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err ?? 'Unknown edge error');
     console.error('NEXUS Edge API error:', message);
-    if (/no such table|no such column/i.test(message)) {
+    if (/no such table|no such column|has no column named/i.test(message)) {
+      const tableMatch = message.match(/no such table:\s*([a-zA-Z0-9_.-]+)/i);
+      const colMatch = message.match(/no such column:\s*([a-zA-Z0-9_.-]+)/i);
+      const insertColMatch = message.match(/table\s+([a-zA-Z0-9_.-]+)\s+has no column named\s+([a-zA-Z0-9_.-]+)/i);
+      const qualifiedCol = insertColMatch
+        ? `${insertColMatch[1]}.${insertColMatch[2]}`
+        : colMatch?.[1];
+      const missingDetail = tableMatch
+        ? `table manquante : ${tableMatch[1]}`
+        : qualifiedCol
+          ? `colonne manquante : ${qualifiedCol}`
+          : 'objet SQL manquant';
       return jsonResponse(
         {
-          error:
-            'Base Cloudflare D1 connectée, mais le schéma SQL NEXUS est incomplet. Appliquez les migrations : npx wrangler d1 migrations apply nexus-auth-db --remote',
+          error: `Base Cloudflare D1 connectée, mais le schéma SQL NEXUS est incomplet (${missingDetail}). Appliquez les migrations : npx wrangler d1 migrations apply nexus-auth-db --remote`,
           code: 'D1_MIGRATIONS_PENDING',
+          ...(tableMatch ? { missingTables: [tableMatch[1]] } : {}),
+          ...(qualifiedCol ? { missingColumns: [qualifiedCol] } : {}),
         },
         503
       );
