@@ -1,4 +1,5 @@
 import { NexusAuthService, parseCookies, type SqlDatabase } from './authCore';
+import { safeLogVerificationDelivery } from './controlCenterService';
 import { NexusOwnerSecurityService, type SmsEnvConfig } from './ownerSecurityService';
 import { getMultiProviderReadiness, type PaymentEnvConfig } from './paymentProviders';
 import { handlePlatformApiRoute } from './platformRouter';
@@ -220,6 +221,18 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       resendApiKey: env.RESEND_API_KEY,
       mailFrom: env.MAIL_FROM,
     }),
+    onCodeDelivery: async (evt) => {
+      await safeLogVerificationDelivery(sqlAdapter, {
+        userId: evt.userId ?? null,
+        codeType: evt.codeType,
+        channel: evt.delivered ? 'email' : evt.channel === 'preview' ? 'preview' : 'email',
+        recipient: evt.recipientEmail,
+        recipientKind: 'email',
+        status: evt.delivered ? 'sent' : hasResend ? 'failed' : 'provider_not_configured',
+        provider: hasResend ? 'resend' : 'none',
+        errorDetail: evt.detail ?? (evt.delivered ? 'E-mail accepté par Resend' : 'RESEND_API_KEY absent côté Worker'),
+      });
+    },
   });
   const paymentEnv: PaymentEnvConfig = {
     APP_URL: env.APP_URL,
@@ -448,6 +461,14 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       'messages',
       'service_catalog',
       'usage_records',
+      'verification_delivery_logs',
+      'notification_events',
+      'notification_deliveries',
+      'application_settings',
+      'feature_flags',
+      'application_settings_history',
+      'plan_change_logs',
+      'system_incidents',
     ] as const;
     const missingEnterpriseTables = enterpriseTables.filter((tableName) => !existingSet.has(tableName));
     const enterpriseTablesVerified = enterpriseTables.length - missingEnterpriseTables.length;
@@ -968,6 +989,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     extractSessionToken: extractToken,
     extractIpHint: () => ipHint,
     requestOrigin,
+    runtimeName: 'cloudflare_workers',
   });
   if (platformResponse) {
     return platformResponse;

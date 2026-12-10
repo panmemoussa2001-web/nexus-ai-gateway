@@ -7,6 +7,11 @@ import {
   type SqlDatabase,
 } from './authCore';
 import { decryptSecret, encryptSecret, validateSafeHttpsUrl } from './cryptoHelpers';
+import {
+  maskEmailAddress,
+  safeLogVerificationDelivery,
+  safeRecordCentralNotification,
+} from './controlCenterService';
 import type { FetchLike } from './waveService';
 import type { OwnerNotificationRecord, OwnerSecuritySummary } from '../src/types/nexus';
 
@@ -354,17 +359,28 @@ export class NexusOwnerSecurityService {
       `NEXUS AI GATEWAY — Code OTP sécurité propriétaire : ${otp} (valide 10 min)`
     );
 
+    const smsStatus = smsResult.delivered
+      ? 'sent'
+      : this.resolveSmsReadiness().configured
+        ? 'failed'
+        : 'provider_not_configured';
+
     await this.db.run(
       `INSERT INTO owner_notifications (id, owner_user_id, event_type, severity, channel, delivery_status, title, body, created_at)
        VALUES (?, ?, 'owner_phone_otp', 'info', 'sms', ?, 'Demande OTP vérification téléphone', ?, ?)`,
-      [
-        genId('NX-NTF'),
-        ownerUserId,
-        smsResult.delivered ? 'sent' : this.resolveSmsReadiness().configured ? 'failed' : 'provider_not_configured',
-        smsResult.detail,
-        new Date(now).toISOString(),
-      ]
+      [genId('NX-NTF'), ownerUserId, smsStatus, smsResult.detail, new Date(now).toISOString()]
     );
+
+    await safeLogVerificationDelivery(this.db, {
+      userId: ownerUserId,
+      codeType: 'owner_phone_otp',
+      channel: 'sms',
+      recipient: phone,
+      recipientKind: 'phone',
+      status: smsStatus,
+      provider: this.resolveSmsReadiness().provider,
+      errorDetail: smsResult.detail,
+    });
 
     return {
       ok: true,
@@ -523,6 +539,21 @@ export class NexusOwnerSecurityService {
       [genId('NX-NTF'), owner.id, input.ruleKey, input.severity, input.title, input.body, nowIso]
     );
 
+    const centralDeliveries: Array<{
+      channel: 'in_app' | 'email' | 'sms';
+      maskedTarget: string;
+      status: 'delivered' | 'sent' | 'failed' | 'provider_not_configured';
+      provider: string;
+      errorDetail?: string;
+    }> = [
+      {
+        channel: 'in_app',
+        maskedTarget: 'owner-control-center',
+        status: 'delivered',
+        provider: 'nexus_internal',
+      },
+    ];
+
     if (this.smsEnv.RESEND_API_KEY?.trim()) {
       const sent = await this.sendRealOwnerEmail(
         owner.email,
@@ -534,6 +565,12 @@ export class NexusOwnerSecurityService {
          VALUES (?, ?, ?, ?, 'email', ?, ?, ?, ?)`,
         [genId('NX-NTF'), owner.id, input.ruleKey, input.severity, sent ? 'sent' : 'failed', input.title, input.body, nowIso]
       );
+      centralDeliveries.push({
+        channel: 'email',
+        maskedTarget: maskEmailAddress(owner.email),
+        status: sent ? 'sent' : 'failed',
+        provider: 'resend',
+      });
     }
 
     if (input.severity === 'critical' || input.severity === 'warning') {
@@ -546,24 +583,50 @@ export class NexusOwnerSecurityService {
            VALUES (?, ?, ?, ?, 'sms', ?, ?, ?, ?)`,
           [genId('NX-NTF'), owner.id, input.ruleKey, input.severity, res.delivered ? 'sent' : 'failed', input.title, res.detail, nowIso]
         );
+        centralDeliveries.push({
+          channel: 'sms',
+          maskedTarget: maskPhoneNumber(phone),
+          status: res.delivered ? 'sent' : 'failed',
+          provider: smsReady.provider,
+          errorDetail: res.detail,
+        });
       } else if (input.severity === 'critical') {
+        const reason = smsReady.configured
+          ? 'Numéro privé propriétaire absent ou non vérifié par OTP.'
+          : 'Fournisseur SMS non configuré côté serveur (aucun SMS simulé).';
         await this.db.run(
           `INSERT INTO owner_notifications (id, owner_user_id, event_type, severity, channel, delivery_status, title, body, created_at)
            VALUES (?, ?, ?, ?, 'sms', 'provider_not_configured', ?, ?, ?)`,
-          [
-            genId('NX-NTF'),
-            owner.id,
-            input.ruleKey,
-            input.severity,
-            input.title,
-            smsReady.configured
-              ? 'Numéro privé propriétaire absent ou non vérifié par OTP.'
-              : 'Fournisseur SMS non configuré côté serveur (aucun SMS simulé).',
-            nowIso,
-          ]
+          [genId('NX-NTF'), owner.id, input.ruleKey, input.severity, input.title, reason, nowIso]
         );
+        centralDeliveries.push({
+          channel: 'sms',
+          maskedTarget: settings?.masked_phone || '***',
+          status: 'provider_not_configured',
+          provider: smsReady.provider,
+          errorDetail: reason,
+        });
       }
     }
+
+    const category =
+      input.ruleKey === 'new_client' || input.ruleKey === 'new_contact_request'
+        ? 'clients'
+        : input.ruleKey === 'payment_received' || input.ruleKey === 'payment_failed'
+          ? 'finances'
+          : input.ruleKey === 'critical_agent_action'
+            ? 'ai_agents'
+            : 'security';
+
+    await safeRecordCentralNotification(this.db, {
+      category,
+      eventType: input.ruleKey,
+      severity: input.severity,
+      actorUserId: owner.id,
+      title: input.title,
+      body: input.body,
+      deliveries: centralDeliveries,
+    });
   }
 
   async listNotifications(

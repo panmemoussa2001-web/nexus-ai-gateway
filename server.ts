@@ -299,8 +299,8 @@ async function startServer() {
       schemaVerified: true,
       tablesVerified: 15,
       enterpriseSchemaReady: true,
-      enterpriseTablesVerified: 19,
-      enterpriseTablesTotal: 19,
+      enterpriseTablesVerified: 27,
+      enterpriseTablesTotal: 27,
       emailProvider: hasResendKey ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -1095,6 +1095,7 @@ async function startServer() {
         },
         extractIpHint: () => extractIpHint(req),
         requestOrigin,
+        runtimeName: 'node_express',
       });
 
       if (!response) {

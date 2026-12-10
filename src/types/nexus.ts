@@ -17,6 +17,7 @@ export type PageId =
   | 'documentation'
   | 'about'
   | 'account'
+  | 'owner-control'
   | 'owner-revenue'
   | 'owner-clients'
   | 'owner-contacts'
@@ -803,6 +804,13 @@ export interface ServiceCatalogItem {
   updatedAt: string;
 }
 
+export interface FinancialPeriodBreakdown {
+  todayFcfa: number;
+  weekFcfa: number;
+  monthFcfa: number;
+  yearFcfa: number;
+}
+
 export interface FinancialBreakdown {
   confirmedRevenueFcfa: number;
   pendingRevenueFcfa: number;
@@ -812,6 +820,152 @@ export interface FinancialBreakdown {
   annualRevenueFcfa: number;
   extraAgentsRevenueFcfa: number;
   creditsAndServicesRevenueFcfa: number;
+  periods?: FinancialPeriodBreakdown;
 }
+
+// ==================== NEXUS CONTROL CENTER (LIVE ACTIVITY, CODES, CONFIG, HEALTH) ====================
+
+export interface VerificationDeliveryLogRecord {
+  id: string;
+  userId: string | null;
+  codeType:
+    | 'registration_email'
+    | 'resend_email'
+    | 'password_reset_email'
+    | 'owner_phone_otp'
+    | 'owner_test_email'
+    | 'owner_test_sms';
+  channel: 'email' | 'sms' | 'preview';
+  maskedRecipient: string;
+  status: 'created' | 'sent' | 'delivered' | 'failed' | 'provider_not_configured' | 'preview_only';
+  provider: string;
+  providerMessageId: string | null;
+  errorDetail: string;
+  createdAt: string;
+}
+
+export interface NotificationDeliveryRecord {
+  id: string;
+  channel: 'in_app' | 'email' | 'sms';
+  maskedTarget: string;
+  status: 'created' | 'sent' | 'delivered' | 'failed' | 'provider_not_configured';
+  provider: string;
+  providerMessageId: string | null;
+  errorDetail: string;
+  deliveredAt: string | null;
+  createdAt: string;
+}
+
+export interface CentralNotificationRecord {
+  id: string;
+  category: 'users' | 'clients' | 'finances' | 'ai_agents' | 'technical' | 'security';
+  eventType: string;
+  severity: 'info' | 'warning' | 'critical';
+  actorUserId: string | null;
+  organizationId: string | null;
+  title: string;
+  body: string;
+  createdAt: string;
+  deliveries: NotificationDeliveryRecord[];
+}
+
+export interface LiveActivityItem {
+  id: string;
+  category: 'users' | 'clients' | 'finances' | 'ai_agents' | 'technical' | 'security';
+  priority: 'normal' | 'high' | 'critical';
+  actorLabel: string;
+  userId: string | null;
+  organizationId: string | null;
+  title: string;
+  detail: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface PublicAppConfig {
+  appName: string;
+  tagline: string;
+  description: string;
+  defaultLanguage: 'fr' | 'en';
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  publicContactEnabled: boolean;
+  tosNotice: string;
+  privacyNotice: string;
+  updatedAt: string;
+  flags: Record<string, boolean>;
+}
+
+export interface FeatureFlagRecord {
+  flagKey: string;
+  labelFr: string;
+  labelEn: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface AppSettingsHistoryRecord {
+  id: string;
+  section: string;
+  changeSummary: string;
+  previousJson: string;
+  nextJson: string;
+  changedByUserId: string;
+  createdAt: string;
+}
+
+export interface PlatformComponentHealth {
+  key: string;
+  label: string;
+  status: 'operational' | 'degraded' | 'unavailable' | 'not_configured';
+  detail: string;
+  checkedAt: string;
+}
+
+export interface SystemIncidentRecord {
+  id: string;
+  component: string;
+  severity: 'info' | 'warning' | 'critical';
+  status: 'open' | 'investigating' | 'resolved';
+  title: string;
+  detail: string;
+  resolutionNotes: string;
+  createdByUserId: string;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlanChangeLogRecord {
+  id: string;
+  planCode: string;
+  changeType: string;
+  summary: string;
+  previousJson: string;
+  nextJson: string;
+  changedByUserId: string;
+  createdAt: string;
+}
+
+export interface OwnerPayPalStatus {
+  configured: boolean;
+  environment: 'sandbox' | 'live';
+  currency: string;
+  missingKeys: string[];
+  webhookUrl: string;
+  webhookIdConfigured: boolean;
+  clientIdPresent: boolean;
+  clientSecretPresent: boolean;
+  recentTransactionsCount: number;
+  recentTransactions: Array<{
+    id: string;
+    orderReference: string;
+    amountFcfa: number;
+    status: string;
+    planCode: string;
+    createdAt: string;
+  }>;
+}
+
 
 

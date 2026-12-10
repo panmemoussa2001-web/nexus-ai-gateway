@@ -53,6 +53,7 @@ const ActivePageRouter: React.FC = () => {
       return <ApiPlatformPage />;
     case 'messaging':
       return <MessagingClientPage />;
+    case 'owner-control':
     case 'owner-revenue':
     case 'owner-clients':
     case 'owner-contacts':

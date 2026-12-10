@@ -996,6 +996,7 @@ test('D1/SQLite non-destructive migrations 0001..0010 execute cleanly in order',
       '0008_integrations_and_api_keys.sql',
       '0009_owner_security_contacts_messaging.sql',
       '0010_monetization_catalog_usage.sql',
+      '0011_control_center_notifications_codes.sql',
     ]);
     for (const f of files) {
       const sql = fs.readFileSync(path.join(migDir, f), 'utf8');
@@ -1011,6 +1012,16 @@ test('D1/SQLite non-destructive migrations 0001..0010 execute cleanly in order',
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='admin_activity_logs'`)
       .get() as { name?: string } | undefined;
     assert.equal(adminLogsTable?.name, 'admin_activity_logs');
+
+    const vLogsTable = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='verification_delivery_logs'`)
+      .get() as { name?: string } | undefined;
+    assert.equal(vLogsTable?.name, 'verification_delivery_logs');
+
+    const appSettingsRow = db
+      .prepare(`SELECT app_name FROM application_settings WHERE id='GLOBAL'`)
+      .get() as { app_name?: string } | undefined;
+    assert.equal(appSettingsRow?.app_name, 'NEXUS AI GATEWAY');
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

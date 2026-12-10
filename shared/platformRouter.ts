@@ -8,6 +8,11 @@ import { NexusGovernanceService } from './governanceService';
 import { NexusOwnerSecurityService, type SmsEnvConfig } from './ownerSecurityService';
 import { NexusContactAndMessagingService } from './contactAndMessagingService';
 import {
+  getPublicAppConfig,
+  NexusControlCenterService,
+  safeRecordCentralNotification,
+} from './controlCenterService';
+import {
   computeAnnualSubscriptionQuote,
   NexusMonetizationService,
 } from './monetizationService';
@@ -37,6 +42,7 @@ export interface PlatformRouterContext {
   extractSessionToken: (request: Request) => string | null;
   extractIpHint: (request: Request) => string;
   requestOrigin: string;
+  runtimeName?: 'cloudflare_workers' | 'node_express';
 }
 
 export async function handlePlatformApiRoute(
@@ -48,6 +54,7 @@ export async function handlePlatformApiRoute(
   const method = request.method.toUpperCase();
 
   const isPlatformPrefix =
+    pathname === '/api/app-config' ||
     pathname.startsWith('/api/orgs') ||
     pathname.startsWith('/api/governance') ||
     pathname.startsWith('/api/integrations') ||
@@ -125,6 +132,19 @@ export async function handlePlatformApiRoute(
     paymentEnv: ctx.paymentEnv,
     fetchFn: ctx.fetchFn,
   });
+  const controlCenterService = new NexusControlCenterService(ctx.db, {
+    smsEnv: ctx.smsEnv,
+    paymentEnv: ctx.paymentEnv,
+    fetchFn: ctx.fetchFn,
+    runtimeName: ctx.runtimeName ?? 'node_express',
+    sessionSecretConfigured: ctx.sessionSecret.trim().length >= 16,
+  });
+
+  // ==================== PUBLIC DYNAMIC APP CONFIG ====================
+  if (pathname === '/api/app-config' && method === 'GET') {
+    const config = await getPublicAppConfig(ctx.db);
+    return json({ config });
+  }
 
   // ==================== PUBLIC API V1 (API KEY AUTH) ====================
   if (pathname.startsWith('/api/v1/')) {
@@ -761,7 +781,7 @@ export async function handlePlatformApiRoute(
   if (pathname === '/api/owner/financial-summary' && method === 'GET') {
     const res = await monetizationService.getOwnerFinancialSummary(user.id);
     if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
-    return json(res);
+    return json({ ...res, financial: res.breakdown });
   }
 
   const ownerCatalogMatch = pathname.match(/^\/api\/owner\/catalog\/([^/]+)$/);
@@ -780,7 +800,167 @@ export async function handlePlatformApiRoute(
       }
     );
     if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    await safeRecordCentralNotification(ctx.db, {
+      category: 'finances',
+      eventType: 'catalog_item_updated',
+      severity: 'info',
+      actorUserId: user.id,
+      title: `Offre catalogue modifiée : ${res.item.code}`,
+      body: `Tarif mis à jour : ${res.item.unitPriceFcfa.toLocaleString('fr-FR')} FCFA (${res.item.billingUnit}).`,
+    });
     return json({ item: res.item });
+  }
+
+  // --- Control Center: Live Activity, Codes & Delivery Test, Central Notifications, Config, Health, Incidents, Plans, PayPal ---
+  if (pathname === '/api/owner/live-activity' && method === 'GET') {
+    const res = await controlCenterService.getLiveActivity(user.id, {
+      category: url.searchParams.get('category') ?? undefined,
+      userId: url.searchParams.get('userId') ?? undefined,
+      organizationId: url.searchParams.get('organizationId') ?? undefined,
+      priority: url.searchParams.get('priority') ?? undefined,
+      dateFrom: url.searchParams.get('dateFrom') ?? undefined,
+      dateTo: url.searchParams.get('dateTo') ?? undefined,
+      limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ items: res.items });
+  }
+
+  if (pathname === '/api/owner/verification-logs' && method === 'GET') {
+    const res = await controlCenterService.listVerificationLogs(user.id, {
+      status: url.searchParams.get('status') ?? undefined,
+      codeType: url.searchParams.get('codeType') ?? undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ logs: res.logs });
+  }
+
+  if (pathname === '/api/owner/verification-logs/test' && method === 'POST') {
+    const body = await readJson();
+    const channel = body.channel === 'sms' ? 'sms' : 'email';
+    const res = await controlCenterService.testVerificationDelivery(user.id, {
+      channel,
+      recipient: String(body.recipient ?? ''),
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/central-notifications' && method === 'GET') {
+    const res = await controlCenterService.listCentralNotifications(user.id, {
+      category: url.searchParams.get('category') ?? undefined,
+      deliveryStatus: url.searchParams.get('deliveryStatus') ?? undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ events: res.events });
+  }
+
+  if (pathname === '/api/owner/app-config' && method === 'GET') {
+    const res = await controlCenterService.getOwnerAppConfig(user.id);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/app-config' && method === 'PATCH') {
+    const body = await readJson();
+    const res = await controlCenterService.updateOwnerAppConfig(user.id, {
+      appName: typeof body.appName === 'string' ? body.appName : undefined,
+      tagline: typeof body.tagline === 'string' ? body.tagline : undefined,
+      description: typeof body.description === 'string' ? body.description : undefined,
+      defaultLanguage:
+        body.defaultLanguage === 'en' ? 'en' : body.defaultLanguage === 'fr' ? 'fr' : undefined,
+      maintenanceMode: typeof body.maintenanceMode === 'boolean' ? body.maintenanceMode : undefined,
+      maintenanceMessage:
+        typeof body.maintenanceMessage === 'string' ? body.maintenanceMessage : undefined,
+      publicContactEnabled:
+        typeof body.publicContactEnabled === 'boolean' ? body.publicContactEnabled : undefined,
+      tosNotice: typeof body.tosNotice === 'string' ? body.tosNotice : undefined,
+      privacyNotice: typeof body.privacyNotice === 'string' ? body.privacyNotice : undefined,
+      flags: body.flags && typeof body.flags === 'object' ? (body.flags as Record<string, boolean>) : undefined,
+      changeSummary: typeof body.changeSummary === 'string' ? body.changeSummary : undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/platform-health' && method === 'GET') {
+    const res = await controlCenterService.getPlatformHealth(user.id, ctx.requestOrigin);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/incidents' && method === 'POST') {
+    const body = await readJson();
+    const severity =
+      body.severity === 'critical' ? 'critical' : body.severity === 'info' ? 'info' : 'warning';
+    const res = await controlCenterService.createIncident(user.id, {
+      component: String(body.component ?? 'backend_api'),
+      severity,
+      title: String(body.title ?? ''),
+      detail: String(body.detail ?? ''),
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ incident: res.incident }, 201);
+  }
+
+  const incidentPatchMatch = pathname.match(/^\/api\/owner\/incidents\/([^/]+)$/);
+  if (incidentPatchMatch && method === 'PATCH') {
+    const body = await readJson();
+    const res = await controlCenterService.updateIncident(
+      user.id,
+      decodeURIComponent(incidentPatchMatch[1]),
+      {
+        status:
+          body.status === 'open' || body.status === 'investigating' || body.status === 'resolved'
+            ? body.status
+            : undefined,
+        resolutionNotes:
+          typeof body.resolutionNotes === 'string' ? body.resolutionNotes : undefined,
+      }
+    );
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ incident: res.incident });
+  }
+
+  if (pathname === '/api/owner/plans' && method === 'GET') {
+    const res = await controlCenterService.listPlansAndHistory(user.id, ctx.saasService);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  const ownerPlanPatchMatch = pathname.match(/^\/api\/owner\/plans\/([^/]+)$/);
+  if (ownerPlanPatchMatch && method === 'PATCH') {
+    const body = await readJson();
+    const planCode = decodeURIComponent(ownerPlanPatchMatch[1]) as PlanCode;
+    const res = await controlCenterService.updatePlanNonRetroactive(
+      user.id,
+      planCode,
+      {
+        monthlyPriceFcfa:
+          body.monthlyPriceFcfa !== undefined ? Number(body.monthlyPriceFcfa) : undefined,
+        includedAgents: body.includedAgents !== undefined ? Number(body.includedAgents) : undefined,
+        extraAgentPriceFcfa:
+          body.extraAgentPriceFcfa !== undefined ? Number(body.extraAgentPriceFcfa) : undefined,
+        descriptionFr: typeof body.descriptionFr === 'string' ? body.descriptionFr : undefined,
+        descriptionEn: typeof body.descriptionEn === 'string' ? body.descriptionEn : undefined,
+        isActive: typeof body.isActive === 'boolean' ? body.isActive : undefined,
+      },
+      ctx.saasService
+    );
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/paypal/status' && method === 'GET') {
+    const res = await controlCenterService.getOwnerPayPalStatus(user.id, ctx.requestOrigin);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/owner/paypal/verify' && method === 'POST') {
+    const res = await controlCenterService.verifyOwnerPayPalConnection(user.id, ctx.requestOrigin);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
   }
 
   return null;

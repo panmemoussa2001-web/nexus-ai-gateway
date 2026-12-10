@@ -181,3 +181,8 @@ export async function verifySignedPayloadHmacSha256(
 export async function hashEmailNormalized(email: string): Promise<string> {
   return sha256Hex(`nexus-email:${email.trim().toLowerCase()}`);
 }
+
+export function genId(prefix: string): string {
+  return `${prefix}-${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`;
+}
+

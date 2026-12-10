@@ -51,11 +51,21 @@ export interface AuthEmailHooks {
   }) => Promise<MailDeliveryResult>;
 }
 
+export interface CodeDeliveryEvent {
+  userId?: string;
+  codeType: 'registration_email' | 'resend_email' | 'password_reset_email';
+  recipientEmail: string;
+  delivered: boolean;
+  channel: 'resend' | 'preview';
+  detail?: string;
+}
+
 export interface AuthServiceOptions {
   sessionSecret: string;
   adminBootstrapSecret?: string;
   allowPreviewCodes?: boolean;
   emailHooks?: AuthEmailHooks;
+  onCodeDelivery?: (event: CodeDeliveryEvent) => Promise<void>;
 }
 
 interface UserRow {
@@ -631,6 +641,16 @@ export class NexusAuthService {
         expiresMinutes: VERIFY_CODE_TTL_MINUTES,
       });
     }
+    if (this.options.onCodeDelivery) {
+      await this.options.onCodeDelivery({
+        userId,
+        codeType: 'registration_email',
+        recipientEmail: email,
+        delivered: delivery.delivered,
+        channel: delivery.channel,
+        detail: delivery.detail,
+      });
+    }
 
     const createdRow = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
     if (!createdRow) {
@@ -794,6 +814,16 @@ export class NexusAuthService {
         fullName: user.full_name,
         code,
         expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+      });
+    }
+    if (this.options.onCodeDelivery) {
+      await this.options.onCodeDelivery({
+        userId: user.id,
+        codeType: 'resend_email',
+        recipientEmail: email,
+        delivered: delivery.delivered,
+        channel: delivery.channel,
+        detail: delivery.detail,
       });
     }
 
@@ -1047,6 +1077,16 @@ export class NexusAuthService {
         fullName: user.full_name,
         code,
         expiresMinutes: RESET_CODE_TTL_MINUTES,
+      });
+    }
+    if (this.options.onCodeDelivery) {
+      await this.options.onCodeDelivery({
+        userId: user.id,
+        codeType: 'password_reset_email',
+        recipientEmail: email,
+        delivered: delivery.delivered,
+        channel: delivery.channel,
+        detail: delivery.detail,
       });
     }
 

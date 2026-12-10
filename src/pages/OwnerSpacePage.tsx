@@ -10,28 +10,43 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Sliders,
   TrendingUp,
 } from 'lucide-react';
 import { formatFcfa } from '../../shared/billing';
+import { ControlCenterOverviewSection } from '../components/owner/ControlCenterOverviewSection';
+import { PlansAndPayPalSection } from '../components/owner/PlansAndPayPalSection';
+import { CodesAndNotificationsSection } from '../components/owner/CodesAndNotificationsSection';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
   AdminSaasOverview,
+  AppSettingsHistoryRecord,
   ApprovedClientRecord,
+  BillingPlan,
+  CentralNotificationRecord,
   ContactRequestRecord,
   ContactRequestStatus,
   ConversationCategory,
   ConversationRecord,
+  FeatureFlagRecord,
   FinancialBreakdown,
+  LiveActivityItem,
   MessageRecord,
   OrganizationRecord,
   OwnerNotificationRecord,
+  OwnerPayPalStatus,
   OwnerSecuritySummary,
+  PlanChangeLogRecord,
+  PlatformComponentHealth,
+  PublicAppConfig,
   ServiceCatalogItem,
+  SystemIncidentRecord,
+  VerificationDeliveryLogRecord,
 } from '../types/nexus';
 
 export const OwnerSpacePage: React.FC = () => {
-  const { currentPage, user, workspaceMode, settings, navigate } = useNexus();
+  const { currentPage, user, workspaceMode, settings, navigate, refreshPublicAppConfig } = useNexus();
   const isFr = settings.language === 'fr';
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -61,30 +76,90 @@ export const OwnerSpacePage: React.FC = () => {
   const [replyText, setReplyText] = useState('');
   const [isInternalForward, setIsInternalForward] = useState(false);
 
-  // Owner security & notifications
+  // Owner security & notifications & code delivery logs
   const [security, setSecurity] = useState<OwnerSecuritySummary | null>(null);
   const [notifications, setNotifications] = useState<OwnerNotificationRecord[]>([]);
+  const [verificationLogs, setVerificationLogs] = useState<VerificationDeliveryLogRecord[]>([]);
+  const [centralNotifications, setCentralNotifications] = useState<CentralNotificationRecord[]>([]);
   const [phoneInput, setPhoneInput] = useState('');
   const [reauthPassword, setReauthPassword] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [previewOtp, setPreviewOtp] = useState<string | null>(null);
   const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
 
+  // Control center overview, health, config, plans & paypal state
+  const [liveItems, setLiveItems] = useState<LiveActivityItem[]>([]);
+  const [healthComponents, setHealthComponents] = useState<PlatformComponentHealth[]>([]);
+  const [incidents, setIncidents] = useState<SystemIncidentRecord[]>([]);
+  const [appConfig, setAppConfig] = useState<PublicAppConfig | null>(null);
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlagRecord[]>([]);
+  const [configHistory, setConfigHistory] = useState<AppSettingsHistoryRecord[]>([]);
+  const [plans, setPlans] = useState<BillingPlan[]>([]);
+  const [planHistory, setPlanHistory] = useState<PlanChangeLogRecord[]>([]);
+  const [paypalStatus, setPaypalStatus] = useState<OwnerPayPalStatus | null>(null);
+
   const loadOwnerSection = useCallback(async () => {
     if (!user || workspaceMode !== 'account' || user.role !== 'admin') return;
-    if (currentPage === 'owner-revenue') {
-      const [finRes, saasRes] = await Promise.all([
-        apiRequest<{ financial?: FinancialBreakdown; catalog?: ServiceCatalogItem[] }>(
-          '/api/owner/financial-summary',
+    if (currentPage === 'owner-control') {
+      const [finRes, saasRes, liveRes, healthRes, cfgRes] = await Promise.all([
+        apiRequest<{
+          breakdown?: FinancialBreakdown;
+          financial?: FinancialBreakdown;
+        }>('/api/owner/financial-summary', { method: 'GET', lang: settings.language }),
+        apiRequest<{ overview?: AdminSaasOverview }>('/api/admin/saas-overview', {
+          method: 'GET',
+          lang: settings.language,
+        }),
+        apiRequest<{ items?: LiveActivityItem[] }>('/api/owner/live-activity', {
+          method: 'GET',
+          lang: settings.language,
+        }),
+        apiRequest<{
+          components?: PlatformComponentHealth[];
+          incidents?: SystemIncidentRecord[];
+        }>('/api/owner/platform-health', { method: 'GET', lang: settings.language }),
+        apiRequest<{
+          config?: PublicAppConfig;
+          featureFlags?: FeatureFlagRecord[];
+          history?: AppSettingsHistoryRecord[];
+        }>('/api/owner/app-config', { method: 'GET', lang: settings.language }),
+      ]);
+      const fin = finRes.data?.breakdown ?? finRes.data?.financial;
+      if (finRes.ok && fin) setFinancial(fin);
+      if (saasRes.ok && saasRes.data?.overview) setAdminOverview(saasRes.data.overview);
+      if (liveRes.ok && liveRes.data?.items) setLiveItems(liveRes.data.items);
+      if (healthRes.ok && healthRes.data) {
+        if (healthRes.data.components) setHealthComponents(healthRes.data.components);
+        if (healthRes.data.incidents) setIncidents(healthRes.data.incidents);
+      }
+      if (cfgRes.ok && cfgRes.data) {
+        if (cfgRes.data.config) setAppConfig(cfgRes.data.config);
+        if (cfgRes.data.featureFlags) setFeatureFlags(cfgRes.data.featureFlags);
+        if (cfgRes.data.history) setConfigHistory(cfgRes.data.history);
+      }
+    } else if (currentPage === 'owner-revenue') {
+      const [finRes, saasRes, plansRes, ppRes] = await Promise.all([
+        apiRequest<{
+          breakdown?: FinancialBreakdown;
+          financial?: FinancialBreakdown;
+          catalog?: ServiceCatalogItem[];
+        }>('/api/owner/financial-summary', { method: 'GET', lang: settings.language }),
+        apiRequest<{ overview?: AdminSaasOverview }>('/api/admin/saas-overview', {
+          method: 'GET',
+          lang: settings.language,
+        }),
+        apiRequest<{ plans?: BillingPlan[]; history?: PlanChangeLogRecord[] }>(
+          '/api/owner/plans',
           { method: 'GET', lang: settings.language }
         ),
-        apiRequest<{ overview?: AdminSaasOverview }>('/api/admin/saas-overview', {
+        apiRequest<{ paypal?: OwnerPayPalStatus }>('/api/owner/paypal/status', {
           method: 'GET',
           lang: settings.language,
         }),
       ]);
       if (finRes.ok && finRes.data) {
-        if (finRes.data.financial) setFinancial(finRes.data.financial);
+        const fin = finRes.data.breakdown ?? finRes.data.financial;
+        if (fin) setFinancial(fin);
         if (finRes.data.catalog) {
           setCatalog(finRes.data.catalog);
           const prices: Record<string, string> = {};
@@ -93,6 +168,11 @@ export const OwnerSpacePage: React.FC = () => {
         }
       }
       if (saasRes.ok && saasRes.data?.overview) setAdminOverview(saasRes.data.overview);
+      if (plansRes.ok && plansRes.data) {
+        if (plansRes.data.plans) setPlans(plansRes.data.plans);
+        if (plansRes.data.history) setPlanHistory(plansRes.data.history);
+      }
+      if (ppRes.ok && ppRes.data?.paypal) setPaypalStatus(ppRes.data.paypal);
     } else if (currentPage === 'owner-clients') {
       const [orgRes, saasRes, appRes] = await Promise.all([
         apiRequest<{ organizations?: OrganizationRecord[] }>('/api/owner/orgs', {
@@ -144,7 +224,7 @@ export const OwnerSpacePage: React.FC = () => {
         }
       }
     } else if (currentPage === 'owner-security') {
-      const [secRes, ntfRes] = await Promise.all([
+      const [secRes, ntfRes, vlogRes, cNotifRes] = await Promise.all([
         apiRequest<{ security?: OwnerSecuritySummary }>('/api/owner/security', {
           method: 'GET',
           lang: settings.language,
@@ -153,9 +233,19 @@ export const OwnerSpacePage: React.FC = () => {
           method: 'GET',
           lang: settings.language,
         }),
+        apiRequest<{ logs?: VerificationDeliveryLogRecord[] }>('/api/owner/verification-logs', {
+          method: 'GET',
+          lang: settings.language,
+        }),
+        apiRequest<{ events?: CentralNotificationRecord[] }>('/api/owner/central-notifications', {
+          method: 'GET',
+          lang: settings.language,
+        }),
       ]);
       if (secRes.ok && secRes.data?.security) setSecurity(secRes.data.security);
       if (ntfRes.ok && ntfRes.data?.notifications) setNotifications(ntfRes.data.notifications);
+      if (vlogRes.ok && vlogRes.data?.logs) setVerificationLogs(vlogRes.data.logs);
+      if (cNotifRes.ok && cNotifRes.data?.events) setCentralNotifications(cNotifRes.data.events);
     }
   }, [currentPage, user, workspaceMode, settings.language, contactFilter, convFilter, selectedConv?.conversation.id]);
 
@@ -188,11 +278,12 @@ export const OwnerSpacePage: React.FC = () => {
   }
 
   const tabs = [
-    { id: 'owner-revenue' as const, label: isFr ? 'Revenus & Catalogue' : 'Revenue & Catalog', icon: TrendingUp },
+    { id: 'owner-control' as const, label: isFr ? 'NEXUS Control Center' : 'Control Center', icon: Sliders },
+    { id: 'owner-revenue' as const, label: isFr ? 'Revenus, Plans & PayPal' : 'Revenue, Plans & PayPal', icon: TrendingUp },
     { id: 'owner-clients' as const, label: isFr ? 'Clients & Orgs' : 'Clients & Orgs', icon: Building2 },
     { id: 'owner-contacts' as const, label: isFr ? 'Demandes contact' : 'Contact Queue', icon: Inbox },
     { id: 'owner-messaging' as const, label: isFr ? 'Messagerie directe' : 'Direct Inbox', icon: MessageSquare },
-    { id: 'owner-security' as const, label: isFr ? 'Sécurité & Alertes' : 'Security & Alerts', icon: Lock },
+    { id: 'owner-security' as const, label: isFr ? 'Codes, Notifications & Sécurité' : 'Codes, Alerts & Security', icon: Lock },
   ];
 
   const openThread = async (convId: string) => {
@@ -263,7 +354,27 @@ export const OwnerSpacePage: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== 1. REVENUE & CATALOG ==================== */}
+      {/* ==================== 0. NEXUS CONTROL CENTER OVERVIEW ==================== */}
+      {currentPage === 'owner-control' && (
+        <ControlCenterOverviewSection
+          lang={settings.language}
+          financial={financial}
+          adminOverview={adminOverview}
+          liveItems={liveItems}
+          healthComponents={healthComponents}
+          incidents={incidents}
+          appConfig={appConfig}
+          featureFlags={featureFlags}
+          configHistory={configHistory}
+          onRefresh={loadOwnerSection}
+          onFeedback={setFeedback}
+          onPublicConfigSaved={async () => {
+            await refreshPublicAppConfig();
+          }}
+        />
+      )}
+
+      {/* ==================== 1. REVENUE, PLANS, PAYPAL & CATALOG ==================== */}
       {currentPage === 'owner-revenue' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -409,6 +520,15 @@ export const OwnerSpacePage: React.FC = () => {
               </table>
             </div>
           </section>
+
+          <PlansAndPayPalSection
+            lang={settings.language}
+            plans={plans}
+            planHistory={planHistory}
+            paypalStatus={paypalStatus}
+            onRefresh={loadOwnerSection}
+            onFeedback={setFeedback}
+          />
         </div>
       )}
 
@@ -959,7 +1079,7 @@ export const OwnerSpacePage: React.FC = () => {
                       <span>{label}</span>
                       <input
                         type="checkbox"
-                        checked={security.alerts[key]}
+                        checked={Boolean(security.alerts?.[key])}
                         onChange={async (e) => {
                           const res = await apiRequest<{ security?: OwnerSecuritySummary }>(
                             '/api/owner/security/config',
@@ -1029,6 +1149,16 @@ export const OwnerSpacePage: React.FC = () => {
               )}
             </div>
           </section>
+
+          <div className="lg:col-span-12">
+            <CodesAndNotificationsSection
+              lang={settings.language}
+              verificationLogs={verificationLogs}
+              centralNotifications={centralNotifications}
+              onRefresh={loadOwnerSection}
+              onFeedback={setFeedback}
+            />
+          </div>
         </div>
       )}
     </div>

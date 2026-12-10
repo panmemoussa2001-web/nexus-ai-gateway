@@ -19,6 +19,7 @@ import {
   Plug,
   Settings as SettingsIcon,
   Shield,
+  Sliders,
   Sparkles,
   TrendingUp,
   UserCircle2,
@@ -37,8 +38,17 @@ interface NavItem {
 }
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentPage, navigate, approvals, settings, user, workspaceMode, workspaceSyncError, t } =
-    useNexus();
+  const {
+    currentPage,
+    navigate,
+    approvals,
+    settings,
+    user,
+    workspaceMode,
+    workspaceSyncError,
+    publicAppConfig,
+    t,
+  } = useNexus();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const pendingCount = approvals.filter((a) => a.status === 'pending').length;
@@ -84,6 +94,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {
             label: t.nav.ownerSpaceGroup,
             items: [
+              { id: 'owner-control' as PageId, label: t.nav.ownerControl, icon: Sliders },
               { id: 'owner-revenue' as PageId, label: t.nav.ownerRevenue, icon: TrendingUp },
               { id: 'owner-clients' as PageId, label: t.nav.ownerClients, icon: Building2 },
               { id: 'owner-contacts' as PageId, label: t.nav.ownerContacts, icon: Inbox },
@@ -415,6 +426,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Workspace Content */}
         <main className="flex-1 min-w-0 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
+          {publicAppConfig?.maintenanceMode && (
+            <div
+              role="status"
+              className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
+            >
+              <strong className="font-semibold">Mode maintenance actif :</strong>{' '}
+              {publicAppConfig.maintenanceMessage ||
+                'Des opérations de maintenance planifiées sont en cours sur NEXUS AI GATEWAY.'}
+            </div>
+          )}
           {workspaceSyncError && workspaceMode === 'account' && (
             <div
               role="alert"

@@ -33,6 +33,7 @@ export interface TranslationPack {
     integrations: string;
     api: string;
     messaging: string;
+    ownerControl: string;
     ownerRevenue: string;
     ownerClients: string;
     ownerContacts: string;
@@ -464,6 +465,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       integrations: 'Connectors & Apps',
       api: 'API Keys & v1',
       messaging: 'Contact & Messaging',
+      ownerControl: 'NEXUS Control Center',
       ownerRevenue: 'Owner: Revenue & Catalog',
       ownerClients: 'Owner: Clients & Orgs',
       ownerContacts: 'Owner: Contact Queue',
@@ -1009,6 +1011,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       integrations: 'Connecteurs & Outils',
       api: 'API v1 & Clés',
       messaging: 'Contact & Messagerie',
+      ownerControl: 'NEXUS Control Center',
       ownerRevenue: 'Revenus & Catalogue',
       ownerClients: 'Clients & Organisations',
       ownerContacts: 'Demandes de contact',

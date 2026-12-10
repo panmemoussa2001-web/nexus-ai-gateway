@@ -1,4 +1,4 @@
-import type { AuthEmailHooks } from '../shared/authCore.ts';
+import type { AuthEmailHooks, CodeDeliveryEvent } from '../shared/authCore.ts';
 import {
   NexusAuthService,
   hashPassword,
@@ -8,6 +8,7 @@ import {
   verifyPassword,
   type UserWorkspaceData,
 } from '../shared/authCore.ts';
+import { safeLogVerificationDelivery } from '../shared/controlCenterService.ts';
 import { NexusSaasService, type SaasServiceOptions } from '../shared/saasService.ts';
 import type { PaymentEnvConfig } from '../shared/paymentProviders.ts';
 import { NodeSqliteAdapter } from './sqliteStore.ts';
@@ -47,6 +48,7 @@ export function createNodeAuthService(options: {
   adminBootstrapSecret?: string;
   allowPreviewCodes?: boolean;
   emailHooks?: AuthEmailHooks;
+  onCodeDelivery?: (event: CodeDeliveryEvent) => Promise<void>;
   saasOptions?: SaasServiceOptions;
 }): { service: NexusAuthService; saasService: NexusSaasService; adapter: NodeSqliteAdapter } {
   const adapter = new NodeSqliteAdapter(options.dbFilePath);
@@ -55,6 +57,20 @@ export function createNodeAuthService(options: {
     adminBootstrapSecret: options.adminBootstrapSecret,
     allowPreviewCodes: options.allowPreviewCodes,
     emailHooks: options.emailHooks,
+    onCodeDelivery:
+      options.onCodeDelivery ??
+      (async (evt) => {
+        await safeLogVerificationDelivery(adapter, {
+          userId: evt.userId ?? null,
+          codeType: evt.codeType,
+          channel: evt.delivered ? 'email' : evt.channel === 'preview' ? 'preview' : 'email',
+          recipient: evt.recipientEmail,
+          recipientKind: 'email',
+          status: evt.delivered ? 'sent' : evt.detail?.includes('non configur') ? 'provider_not_configured' : 'preview_only',
+          provider: evt.delivered ? 'resend' : 'none',
+          errorDetail: evt.detail ?? (evt.delivered ? 'E-mail accepté par Resend' : 'Mode aperçu sans fournisseur e-mail'),
+        });
+      }),
   });
   const defaultPaymentEnv = readPaymentEnvFromProcess();
   const saasService = new NexusSaasService(

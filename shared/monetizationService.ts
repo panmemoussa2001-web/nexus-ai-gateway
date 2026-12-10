@@ -462,7 +462,15 @@ export class NexusMonetizationService {
       payment_kind: string;
       amount_fcfa: number;
       metadata_json: string;
-    }>(`SELECT status, payment_kind, amount_fcfa, metadata_json FROM payments`);
+      paid_at: string | null;
+      created_at: string;
+    }>(`SELECT status, payment_kind, amount_fcfa, metadata_json, paid_at, created_at FROM payments`);
+
+    const nowMs = Date.now();
+    const dayStartMs = nowMs - 24 * 60 * 60 * 1000;
+    const weekStartMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+    const monthStartMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+    const yearStartMs = nowMs - 365 * 24 * 60 * 60 * 1000;
 
     const breakdown: FinancialBreakdown = {
       confirmedRevenueFcfa: 0,
@@ -473,12 +481,25 @@ export class NexusMonetizationService {
       annualRevenueFcfa: 0,
       extraAgentsRevenueFcfa: 0,
       creditsAndServicesRevenueFcfa: 0,
+      periods: {
+        todayFcfa: 0,
+        weekFcfa: 0,
+        monthFcfa: 0,
+        yearFcfa: 0,
+      },
     };
 
     for (const r of rows) {
       const amt = Number(r.amount_fcfa ?? 0);
       if (r.status === 'succeeded') {
         breakdown.confirmedRevenueFcfa += amt;
+        const ts = Date.parse(r.paid_at || r.created_at);
+        if (Number.isFinite(ts) && breakdown.periods) {
+          if (ts >= dayStartMs) breakdown.periods.todayFcfa += amt;
+          if (ts >= weekStartMs) breakdown.periods.weekFcfa += amt;
+          if (ts >= monthStartMs) breakdown.periods.monthFcfa += amt;
+          if (ts >= yearStartMs) breakdown.periods.yearFcfa += amt;
+        }
         let meta: { commercialKind?: string; billingCycle?: string } = {};
         try {
           meta = JSON.parse(r.metadata_json || '{}');

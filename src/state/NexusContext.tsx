@@ -47,6 +47,7 @@ import {
   PaymentRecord,
   PlanCode,
   PolicyConfig,
+  PublicAppConfig,
   SaasClientAgent,
   SimulationInput,
   UserPermissions,
@@ -115,8 +116,10 @@ interface NexusContextValue {
   user: AuthUser | null;
   authReady: boolean;
   backendHealth: BackendHealthStatus | null;
+  publicAppConfig: PublicAppConfig | null;
   adminStatus: AdminStatusInfo | null;
   refreshBackendHealth: () => Promise<BackendHealthStatus>;
+  refreshPublicAppConfig: () => Promise<PublicAppConfig | null>;
   workspaceMode: WorkspaceMode;
   switchMode: (mode: WorkspaceMode) => void;
   organizations: OrganizationRecord[];
@@ -262,6 +265,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
+  const [publicAppConfig, setPublicAppConfig] = useState<PublicAppConfig | null>(null);
   const [adminStatus, setAdminStatus] = useState<AdminStatusInfo | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('demo');
   const [workspaceSyncError, setWorkspaceSyncError] = useState<string | null>(null);
@@ -305,6 +309,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'integrations',
         'api',
         'messaging',
+        'owner-control',
         'owner-revenue',
         'owner-clients',
         'owner-contacts',
@@ -381,10 +386,22 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return null;
   }, [activeLanguage]);
 
+  const refreshPublicAppConfig = useCallback(async (): Promise<PublicAppConfig | null> => {
+    const res = await apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (res.ok && res.data?.config) {
+      setPublicAppConfig(res.data.config);
+      return res.data.config;
+    }
+    return null;
+  }, [activeLanguage]);
+
   const refreshBackendHealth = useCallback(async (): Promise<BackendHealthStatus> => {
     const health = await checkBackendHealth(activeLanguage);
     setBackendHealth(health);
-    const [adminRes, plansRes] = await Promise.all([
+    const [adminRes, plansRes, cfgRes] = await Promise.all([
       apiRequest<AdminStatusInfo>('/api/auth/admin-status', {
         method: 'GET',
         lang: activeLanguage,
@@ -394,6 +411,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         waveReadiness?: WaveReadiness;
         multiProviderReadiness?: MultiProviderReadiness;
       }>('/api/plans', {
+        method: 'GET',
+        lang: activeLanguage,
+      }),
+      apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
         method: 'GET',
         lang: activeLanguage,
       }),
@@ -410,6 +431,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setPublicMultiProviderReadiness(plansRes.data.multiProviderReadiness);
       }
     }
+    if (cfgRes.ok && cfgRes.data?.config) {
+      setPublicAppConfig(cfgRes.data.config);
+    }
     return health;
   }, [activeLanguage]);
 
@@ -418,7 +442,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let active = true;
     (async () => {
       try {
-        const [health, meRes, adminRes, plansRes] = await Promise.all([
+        const [health, meRes, adminRes, plansRes, cfgRes] = await Promise.all([
           checkBackendHealth('fr'),
           apiRequest<{ user: AuthUser | null }>('/api/auth/me', { method: 'GET', lang: 'fr' }),
           apiRequest<AdminStatusInfo>('/api/auth/admin-status', { method: 'GET', lang: 'fr' }),
@@ -430,9 +454,16 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             method: 'GET',
             lang: 'fr',
           }),
+          apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
+            method: 'GET',
+            lang: 'fr',
+          }),
         ]);
         if (!active) return;
         setBackendHealth(health);
+        if (cfgRes.ok && cfgRes.data?.config) {
+          setPublicAppConfig(cfgRes.data.config);
+        }
         if (adminRes.ok && adminRes.data) {
           setAdminStatus(adminRes.data);
         }
@@ -1188,8 +1219,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         user,
         authReady,
         backendHealth,
+        publicAppConfig,
         adminStatus,
         refreshBackendHealth,
+        refreshPublicAppConfig,
         workspaceMode,
         switchMode,
         organizations,

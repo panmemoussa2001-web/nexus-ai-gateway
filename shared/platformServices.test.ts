@@ -14,6 +14,7 @@ import { NexusIntegrationAndApiService } from './integrationAndApiService';
 import { NexusOwnerSecurityService } from './ownerSecurityService';
 import { NexusContactAndMessagingService } from './contactAndMessagingService';
 import { computeAnnualSubscriptionQuote, NexusMonetizationService } from './monetizationService';
+import { getPublicAppConfig, NexusControlCenterService } from './controlCenterService';
 import { validateSafeHttpsUrl } from './cryptoHelpers';
 
 const TEST_SECRET = 'nexus-enterprise-test-session-secret-32-chars-ok';
@@ -106,7 +107,7 @@ async function createVerifiedUser(
   return ver.user;
 }
 
-test('1. Worker /api/health verifies 15 core/extended tables AND 19 enterprise tables after 0001..0010 migrations', async () => {
+test('1. Worker /api/health verifies 15 core/extended tables AND 27 enterprise tables after 0001..0011 migrations', async () => {
   const { d1, rawDb } = createD1MemoryShim();
   try {
     const env = {
@@ -129,8 +130,8 @@ test('1. Worker /api/health verifies 15 core/extended tables AND 19 enterprise t
     assert.equal(body.schemaVerified, true);
     assert.equal(body.tablesVerified, 15);
     assert.equal(body.enterpriseSchemaReady, true);
-    assert.equal(body.enterpriseTablesVerified, 19);
-    assert.equal(body.enterpriseTablesTotal, 19);
+    assert.equal(body.enterpriseTablesVerified, 27);
+    assert.equal(body.enterpriseTablesTotal, 27);
     assert.deepEqual(body.missingEnterpriseTables, []);
   } finally {
     rawDb.close();
@@ -666,7 +667,274 @@ test('8. Monetization: 10-stream service catalog, annual -15% math, and real fin
       assert.equal(summary.breakdown.pendingRevenueFcfa, 102000);
       assert.equal(summary.breakdown.refundedRevenueFcfa, 2000);
       assert.equal(summary.breakdown.failedPaymentsCount, 1);
+      assert.equal(summary.breakdown.periods?.todayFcfa, 5000);
     }
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('9. Control Center: verification delivery logging (zero plaintext codes), honest 503 test-send, central notifications & live activity redaction', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  try {
+    const env = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
+      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // Register & claim owner via Worker
+    const ownerReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Adama Watt Owner',
+          email: 'owner-cc@nexus.sn',
+          organization: 'NEXUS HQ',
+          password: 'OwnerStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    assert.equal(ownerReg.status, 201);
+    const regJson = (await ownerReg.json()) as { verificationPreviewCode?: string };
+    assert.ok(regJson.verificationPreviewCode);
+
+    const verRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'owner-cc@nexus.sn', code: regJson.verificationPreviewCode }),
+      }),
+      env
+    );
+    const verJson = (await verRes.json()) as { sessionToken: string };
+    const ownerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${verJson.sessionToken}`,
+    };
+
+    const claimRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/claim-admin', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ adminSecret: 'claim-owner-secret' }),
+      }),
+      env
+    );
+    assert.equal(claimRes.status, 200);
+
+    // Verification logs must contain masked registration delivery and zero plaintext OTP
+    const vLogsRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/verification-logs', { headers: ownerHeaders }),
+      env
+    );
+    assert.equal(vLogsRes.status, 200);
+    const vLogsJson = (await vLogsRes.json()) as {
+      logs: Array<{ codeType: string; maskedRecipient: string; status: string; errorDetail: string }>;
+    };
+    assert.ok(vLogsJson.logs.length >= 1);
+    assert.equal(vLogsJson.logs[0].codeType, 'registration_email');
+    assert.equal(vLogsJson.logs[0].maskedRecipient, 'ow***@nexus.sn');
+    assert.equal(vLogsJson.logs[0].errorDetail.includes(regJson.verificationPreviewCode!), false);
+
+    // Real delivery test returns 503 honestly when RESEND_API_KEY is absent, and records log entry
+    const testSendRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/verification-logs/test', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ channel: 'email', recipient: 'probe@client.sn' }),
+      }),
+      env
+    );
+    assert.equal(testSendRes.status, 503);
+
+    const vLogsAfter = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/verification-logs', { headers: ownerHeaders }),
+      env
+    );
+    const vLogsAfterJson = (await vLogsAfter.json()) as { logs: Array<{ codeType: string; status: string }> };
+    assert.ok(vLogsAfterJson.logs.some((l) => l.codeType === 'owner_test_email' && l.status === 'provider_not_configured'));
+
+    // Central notifications & Live activity feed
+    const centralRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/central-notifications', { headers: ownerHeaders }),
+      env
+    );
+    assert.equal(centralRes.status, 200);
+    const centralJson = (await centralRes.json()) as { events: Array<{ category: string; deliveries: unknown[] }> };
+    assert.ok(centralJson.events.length >= 1);
+    assert.ok(centralJson.events[0].deliveries.length >= 1);
+
+    const liveRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/live-activity?category=security', { headers: ownerHeaders }),
+      env
+    );
+    assert.equal(liveRes.status, 200);
+    const liveJson = (await liveRes.json()) as { items: Array<{ category: string }> };
+    assert.ok(liveJson.items.length >= 1);
+    assert.ok(liveJson.items.every((i) => i.category === 'security'));
+
+    // Register normal client -> verify client receives strict 403 on ALL /api/owner/* endpoints
+    const cReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Client Standard',
+          email: 'client-std@corp.sn',
+          organization: 'Corp SN',
+          password: 'ClientStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    const cRegJson = (await cReg.json()) as { verificationPreviewCode: string };
+    const cVer = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'client-std@corp.sn', code: cRegJson.verificationPreviewCode }),
+      }),
+      env
+    );
+    const cVerJson = (await cVer.json()) as { sessionToken: string };
+    const clientHeaders = { Authorization: `Bearer ${cVerJson.sessionToken}` };
+
+    for (const ownerEndpoint of [
+      '/api/owner/live-activity',
+      '/api/owner/app-config',
+      '/api/owner/platform-health',
+      '/api/owner/verification-logs',
+      '/api/owner/central-notifications',
+      '/api/owner/plans',
+      '/api/owner/paypal/status',
+    ]) {
+      const denied = await worker.fetch(
+        new Request(`https://nexus.workers.dev${ownerEndpoint}`, { headers: clientHeaders }),
+        env
+      );
+      assert.equal(denied.status, 403, `Expected 403 for client on ${ownerEndpoint}`);
+    }
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('10. Control Center: dynamic app settings + feature flags + history, non-retroactive plans, 12-component health + incidents, PayPal verify', async () => {
+  const { rawDb, adapter, auth, saas } = createServiceHarness();
+  try {
+    const owner = await createVerifiedUser(auth, 'owner-cfg@nexus.sn', 'Owner Config');
+    await auth.claimAdminRole(owner.id, 'claim-owner-secret');
+
+    const cc = new NexusControlCenterService(adapter, {
+      runtimeName: 'node_express',
+      sessionSecretConfigured: true,
+    });
+
+    // Dynamic App Config + Feature Flags
+    const pubBefore = await getPublicAppConfig(adapter);
+    assert.equal(pubBefore.maintenanceMode, false);
+    assert.equal(pubBefore.flags.annual_billing, true);
+
+    const updatedCfg = await cc.updateOwnerAppConfig(owner.id, {
+      maintenanceMode: true,
+      maintenanceMessage: 'Maintenance planifiée ce soir 23h GMT',
+      flags: { annual_billing: false },
+      changeSummary: 'Test maintenance banner & feature flag',
+    });
+    assert.equal(updatedCfg.ok, true);
+    if (updatedCfg.ok) {
+      assert.equal(updatedCfg.config.maintenanceMode, true);
+      assert.equal(updatedCfg.config.flags.annual_billing, false);
+      assert.ok(updatedCfg.history.length >= 1);
+    }
+
+    // Non-retroactive plan update: active STARTER subscriber keeps 5000 FCFA while new plan becomes 6000 FCFA
+    const subClient = await createVerifiedUser(auth, 'sub-keep@corp.sn', 'Client Sub');
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 30 * 86400_000).toISOString();
+    await adapter.run(
+      `INSERT INTO subscriptions (
+         id, user_id, plan_code, status, monthly_price_fcfa, included_agents_quota, extra_agents_quota,
+         current_period_start, current_period_end, created_at, updated_at
+       ) VALUES ('SUB-FIXED', ?, 'STARTER', 'active', 5000, 0, 0, ?, ?, ?, ?)`,
+      [subClient.id, nowIso, expIso, nowIso, nowIso]
+    );
+
+    const planUpdate = await cc.updatePlanNonRetroactive(
+      owner.id,
+      'STARTER',
+      { monthlyPriceFcfa: 6000 },
+      saas
+    );
+    assert.equal(planUpdate.ok, true);
+    if (planUpdate.ok) {
+      assert.equal(planUpdate.plan.monthlyPriceFcfa, 6000);
+      assert.ok(planUpdate.historyEntry.summary.includes('6'));
+    }
+    const existingSub = await adapter.get<{ monthly_price_fcfa: number }>(
+      `SELECT monthly_price_fcfa FROM subscriptions WHERE id = 'SUB-FIXED'`
+    );
+    assert.equal(existingSub?.monthly_price_fcfa, 5000);
+
+    // Technical Health (12 components) & Incidents
+    const health1 = await cc.getPlatformHealth(owner.id);
+    assert.equal(health1.ok, true);
+    if (health1.ok) {
+      assert.equal(health1.components.length, 12);
+    }
+    const inc = await cc.createIncident(owner.id, {
+      component: 'email_delivery',
+      severity: 'warning',
+      title: 'Retard API Resend',
+      detail: 'Latence élevée détectée sur région EU.',
+    });
+    assert.equal(inc.ok, true);
+    if (inc.ok) {
+      const resolved = await cc.updateIncident(owner.id, inc.incident.id, {
+        status: 'resolved',
+        resolutionNotes: 'Latence revenue à la normale.',
+      });
+      assert.equal(resolved.ok, true);
+      if (resolved.ok) {
+        assert.equal(resolved.incident.status, 'resolved');
+        assert.ok(resolved.incident.resolvedAt);
+      }
+    }
+
+    // PayPal Status & Honest missing-secrets 503
+    const ppStatus = await cc.getOwnerPayPalStatus(owner.id, 'https://nexus-ai-gateway.workers.dev');
+    assert.equal(ppStatus.ok, true);
+    if (ppStatus.ok) {
+      assert.equal(ppStatus.paypal.configured, false);
+      assert.ok(ppStatus.paypal.webhookUrl.endsWith('/api/payments/paypal/webhook'));
+      assert.equal(ppStatus.paypal.missingKeys.includes('PAYPAL_CLIENT_ID'), true);
+    }
+    const ppVerifyFail = await cc.verifyOwnerPayPalConnection(owner.id);
+    assert.equal(ppVerifyFail.ok, false);
+    if (!ppVerifyFail.ok) assert.equal(ppVerifyFail.status, 503);
+
+    // With mocked PayPal OAuth + PAYPAL_* env -> verifies cleanly
+    const ccPaypalReady = new NexusControlCenterService(adapter, {
+      paymentEnv: {
+        PAYPAL_CLIENT_ID: 'pp_client_id_test',
+        PAYPAL_CLIENT_SECRET: 'pp_client_secret_test',
+        PAYPAL_WEBHOOK_ID: 'WH-TEST-123',
+        PAYPAL_ENV: 'sandbox',
+        PAYPAL_CURRENCY: 'XOF',
+      },
+      fetchFn: async () =>
+        new Response(JSON.stringify({ access_token: 'mock_pp_token_123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    const ppVerifyOk = await ccPaypalReady.verifyOwnerPayPalConnection(owner.id);
+    assert.equal(ppVerifyOk.ok, true);
   } finally {
     rawDb.close();
   }
