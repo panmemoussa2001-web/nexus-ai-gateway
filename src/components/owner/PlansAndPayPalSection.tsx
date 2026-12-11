@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { CheckCircle2, CreditCard, History, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CreditCard, ExternalLink, History, Link2, ShieldAlert, ShieldCheck, Unlink } from 'lucide-react';
 import { formatFcfa } from '../../../shared/billing';
 import { apiRequest } from '../../lib/apiClient';
 import type {
   BillingPlan,
   Language,
   OwnerPayPalStatus,
+  PaymentRecord,
   PlanChangeLogRecord,
   PlanCode,
 } from '../../types/nexus';
@@ -15,6 +16,7 @@ interface Props {
   plans: BillingPlan[];
   planHistory: PlanChangeLogRecord[];
   paypalStatus: OwnerPayPalStatus | null;
+  paypalPayments?: PaymentRecord[];
   onRefresh: () => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
 }
@@ -24,6 +26,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
   plans,
   planHistory,
   paypalStatus,
+  paypalPayments = [],
   onRefresh,
   onFeedback,
 }) => {
@@ -32,6 +35,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
     Record<string, { monthly: string; included: string; extra: string }>
   >({});
   const [verifyingPayPal, setVerifyingPayPal] = useState(false);
+  const [payPalDrawer, setPayPalDrawer] = useState<'none' | 'connect' | 'revoke'>('none');
 
   React.useEffect(() => {
     const next: Record<string, { monthly: string; included: string; extra: string }> = {};
@@ -214,16 +218,115 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                 : 'Settings → Payments → PayPal Business'}
             </span>
           </h2>
-          <button
-            type="button"
-            disabled={verifyingPayPal}
-            onClick={() => void handleVerifyPayPal()}
-            className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60 self-start sm:self-auto"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{verifyingPayPal ? '...' : isFr ? 'Vérifier OAuth PayPal' : 'Verify PayPal OAuth'}</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setPayPalDrawer((d) => (d === 'connect' ? 'none' : 'connect'))}
+              className="inline-flex items-center gap-1.5 rounded border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/20"
+            >
+              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isFr ? 'Connecter mon compte PayPal' : 'Connect PayPal Account'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={verifyingPayPal}
+              onClick={() => void handleVerifyPayPal()}
+              className="inline-flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{verifyingPayPal ? '...' : isFr ? 'Vérifier OAuth PayPal' : 'Verify PayPal OAuth'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPayPalDrawer((d) => (d === 'revoke' ? 'none' : 'revoke'))}
+              className="inline-flex items-center gap-1.5 rounded border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+            >
+              <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isFr ? 'Déconnecter / Révoquer' : 'Disconnect / Revoke'}</span>
+            </button>
+          </div>
         </div>
+
+        {payPalDrawer === 'connect' && (
+          <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Link2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+                <span>
+                  {isFr
+                    ? 'Procédure officielle de connexion PayPal Business REST API'
+                    : 'Official PayPal Business REST API Onboarding'}
+                </span>
+              </div>
+              <a
+                href="https://developer.paypal.com/dashboard/applications"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                <span>PayPal Developer</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+            <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+              <li>
+                {isFr
+                  ? 'Créez une application REST Live ou Sandbox sur developer.paypal.com avec votre compte PayPal Business vérifié.'
+                  : 'Create a REST Live/Sandbox app on developer.paypal.com using your verified PayPal Business account.'}
+              </li>
+              <li>
+                {isFr
+                  ? 'Déclarez les secrets côté serveur Cloudflare Workers via wrangler secret put : PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID, PAYPAL_ENV et PAYPAL_CURRENCY (ex. EUR ou USD).'
+                  : 'Set Cloudflare Worker secrets: PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID, PAYPAL_ENV, PAYPAL_CURRENCY.'}
+              </li>
+              <li>
+                {isFr
+                  ? `Configurez le Webhook officiel dans PayPal Developer vers ${paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'} (événements CHECKOUT.ORDER.APPROVED et PAYMENT.CAPTURE.COMPLETED).`
+                  : `Point PayPal Webhook to ${paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'}.`}
+              </li>
+              <li>
+                {isFr
+                  ? 'Cliquez ensuite sur « Vérifier OAuth PayPal » pour valider l’échange réel de jeton OAuth2 avec les serveurs PayPal.'
+                  : 'Click "Verify PayPal OAuth" to validate live token exchange with PayPal.'}
+              </li>
+            </ol>
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+              {isFr
+                ? 'Sécurité stricte : ne saisissez jamais votre mot de passe PayPal dans NEXUS ni dans aucun fichier source.'
+                : 'Strict security: never enter or store your PayPal login password anywhere in NEXUS.'}
+            </p>
+          </div>
+        )}
+
+        {payPalDrawer === 'revoke' && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-4 text-xs space-y-2">
+            <div className="font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {isFr
+                  ? 'Révocation sécurisée de la connexion PayPal Business'
+                  : 'Secure PayPal Business Disconnection Checklist'}
+              </span>
+            </div>
+            <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+              <li>
+                {isFr
+                  ? 'Supprimez ou révoquez le Client Secret dans PayPal Developer → Apps & Credentials.'
+                  : 'Revoke or delete the REST app secret in PayPal Developer → Apps & Credentials.'}
+              </li>
+              <li>
+                {isFr
+                  ? 'Supprimez les secrets PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET et PAYPAL_WEBHOOK_ID sur Cloudflare (`npx wrangler secret delete ...`).'
+                  : 'Delete PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, and PAYPAL_WEBHOOK_ID from Cloudflare.'}
+              </li>
+              <li>
+                {isFr
+                  ? 'Cliquez sur « Vérifier OAuth PayPal » pour confirmer que le canal PayPal est désactivé sans perdre l’historique de facturation existant.'
+                  : 'Click "Verify PayPal OAuth" to confirm PayPal checkout is cleanly disabled without affecting existing billing history.'}
+              </li>
+            </ol>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
           <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2">
@@ -271,23 +374,59 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             <ul className="space-y-1 text-slate-600 dark:text-slate-300 list-disc pl-4">
               <li>
                 {isFr
+                  ? 'Compte PayPal Business requis pour l’encaissement marchand : vérifiez l’éligibilité de réception commerciale au Sénégal et la devise acceptée.'
+                  : 'Verified PayPal Business account required; confirm Senegal commercial receiving eligibility and accepted currency.'}
+              </li>
+              <li>
+                {isFr
                   ? 'Utilisez uniquement PayPal Developer (Client ID + Secret + Webhook ID) via secrets Cloudflare (`wrangler secret put`), jamais votre mot de passe PayPal.'
                   : 'Configure PayPal REST API secrets via `wrangler secret put`; never enter or store your PayPal password.'}
               </li>
               <li>
                 {isFr
-                  ? 'Vérifiez auprès de PayPal l’éligibilité de réception commerciale du compte PayPal Business au Sénégal / devise supportée (EUR/USD/XOF selon compte).'
-                  : 'Confirm your PayPal Business merchant receiving eligibility for Senegal and configured currency.'}
-              </li>
-              <li>
-                {isFr
-                  ? 'Pour déconnecter : révoquez l’App REST dans PayPal Developer Dashboard et supprimez les variables PAYPAL_* côté Cloudflare.'
-                  : 'To disconnect cleanly: revoke REST app in PayPal Developer Dashboard and remove PAYPAL_* secrets.'}
+                  ? 'Chaque paiement PayPal confirmé n’active les abonnements qu’après capture + vérification signature webhook côté serveur.'
+                  : 'PayPal subscriptions activate only after verified server capture and webhook signature validation.'}
               </li>
             </ul>
           </div>
+        </div>
+
+        {/* PayPal Transactions Audit / Empty State */}
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2 text-xs">
+          <div className="font-semibold text-slate-900 dark:text-white">
+            {isFr ? `Transactions PayPal (${paypalPayments.length})` : `PayPal Transactions (${paypalPayments.length})`}
+          </div>
+          {paypalPayments.length === 0 ? (
+            <div className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-4 text-slate-500">
+              {isFr ? 'Aucun paiement PayPal enregistré' : 'No PayPal payments recorded yet'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <tr>
+                    <th className="py-2 pr-3">{isFr ? 'Référence' : 'Reference'}</th>
+                    <th className="py-2 pr-3">{isFr ? 'Client' : 'Customer'}</th>
+                    <th className="py-2 pr-3">{isFr ? 'Montant' : 'Amount'}</th>
+                    <th className="py-2">{isFr ? 'Statut' : 'Status'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {paypalPayments.slice(0, 10).map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2 pr-3 font-mono">{p.orderReference}</td>
+                      <td className="py-2 pr-3">{p.userEmail ?? p.userId}</td>
+                      <td className="py-2 pr-3 font-mono">{formatFcfa(p.amountFcfa, lang)}</td>
+                      <td className="py-2 font-mono">{p.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
     </div>
   );
 };
+

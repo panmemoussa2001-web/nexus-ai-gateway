@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, Info, Sparkles, UserCheck } from 'lucide-react';
+import { ArrowRight, Info, UserCheck } from 'lucide-react';
 import { DailyActivityChart, DecisionDistributionChart } from '../components/Charts';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { computeDailyActivity, computeDashboardMetrics } from '../engine/analytics';
@@ -16,7 +16,6 @@ export const DashboardPage: React.FC = () => {
     workspaceMode,
     switchMode,
     billingOverview,
-    loadStarterTemplatesInAccount,
     navigate,
     t,
   } = useNexus();
@@ -162,8 +161,8 @@ export const DashboardPage: React.FC = () => {
         </section>
       )}
 
-      {/* Clean Personal Workspace Empty State Banner when newly registered */}
-      {isAccount && metrics.totalRequests === 0 && metrics.registeredAgents === 0 && (
+      {/* Clean Workspace Empty State Banner when newly started */}
+      {metrics.totalRequests === 0 && metrics.registeredAgents === 0 && (
         <section className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -183,11 +182,10 @@ export const DashboardPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={loadStarterTemplatesInAccount}
+              onClick={() => navigate('simulator')}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
-              <Sparkles className="h-3.5 w-3.5 text-blue-500 shrink-0" aria-hidden="true" />
-              <span>{t.dashboard.loadTemplatesBtn}</span>
+              <span>{t.common.openSimulator}</span>
             </button>
           </div>
         </section>

@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../lib/apiClient';
+import { PasswordInput } from '../components/PasswordInput';
 import { useNexus } from '../state/NexusContext';
 import type {
   IntegrationCategory,
@@ -372,12 +373,12 @@ export const IntegrationsPage: React.FC = () => {
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                 {isFr ? 'Clé secrète / Token (chiffré AES-256-GCM)' : 'API Secret / Token (AES-256-GCM encrypted)'}
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 value={apiSecret}
-                onChange={(e) => setApiSecret(e.target.value)}
+                onChange={setApiSecret}
                 placeholder="••••••••••••"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                language={settings.language}
+                className="font-mono text-xs"
               />
             </div>
           )}

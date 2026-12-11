@@ -616,8 +616,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       switchToAccount: 'Switch to Personal Account',
       emptyAccountTitle: 'Your personal governance workspace is ready',
       emptyAccountBody:
-        'Register your first AI agent, run an evaluation in the Action Simulator, or load starter policy templates to populate your personal dashboard.',
-      loadTemplatesBtn: 'Load Starter Agents & History',
+        'Register your first AI agent or run a deterministic evaluation in the Action Simulator to populate your personal dashboard.',
+      loadTemplatesBtn: 'Open AI Agents',
       kpiTotal: 'Simulated Requests',
       kpiApproved: 'Approved Actions',
       kpiBlocked: 'Blocked Actions',
@@ -1162,8 +1162,8 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       switchToAccount: 'Revenir au Compte Personnel',
       emptyAccountTitle: 'Votre espace personnel de gouvernance est prêt',
       emptyAccountBody:
-        'Enregistrez votre premier agent IA, lancez une simulation ou chargez des modèles de départ pour peupler votre tableau de bord.',
-      loadTemplatesBtn: 'Charger des agents et exemples de départ',
+        'Enregistrez votre premier agent IA ou lancez une évaluation déterministe dans le Simulateur d’actions pour alimenter votre tableau de bord.',
+      loadTemplatesBtn: 'Ouvrir les Agents IA',
       kpiTotal: 'Requêtes simulées',
       kpiApproved: 'Actions approuvées',
       kpiBlocked: 'Actions bloquées',

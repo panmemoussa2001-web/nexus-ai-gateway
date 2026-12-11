@@ -519,6 +519,7 @@ export class NexusAuthService {
       organization?: string;
       password: string;
       confirmPassword?: string;
+      termsAccepted?: boolean;
     },
     meta: { ipHint?: string } = {}
   ): Promise<
@@ -542,6 +543,15 @@ export class NexusAuthService {
       15 * 60_000
     );
     if (rateErr) return rateErr;
+
+    if (input.termsAccepted === false) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'TERMS_REQUIRED',
+        error: 'Veuillez accepter les Conditions Générales d’Utilisation pour créer votre compte.',
+      };
+    }
 
     if (fullName.length < 2 || fullName.length > 120) {
       return {

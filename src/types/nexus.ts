@@ -967,5 +967,46 @@ export interface OwnerPayPalStatus {
   }>;
 }
 
+export interface ClientProfile {
+  userId: string;
+  fullName: string;
+  email: string;
+  organization: string;
+  role: UserRole;
+  status: UserStatus;
+  emailVerified: boolean;
+  country: string;
+  sector: string;
+  phone: string;
+  avatarData: string;
+  termsAccepted: boolean;
+  termsAcceptedAt: string | null;
+  securityNotificationsEnabled: boolean;
+  pendingEmail: string | null;
+  deletionRequestedAt: string | null;
+  createdAt: string;
+  lastLoginAt?: string;
+}
 
+export interface LoginHistoryEntry {
+  id: string;
+  userId: string;
+  ipMasked: string;
+  deviceLabel: string;
+  success: boolean;
+  failureReason: string;
+  createdAt: string;
+}
+
+export interface ClientDataExportBundle {
+  exportedAt: string;
+  profile: ClientProfile;
+  organizations: Array<{ id: string; name: string; sector: string; country: string; role: string }>;
+  subscriptions: Array<Record<string, unknown>>;
+  payments: Array<Record<string, unknown>>;
+  invoices: Array<Record<string, unknown>>;
+  agentsCount: number;
+  auditLogsCount: number;
+  loginHistory: LoginHistoryEntry[];
+}
 

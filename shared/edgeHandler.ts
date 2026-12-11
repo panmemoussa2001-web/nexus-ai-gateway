@@ -1,4 +1,5 @@
 import { NexusAuthService, parseCookies, type SqlDatabase } from './authCore';
+import { NexusClientAccountService } from './clientAccountService';
 import { safeLogVerificationDelivery } from './controlCenterService';
 import { NexusOwnerSecurityService, type SmsEnvConfig } from './ownerSecurityService';
 import { getMultiProviderReadiness, type PaymentEnvConfig } from './paymentProviders';
@@ -213,14 +214,15 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
 
   const hasResend = Boolean(env.RESEND_API_KEY?.trim());
   const sqlAdapter = createD1Adapter(env.DB);
+  const emailHooks = createTransactionalEmailHooks({
+    resendApiKey: env.RESEND_API_KEY,
+    mailFrom: env.MAIL_FROM,
+  });
   const service = new NexusAuthService(sqlAdapter, {
     sessionSecret,
     adminBootstrapSecret: env.ADMIN_BOOTSTRAP_SECRET,
     allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
-    emailHooks: createTransactionalEmailHooks({
-      resendApiKey: env.RESEND_API_KEY,
-      mailFrom: env.MAIL_FROM,
-    }),
+    emailHooks,
     onCodeDelivery: async (evt) => {
       await safeLogVerificationDelivery(sqlAdapter, {
         userId: evt.userId ?? null,
@@ -233,6 +235,10 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
         errorDetail: evt.detail ?? (evt.delivered ? 'E-mail accepté par Resend' : 'RESEND_API_KEY absent côté Worker'),
       });
     },
+  });
+  const clientAccountService = new NexusClientAccountService(sqlAdapter, {
+    allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+    emailHooks,
   });
   const paymentEnv: PaymentEnvConfig = {
     APP_URL: env.APP_URL,
@@ -469,6 +475,8 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       'application_settings_history',
       'plan_change_logs',
       'system_incidents',
+      'user_profiles',
+      'login_history',
     ] as const;
     const missingEnterpriseTables = enterpriseTables.filter((tableName) => !existingSet.has(tableName));
     const enterpriseTablesVerified = enterpriseTables.length - missingEnterpriseTables.length;
@@ -509,10 +517,17 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
         password: String(body.password ?? ''),
         confirmPassword:
           body.confirmPassword !== undefined ? String(body.confirmPassword) : undefined,
+        termsAccepted:
+          body.termsAccepted !== undefined ? Boolean(body.termsAccepted) : undefined,
       },
       { ipHint }
     );
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
+    await clientAccountService.safeUpsertRegistrationProfile(res.user.id, {
+      country: typeof body.country === 'string' ? body.country : '',
+      sector: typeof body.sector === 'string' ? body.sector : '',
+      termsAccepted: Boolean(body.termsAccepted ?? true),
+    });
     try {
       await ownerSecurityService.emitOwnerAlert({
         ruleKey: 'new_client',
@@ -561,16 +576,33 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
 
   if (pathname === '/api/auth/login' && request.method === 'POST') {
     const body = await readJson();
+    const emailInput = String(body.email ?? '');
     const rememberMe = Boolean(body.rememberMe);
     const res = await service.authenticateUser(
       {
-        email: String(body.email ?? ''),
+        email: emailInput,
         password: String(body.password ?? ''),
         rememberMe,
       },
       { userAgent, ipHint }
     );
-    if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
+    if (!res.ok) {
+      await clientAccountService.safeRecordLoginAttempt({
+        email: emailInput,
+        ipHint,
+        userAgent,
+        success: false,
+        failureReason: res.code || 'AUTH_FAILED',
+      });
+      return jsonResponse({ error: res.error, code: res.code }, res.status);
+    }
+    await clientAccountService.safeRecordLoginAttempt({
+      email: res.user.email,
+      userId: res.user.id,
+      ipHint,
+      userAgent,
+      success: true,
+    });
     return jsonResponse(
       {
         user: res.user,
@@ -983,6 +1015,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     saasService,
     sessionSecret,
     allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+    emailHooks,
     paymentEnv,
     smsEnv,
     baseHeaders,

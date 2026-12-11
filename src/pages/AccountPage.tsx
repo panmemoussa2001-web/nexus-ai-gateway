@@ -13,13 +13,15 @@ import {
   MailCheck,
   Pencil,
   RefreshCw,
+  Settings,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { computeDashboardMetrics } from '../engine/analytics';
+import { apiRequest } from '../lib/apiClient';
+import { PasswordInput } from '../components/PasswordInput';
 import { useNexus } from '../state/NexusContext';
 import type {
   ActiveSessionInfo,
@@ -67,7 +69,6 @@ export const AccountPage: React.FC = () => {
     getAdminClientDetails,
     updatePlanByAdmin,
     refundPaymentByAdmin,
-    loadStarterTemplatesInAccount,
     agents,
     approvals,
     auditLogs,
@@ -82,6 +83,9 @@ export const AccountPage: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [organization, setOrganization] = useState('');
+  const [country, setCountry] = useState('Sénégal');
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [showTermsInline, setShowTermsInline] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -94,7 +98,6 @@ export const AccountPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [seededNotice, setSeededNotice] = useState(false);
 
   const [editingProfile, setEditingProfile] = useState(false);
   const [editFullName, setEditFullName] = useState('');
@@ -247,9 +250,25 @@ export const AccountPage: React.FC = () => {
       setErrorMsg(t.account.errPasswordMismatch);
       return;
     }
+    if (!termsAccepted) {
+      setErrorMsg(
+        language === 'fr'
+          ? 'Veuillez accepter les Conditions Générales d’Utilisation pour créer votre compte.'
+          : 'Please accept the Terms of Service to create your account.'
+      );
+      return;
+    }
 
     setSubmitting(true);
-    const res = await register({ fullName, email, organization, password, confirmPassword });
+    const res = await register({
+      fullName,
+      email,
+      organization,
+      country,
+      termsAccepted,
+      password,
+      confirmPassword,
+    });
     setSubmitting(false);
     if (!res.ok) {
       setErrorMsg(res.error ?? 'Échec lors de la création du compte.');
@@ -433,11 +452,6 @@ export const AccountPage: React.FC = () => {
       return;
     }
     await loadAdminDirectory();
-  };
-
-  const handleSeedAccount = () => {
-    loadStarterTemplatesInAccount();
-    setSeededNotice(true);
   };
 
   const handleInspectClient = async (userId: string) => {
@@ -684,13 +698,12 @@ export const AccountPage: React.FC = () => {
                       {t.account.forgotLink}
                     </button>
                   </div>
-                  <input
+                  <PasswordInput
                     id="login-password"
-                    type="password"
                     autoComplete="current-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    onChange={setPassword}
+                    language={language}
                   />
                 </div>
 
@@ -754,22 +767,57 @@ export const AccountPage: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="reg-org"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    {t.account.orgLabel}
-                  </label>
-                  <input
-                    id="reg-org"
-                    type="text"
-                    autoComplete="organization"
-                    value={organization}
-                    onChange={(e) => setOrganization(e.target.value)}
-                    placeholder={t.account.orgPlaceholder}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="reg-org"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {t.account.orgLabel}
+                    </label>
+                    <input
+                      id="reg-org"
+                      type="text"
+                      autoComplete="organization"
+                      value={organization}
+                      onChange={(e) => setOrganization(e.target.value)}
+                      placeholder={t.account.orgPlaceholder}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-country"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {language === 'fr' ? 'Pays' : 'Country'}
+                    </label>
+                    <select
+                      id="reg-country"
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    >
+                      {[
+                        'Sénégal',
+                        'Côte d’Ivoire',
+                        'Mali',
+                        'Burkina Faso',
+                        'Bénin',
+                        'Togo',
+                        'Cameroun',
+                        'Maroc',
+                        'France',
+                        'Canada',
+                        'États-Unis',
+                        'International / Autre',
+                      ].map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div>
@@ -779,13 +827,13 @@ export const AccountPage: React.FC = () => {
                   >
                     {t.account.passwordLabel}
                   </label>
-                  <input
+                  <PasswordInput
                     id="reg-password"
-                    type="password"
                     autoComplete="new-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    onChange={setPassword}
+                    showStrength
+                    language={language}
                   />
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {t.account.passwordHint}
@@ -799,15 +847,51 @@ export const AccountPage: React.FC = () => {
                   >
                     {t.account.confirmPasswordLabel}
                   </label>
-                  <input
+                  <PasswordInput
                     id="reg-confirm-password"
-                    type="password"
                     autoComplete="new-password"
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onChange={setConfirmPassword}
                     placeholder={t.account.confirmPasswordPlaceholder}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    language={language}
                   />
+                </div>
+
+                <div className="space-y-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      id="reg-terms-accepted"
+                      type="checkbox"
+                      checked={termsAccepted}
+                      onChange={(e) => setTermsAccepted(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500 shrink-0"
+                    />
+                    <span>
+                      {language === 'fr'
+                        ? 'J’accepte les Conditions Générales d’Utilisation (CGU) et la politique de confidentialité de NEXUS AI GATEWAY.'
+                        : 'I accept the NEXUS AI GATEWAY Terms of Service and Privacy Policy.'}{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowTermsInline((v) => !v)}
+                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        {showTermsInline
+                          ? language === 'fr'
+                            ? '(Masquer)'
+                            : '(Hide)'
+                          : language === 'fr'
+                            ? '(Lire les CGU)'
+                            : '(Read Terms)'}
+                      </button>
+                    </span>
+                  </label>
+                  {showTermsInline && (
+                    <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-2.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                      {language === 'fr'
+                        ? 'Vos données (compte, organisations, politiques de sécurité, journaux et facturation) sont isolées par espace client, chiffrées côté serveur (PBKDF2-SHA256 / AES-256-GCM) et exportables à tout moment depuis Paramètres → Confidentialité & RGPD.'
+                        : 'Your account, organization, policy, audit, and billing records are tenant-isolated, server-encrypted (PBKDF2-SHA256 / AES-256-GCM), and exportable anytime in Settings → Privacy & GDPR.'}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -949,13 +1033,13 @@ export const AccountPage: React.FC = () => {
                       >
                         {t.account.newPasswordLabel}
                       </label>
-                      <input
+                      <PasswordInput
                         id="reset-new-password"
-                        type="password"
                         autoComplete="new-password"
                         value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        onChange={setNewPassword}
+                        showStrength
+                        language={language}
                       />
                       <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                         {t.account.passwordHint}
@@ -968,14 +1052,13 @@ export const AccountPage: React.FC = () => {
                       >
                         {t.account.confirmPasswordLabel}
                       </label>
-                      <input
+                      <PasswordInput
                         id="reset-confirm-password"
-                        type="password"
                         autoComplete="new-password"
                         value={confirmNewPassword}
-                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        onChange={setConfirmNewPassword}
                         placeholder={t.account.confirmPasswordPlaceholder}
-                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        language={language}
                       />
                     </div>
                     <button
@@ -1303,23 +1386,14 @@ export const AccountPage: React.FC = () => {
                 </button>
               )}
 
-              {workspaceMode === 'account' && agents.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleSeedAccount}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3.5 py-2.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors"
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t.account.seedTemplatesBtn}</span>
-                </button>
-              )}
-
-              {seededNotice && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.account.seedDone}</span>
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3.5 py-2.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors"
+              >
+                <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{language === 'fr' ? 'Paramètres complets (Profil & Sécurité)' : 'Full Profile & Security Settings'}</span>
+              </button>
             </div>
 
             {/* Personal Workspace Recent History */}
@@ -1389,17 +1463,42 @@ export const AccountPage: React.FC = () => {
                   {t.account.sessionsSubtitle}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={sessionsLoading}
-                onClick={() => {
-                  void loadSessionsList();
-                }}
-                className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t.account.refreshSessionsBtn}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {sessions.filter((s) => !s.isCurrent).length > 0 && (
+                  <button
+                    type="button"
+                    disabled={sessionsLoading}
+                    onClick={async () => {
+                      const res = await apiRequest<{ revokedCount?: number }>(
+                        '/api/account/sessions/revoke-others',
+                        { method: 'POST', lang: language }
+                      );
+                      if (res.ok) {
+                        setSuccessMsg(
+                          language === 'fr'
+                            ? `${res.data?.revokedCount ?? 0} autre(s) session(s) déconnectée(s).`
+                            : `${res.data?.revokedCount ?? 0} other session(s) disconnected.`
+                        );
+                        await loadSessionsList();
+                      }
+                    }}
+                    className="rounded border border-rose-500/40 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                  >
+                    {language === 'fr' ? 'Déconnecter les autres appareils' : 'Sign out other devices'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={sessionsLoading}
+                  onClick={() => {
+                    void loadSessionsList();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.account.refreshSessionsBtn}</span>
+                </button>
+              </div>
             </div>
 
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1453,14 +1552,16 @@ export const AccountPage: React.FC = () => {
               </div>
               <form onSubmit={handleClaimAdmin} className="flex flex-col sm:flex-row gap-3">
                 {adminStatus?.requiresSecret && (
-                  <input
-                    type="password"
-                    value={adminSecretInput}
-                    onChange={(e) => setAdminSecretInput(e.target.value)}
-                    placeholder={t.account.adminSecretLabel}
-                    aria-label={t.account.adminSecretLabel}
-                    className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
-                  />
+                  <div className="flex-1">
+                    <PasswordInput
+                      value={adminSecretInput}
+                      onChange={setAdminSecretInput}
+                      placeholder={t.account.adminSecretLabel}
+                      ariaLabel={t.account.adminSecretLabel}
+                      language={language}
+                      className="bg-white dark:bg-[#070D1A]"
+                    />
+                  </div>
                 )}
                 <button
                   type="submit"

@@ -1,11 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  DEFAULT_POLICY,
-  DEFAULT_SETTINGS,
-  SEED_AGENTS,
-  SEED_APPROVALS,
-  SEED_AUDIT_LOGS,
-} from '../data/seedData';
+import { DEFAULT_POLICY, DEFAULT_SETTINGS } from '../data/seedData';
 import {
   applyHumanDecision,
   evaluateAction,
@@ -93,10 +87,10 @@ function loadDemoState(): PersistedWorkspace {
     // Fall back to deterministic seed state
   }
   return {
-    agents: SEED_AGENTS,
+    agents: [],
     policy: DEFAULT_POLICY,
-    approvals: SEED_APPROVALS,
-    auditLogs: SEED_AUDIT_LOGS,
+    approvals: [],
+    auditLogs: [],
     settings: DEFAULT_SETTINGS,
   };
 }
@@ -131,6 +125,9 @@ interface NexusContextValue {
     fullName: string;
     email: string;
     organization?: string;
+    country?: string;
+    sector?: string;
+    termsAccepted?: boolean;
     password: string;
     confirmPassword?: string;
   }) => Promise<AuthActionResult>;
@@ -145,6 +142,7 @@ interface NexusContextValue {
   }) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
   updateProfile: (input: { fullName: string; organization?: string }) => Promise<AuthActionResult>;
+  syncAuthenticatedUser: (nextUser: AuthUser) => void;
   listSessions: () => Promise<{ ok: boolean; sessions?: ActiveSessionInfo[]; error?: string }>;
   revokeSession: (sessionId: string) => Promise<AuthActionResult>;
   claimAdmin: (adminSecret?: string) => Promise<AuthActionResult>;
@@ -235,7 +233,6 @@ interface NexusContextValue {
     paymentId: string,
     reason?: string
   ) => Promise<{ ok: boolean; payment?: PaymentRecord; error?: string }>;
-  loadStarterTemplatesInAccount: () => void;
   agents: DemoAgent[];
   policy: PolicyConfig;
   approvals: HumanApprovalRequest[];
@@ -622,6 +619,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     fullName: string;
     email: string;
     organization?: string;
+    country?: string;
+    sector?: string;
+    termsAccepted?: boolean;
     password: string;
     confirmPassword?: string;
   }): Promise<AuthActionResult> => {
@@ -757,6 +757,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setUser(res.data.user);
     return { ok: true };
+  };
+
+  const syncAuthenticatedUser = (nextUser: AuthUser) => {
+    setUser(nextUser);
   };
 
   const logout = async () => {
@@ -1037,17 +1041,6 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { ok: true, payment: res.data.payment };
   };
 
-  const loadStarterTemplatesInAccount = () => {
-    if (workspaceMode !== 'account' || !user) return;
-    setActiveWorkspace((prev) => ({
-      ...prev,
-      agents: SEED_AGENTS,
-      policy: DEFAULT_POLICY,
-      approvals: SEED_APPROVALS,
-      auditLogs: SEED_AUDIT_LOGS,
-    }));
-  };
-
   const canPerform = useCallback(
     (permission: keyof UserPermissions): boolean => {
       if (workspaceMode !== 'account' || !user) return true;
@@ -1201,10 +1194,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const resetDemoData = () => {
     localStorage.removeItem(DEMO_STORAGE_KEY);
     setDemoState({
-      agents: SEED_AGENTS,
+      agents: [],
       policy: DEFAULT_POLICY,
-      approvals: SEED_APPROVALS,
-      auditLogs: SEED_AUDIT_LOGS,
+      approvals: [],
+      auditLogs: [],
       settings: DEFAULT_SETTINGS,
     });
   };
@@ -1237,6 +1230,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         resetPassword,
         logout,
         updateProfile,
+        syncAuthenticatedUser,
         listSessions,
         revokeSession,
         claimAdmin,
@@ -1259,7 +1253,6 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         getAdminClientDetails,
         updatePlanByAdmin,
         refundPaymentByAdmin,
-        loadStarterTemplatesInAccount,
         agents: activeWorkspace.agents,
         policy: activeWorkspace.policy,
         approvals: activeWorkspace.approvals,

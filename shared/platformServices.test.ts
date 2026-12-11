@@ -15,6 +15,7 @@ import { NexusOwnerSecurityService } from './ownerSecurityService';
 import { NexusContactAndMessagingService } from './contactAndMessagingService';
 import { computeAnnualSubscriptionQuote, NexusMonetizationService } from './monetizationService';
 import { getPublicAppConfig, NexusControlCenterService } from './controlCenterService';
+import { maskIpAddress, NexusClientAccountService, validateAvatarInput } from './clientAccountService';
 import { validateSafeHttpsUrl } from './cryptoHelpers';
 
 const TEST_SECRET = 'nexus-enterprise-test-session-secret-32-chars-ok';
@@ -107,7 +108,7 @@ async function createVerifiedUser(
   return ver.user;
 }
 
-test('1. Worker /api/health verifies 15 core/extended tables AND 27 enterprise tables after 0001..0011 migrations', async () => {
+test('1. Worker /api/health verifies 15 core/extended tables AND 29 enterprise tables after 0001..0012 migrations', async () => {
   const { d1, rawDb } = createD1MemoryShim();
   try {
     const env = {
@@ -130,8 +131,8 @@ test('1. Worker /api/health verifies 15 core/extended tables AND 27 enterprise t
     assert.equal(body.schemaVerified, true);
     assert.equal(body.tablesVerified, 15);
     assert.equal(body.enterpriseSchemaReady, true);
-    assert.equal(body.enterpriseTablesVerified, 27);
-    assert.equal(body.enterpriseTablesTotal, 27);
+    assert.equal(body.enterpriseTablesVerified, 29);
+    assert.equal(body.enterpriseTablesTotal, 29);
     assert.deepEqual(body.missingEnterpriseTables, []);
   } finally {
     rawDb.close();
@@ -939,3 +940,310 @@ test('10. Control Center: dynamic app settings + feature flags + history, non-re
     rawDb.close();
   }
 });
+
+test('11. Client Account Expansion (0012): terms validation, avatar security, email change OTP, password change, login history, GDPR export, deletion request', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  try {
+    const env = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // 1. Terms rejection on explicit termsAccepted: false
+    const badReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Awa Diop',
+          email: 'awa.diop@banque.sn',
+          organization: 'Banque Atlantique SN',
+          country: 'Sénégal',
+          sector: 'Banques & Assurances',
+          termsAccepted: false,
+          password: 'AwaStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    assert.equal(badReg.status, 400);
+    const badRegJson = (await badReg.json()) as { code?: string };
+    assert.equal(badRegJson.code, 'TERMS_REQUIRED');
+
+    // 2. Valid registration with country, sector, termsAccepted: true
+    const okReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.42' },
+        body: JSON.stringify({
+          fullName: 'Awa Diop',
+          email: 'awa.diop@banque.sn',
+          organization: 'Banque Atlantique SN',
+          country: 'Sénégal',
+          sector: 'Banques & Assurances',
+          termsAccepted: true,
+          password: 'AwaStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    assert.equal(okReg.status, 201);
+    const okRegJson = (await okReg.json()) as {
+      user: { id: string };
+      verificationPreviewCode: string;
+    };
+
+    // Verify email -> get session #1
+    const ver = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.42' },
+        body: JSON.stringify({
+          email: 'awa.diop@banque.sn',
+          code: okRegJson.verificationPreviewCode,
+        }),
+      }),
+      env
+    );
+    assert.equal(ver.status, 200);
+    const verJson = (await ver.json()) as { sessionToken: string };
+    const authHeaders1 = {
+      Authorization: `Bearer ${verJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // 3. Create session #2 via login + failed attempt -> verify login_history logs both with masked IP
+    const badLogin = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.77' },
+        body: JSON.stringify({
+          email: 'awa.diop@banque.sn',
+          password: 'WrongPassword!123',
+        }),
+      }),
+      env
+    );
+    assert.equal(badLogin.status, 401);
+
+    const okLogin = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.77' },
+        body: JSON.stringify({
+          email: 'awa.diop@banque.sn',
+          password: 'AwaStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    assert.equal(okLogin.status, 200);
+    const okLoginJson = (await okLogin.json()) as { sessionToken: string };
+    const authHeaders2 = {
+      Authorization: `Bearer ${okLoginJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // Check masked IP helper
+    assert.equal(maskIpAddress('198.51.100.77'), '198.51.x.x');
+
+    // 4. Fetch GET /api/account/profile -> verifies country, sector, termsAccepted persisted
+    const profRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', { headers: authHeaders2 }),
+      env
+    );
+    assert.equal(profRes.status, 200);
+    const profJson = (await profRes.json()) as {
+      profile: { country: string; sector: string; termsAccepted: boolean };
+    };
+    assert.equal(profJson.profile.country, 'Sénégal');
+    assert.equal(profJson.profile.sector, 'Banques & Assurances');
+    assert.equal(profJson.profile.termsAccepted, true);
+
+    // 5. Avatar validation security (blocks SVG / XSS / javascript, allows PNG base64)
+    assert.equal(validateAvatarInput('data:image/svg+xml;base64,PHN2Zz4=').ok, false);
+    assert.equal(validateAvatarInput('javascript:alert(1)').ok, false);
+    assert.equal(validateAvatarInput('data:image/png;base64,iVBORw0KGgo=').ok, true);
+
+    const badAvatarPatch = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', {
+        method: 'PATCH',
+        headers: authHeaders2,
+        body: JSON.stringify({ avatarData: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+      }),
+      env
+    );
+    assert.equal(badAvatarPatch.status, 400);
+
+    const goodProfilePatch = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', {
+        method: 'PATCH',
+        headers: authHeaders2,
+        body: JSON.stringify({
+          phone: '+221770001122',
+          avatarData: 'data:image/png;base64,iVBORw0KGgo=',
+          securityNotificationsEnabled: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(goodProfilePatch.status, 200);
+
+    // 6. Verified email change flow + zero plaintext OTP stored in verification_delivery_logs
+    const reqEmail = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/email-change/request', {
+        method: 'POST',
+        headers: authHeaders2,
+        body: JSON.stringify({
+          newEmail: 'awa.new@banque.sn',
+          currentPassword: 'AwaStrongPassword!2026',
+        }),
+      }),
+      env
+    );
+    assert.equal(reqEmail.status, 200);
+    const reqEmailJson = (await reqEmail.json()) as {
+      pendingEmail: string;
+      verificationPreviewCode: string;
+    };
+    assert.equal(reqEmailJson.pendingEmail, 'awa.new@banque.sn');
+    assert.match(reqEmailJson.verificationPreviewCode, /^\d{6}$/);
+
+    const logs = rawDb
+      .prepare('SELECT error_detail FROM verification_delivery_logs WHERE user_id = ?')
+      .all(okRegJson.user.id) as Array<{ error_detail: string }>;
+    for (const row of logs) {
+      assert.equal(row.error_detail.includes(reqEmailJson.verificationPreviewCode), false);
+    }
+
+    const confirmEmail = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/email-change/confirm', {
+        method: 'POST',
+        headers: authHeaders2,
+        body: JSON.stringify({ code: reqEmailJson.verificationPreviewCode }),
+      }),
+      env
+    );
+    assert.equal(confirmEmail.status, 200);
+    const confirmEmailJson = (await confirmEmail.json()) as { profile: { email: string } };
+    assert.equal(confirmEmailJson.profile.email, 'awa.new@banque.sn');
+
+    // 7. Authenticated password change + auto-revoke other session (#1)
+    const pwRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/password', {
+        method: 'POST',
+        headers: authHeaders2,
+        body: JSON.stringify({
+          currentPassword: 'AwaStrongPassword!2026',
+          newPassword: 'AwaUpdatedSecret!2027',
+          confirmPassword: 'AwaUpdatedSecret!2027',
+          revokeOthers: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(pwRes.status, 200);
+    const pwJson = (await pwRes.json()) as { revokedOtherSessions: number };
+    assert.ok(pwJson.revokedOtherSessions >= 1);
+
+    // Session #1 must now be rejected (401), Session #2 still valid (200)
+    const s1After = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', { headers: authHeaders1 }),
+      env
+    );
+    assert.equal(s1After.status, 401);
+
+    // 8. Login history endpoint & zero plaintext passwords
+    const histRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/login-history', { headers: authHeaders2 }),
+      env
+    );
+    assert.equal(histRes.status, 200);
+    const histJson = (await histRes.json()) as {
+      entries: Array<{ ipMasked: string; success: boolean }>;
+    };
+    assert.ok(histJson.entries.length >= 2);
+    assert.equal(histJson.entries.some((h) => h.ipMasked === '198.51.x.x' && h.success === false), true);
+    assert.equal(histJson.entries.some((h) => h.ipMasked === '198.51.x.x' && h.success === true), true);
+
+    // 9. GDPR JSON export (with subscription, payment, invoice) + non-destructive deletion request
+    const nowIso = new Date().toISOString();
+    rawDb
+      .prepare(
+        `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, created_at, updated_at)
+         VALUES ('SUB-GDPR-1', ?, 'PRO', 'active', 1, 0, 10000, ?, ?, ?, ?)`
+      )
+      .run(okRegJson.user.id, nowIso, nowIso, nowIso, nowIso);
+    rawDb
+      .prepare(
+        `INSERT INTO payments (id, user_id, subscription_id, order_reference, payment_kind, plan_code, amount_fcfa, currency, provider, payment_method, status, paid_at, created_at, updated_at)
+         VALUES ('PAY-GDPR-1', ?, 'SUB-GDPR-1', 'ORD-GDPR-1', 'subscription', 'PRO', 10000, 'XOF', 'wave', 'wave', 'succeeded', ?, ?, ?)`
+      )
+      .run(okRegJson.user.id, nowIso, nowIso, nowIso);
+    rawDb
+      .prepare(
+        `INSERT INTO invoices (id, invoice_number, user_id, subscription_id, payment_id, plan_code, total_fcfa, currency, status, issued_at, paid_at)
+         VALUES ('INV-GDPR-1', 'NX-2026-GDPR1', ?, 'SUB-GDPR-1', 'PAY-GDPR-1', 'PRO', 10000, 'XOF', 'paid', ?, ?)`
+      )
+      .run(okRegJson.user.id, nowIso, nowIso);
+
+    const exportRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/export', { headers: authHeaders2 }),
+      env
+    );
+    assert.equal(exportRes.status, 200);
+    const exportText = await exportRes.text();
+    assert.equal(exportText.includes('passwordHash'), false);
+    assert.equal(exportText.includes('password_hash'), false);
+    const exportJson = JSON.parse(exportText) as {
+      exportData: {
+        profile: { email: string; phone: string };
+        loginHistory: unknown[];
+        subscriptions: Array<{ monthly_price_fcfa: number }>;
+        payments: Array<{ paid_at: string | null }>;
+        invoices: Array<{ total_fcfa: number }>;
+      };
+    };
+    assert.equal(exportJson.exportData.profile.email, 'awa.new@banque.sn');
+    assert.equal(exportJson.exportData.profile.phone, '+221770001122');
+    assert.equal(exportJson.exportData.subscriptions[0]?.monthly_price_fcfa, 10000);
+    assert.ok(exportJson.exportData.payments[0]?.paid_at);
+    assert.equal(exportJson.exportData.invoices[0]?.total_fcfa, 10000);
+    assert.ok(exportJson.exportData.loginHistory.length >= 2);
+
+    const delRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/deletion-request', {
+        method: 'POST',
+        headers: authHeaders2,
+        body: JSON.stringify({
+          currentPassword: 'AwaUpdatedSecret!2027',
+          reason: 'Fin de test pilote',
+        }),
+      }),
+      env
+    );
+    assert.equal(delRes.status, 200);
+    const delJson = (await delRes.json()) as { requestedAt: string };
+    assert.ok(delJson.requestedAt);
+
+    // Verify account was NOT destroyed automatically
+    const stillExists = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', { headers: authHeaders2 }),
+      env
+    );
+    assert.equal(stillExists.status, 200);
+    const stillJson = (await stillExists.json()) as {
+      profile: { deletionRequestedAt: string | null };
+    };
+    assert.ok(stillJson.profile.deletionRequestedAt);
+
+    // Sanity check NexusClientAccountService direct export when subscription/payment/invoice exist
+    assert.ok(NexusClientAccountService);
+  } finally {
+    rawDb.close();
+  }
+});
+

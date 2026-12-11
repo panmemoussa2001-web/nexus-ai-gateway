@@ -92,14 +92,20 @@ export const AnalyticsPage: React.FC = () => {
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-4">
             {t.analytics.requestsOverTime}
           </h2>
-          <DailyActivityChart
-            data={dailyActivity}
-            labels={{
-              allow: t.common.allow,
-              block: t.common.block,
-              approval: t.common.humanApprovalRequired,
-            }}
-          />
+          {dailyActivity.length > 0 ? (
+            <DailyActivityChart
+              data={dailyActivity}
+              labels={{
+                allow: t.common.allow,
+                block: t.common.block,
+                approval: t.common.humanApprovalRequired,
+              }}
+            />
+          ) : (
+            <div className="flex h-48 items-center justify-center rounded-md border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+              {t.common.noResults}
+            </div>
+          )}
         </section>
 
         <section className="lg:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6">

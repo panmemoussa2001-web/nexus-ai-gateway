@@ -17,6 +17,7 @@ import { formatFcfa } from '../../shared/billing';
 import { ControlCenterOverviewSection } from '../components/owner/ControlCenterOverviewSection';
 import { PlansAndPayPalSection } from '../components/owner/PlansAndPayPalSection';
 import { CodesAndNotificationsSection } from '../components/owner/CodesAndNotificationsSection';
+import { PasswordInput } from '../components/PasswordInput';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
@@ -526,6 +527,7 @@ export const OwnerSpacePage: React.FC = () => {
             plans={plans}
             planHistory={planHistory}
             paypalStatus={paypalStatus}
+            paypalPayments={(adminOverview?.payments ?? []).filter((p) => p.provider === 'paypal')}
             onRefresh={loadOwnerSection}
             onFeedback={setFeedback}
           />
@@ -539,84 +541,100 @@ export const OwnerSpacePage: React.FC = () => {
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               {isFr ? `Organisations multi-tenants (${allOrgs.length})` : `Organizations (${allOrgs.length})`}
             </h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <tr>
-                    <th className="py-2 pr-3">ID / Nom</th>
-                    <th className="py-2 pr-3">Secteur & Pays</th>
-                    <th className="py-2 pr-3">Membres</th>
-                    <th className="py-2">Statut</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {allOrgs.map((org) => (
-                    <tr key={org.id}>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">{org.name}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{org.id}</div>
-                      </td>
-                      <td className="py-2.5 pr-3">{org.sector} · {org.country} ({org.currency})</td>
-                      <td className="py-2.5 pr-3 font-mono">{org.membersCount ?? 1}</td>
-                      <td className="py-2.5 font-mono text-emerald-600 dark:text-emerald-400">{org.status}</td>
+            {allOrgs.length === 0 ? (
+              <p className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-500">
+                {isFr
+                  ? 'Aucun client ni organisation multi-tenant enregistré pour le moment.'
+                  : 'No client organizations registered yet.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-3">ID / Nom</th>
+                      <th className="py-2 pr-3">Secteur & Pays</th>
+                      <th className="py-2 pr-3">Membres</th>
+                      <th className="py-2">Statut</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {allOrgs.map((org) => (
+                      <tr key={org.id}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-slate-900 dark:text-white">{org.name}</div>
+                          <div className="font-mono text-[11px] text-slate-500">{org.id}</div>
+                        </td>
+                        <td className="py-2.5 pr-3">{org.sector} · {org.country} ({org.currency})</td>
+                        <td className="py-2.5 pr-3 font-mono">{org.membersCount ?? 1}</td>
+                        <td className="py-2.5 font-mono text-emerald-600 dark:text-emerald-400">{org.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 space-y-3">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               {isFr ? `Clients approuvés pour la messagerie (${approvedClients.length})` : `Approved Clients (${approvedClients.length})`}
             </h2>
-            <div className="space-y-2">
-              {approvedClients.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold">{c.userFullName || c.userId}</div>
-                    <div className="font-mono text-slate-500">{c.userEmail} · Statut: {c.status}</div>
+            {approvedClients.length === 0 ? (
+              <p className="rounded border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-500">
+                {isFr
+                  ? 'Aucun client approuvé pour la messagerie pour le moment.'
+                  : 'No approved messaging clients yet.'}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {approvedClients.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold">{c.userFullName || c.userId}</div>
+                      <div className="font-mono text-slate-500">{c.userEmail} · Statut: {c.status}</div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/owner/approved-clients/${encodeURIComponent(c.userId)}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ messagingEnabled: !c.messagingEnabled }),
+                            lang: settings.language,
+                          });
+                          await loadOwnerSection();
+                        }}
+                        className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        {c.messagingEnabled
+                          ? isFr ? 'Couper messagerie' : 'Disable Messaging'
+                          : isFr ? 'Activer messagerie' : 'Enable Messaging'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/owner/approved-clients/${encodeURIComponent(c.userId)}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                              status: c.status === 'suspended' ? 'accepted' : 'suspended',
+                            }),
+                            lang: settings.language,
+                          });
+                          await loadOwnerSection();
+                        }}
+                        className="rounded border border-rose-500/40 px-2.5 py-1 text-rose-600 dark:text-rose-400"
+                      >
+                        {c.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiRequest(`/api/owner/approved-clients/${encodeURIComponent(c.userId)}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({ messagingEnabled: !c.messagingEnabled }),
-                          lang: settings.language,
-                        });
-                        await loadOwnerSection();
-                      }}
-                      className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {c.messagingEnabled
-                        ? isFr ? 'Couper messagerie' : 'Disable Messaging'
-                        : isFr ? 'Activer messagerie' : 'Enable Messaging'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiRequest(`/api/owner/approved-clients/${encodeURIComponent(c.userId)}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({
-                            status: c.status === 'suspended' ? 'accepted' : 'suspended',
-                          }),
-                          lang: settings.language,
-                        });
-                        await loadOwnerSection();
-                      }}
-                      className="rounded border border-rose-500/40 px-2.5 py-1 text-rose-600 dark:text-rose-400"
-                    >
-                      {c.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       )}
@@ -950,13 +968,13 @@ export const OwnerSpacePage: React.FC = () => {
                   placeholder="+221771234567"
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs"
                 />
-                <input
-                  type="password"
+                <PasswordInput
+                  id="owner-phone-reauth"
                   required
                   value={reauthPassword}
-                  onChange={(e) => setReauthPassword(e.target.value)}
+                  onChange={setReauthPassword}
                   placeholder={isFr ? 'Mot de passe propriétaire actuel (ré-authentification)' : 'Current owner password'}
-                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs"
+                  className="text-xs"
                 />
                 <button
                   type="submit"

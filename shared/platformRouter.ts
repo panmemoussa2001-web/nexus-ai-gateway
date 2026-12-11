@@ -1,7 +1,8 @@
-import type { NexusAuthService, SqlDatabase } from './authCore';
+import type { AuthEmailHooks, NexusAuthService, SqlDatabase } from './authCore';
 import type { NexusSaasService } from './saasService';
 import type { PaymentEnvConfig } from './paymentProviders';
 import type { FetchLike } from './waveService';
+import { NexusClientAccountService } from './clientAccountService';
 import { NexusOrganizationService } from './organizationService';
 import { NexusIntegrationAndApiService } from './integrationAndApiService';
 import { NexusGovernanceService } from './governanceService';
@@ -35,6 +36,7 @@ export interface PlatformRouterContext {
   saasService: NexusSaasService;
   sessionSecret: string;
   allowPreviewCodes?: boolean;
+  emailHooks?: AuthEmailHooks;
   paymentEnv?: PaymentEnvConfig;
   smsEnv?: SmsEnvConfig;
   fetchFn?: FetchLike;
@@ -55,6 +57,7 @@ export async function handlePlatformApiRoute(
 
   const isPlatformPrefix =
     pathname === '/api/app-config' ||
+    pathname.startsWith('/api/account') ||
     pathname.startsWith('/api/orgs') ||
     pathname.startsWith('/api/governance') ||
     pathname.startsWith('/api/integrations') ||
@@ -140,10 +143,130 @@ export async function handlePlatformApiRoute(
     sessionSecretConfigured: ctx.sessionSecret.trim().length >= 16,
   });
 
+  const clientAccountService = new NexusClientAccountService(ctx.db, {
+    allowPreviewCodes: ctx.allowPreviewCodes,
+    emailHooks: ctx.emailHooks,
+  });
+
   // ==================== PUBLIC DYNAMIC APP CONFIG ====================
   if (pathname === '/api/app-config' && method === 'GET') {
     const config = await getPublicAppConfig(ctx.db);
     return json({ config });
+  }
+
+  // ==================== AUTHENTICATED CLIENT ACCOUNT & SECURITY ====================
+  if (pathname === '/api/account/profile' && method === 'GET') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const res = await clientAccountService.getFullProfile(authRes.session.user.id);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ profile: res.profile });
+  }
+
+  if (pathname === '/api/account/profile' && method === 'PATCH') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const res = await clientAccountService.updateProfile(authRes.session.user.id, {
+      fullName: typeof body.fullName === 'string' ? body.fullName : undefined,
+      organization: typeof body.organization === 'string' ? body.organization : undefined,
+      country: typeof body.country === 'string' ? body.country : undefined,
+      sector: typeof body.sector === 'string' ? body.sector : undefined,
+      phone: typeof body.phone === 'string' ? body.phone : undefined,
+      avatarData: typeof body.avatarData === 'string' ? body.avatarData : undefined,
+      securityNotificationsEnabled:
+        typeof body.securityNotificationsEnabled === 'boolean'
+          ? body.securityNotificationsEnabled
+          : undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    const updatedSession = await ctx.authService.getAuthenticatedSession(
+      ctx.extractSessionToken(request)
+    );
+    return json({ profile: res.profile, user: updatedSession?.user ?? authRes.session.user });
+  }
+
+  if (pathname === '/api/account/email-change/request' && method === 'POST') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const res = await clientAccountService.requestEmailChange(authRes.session.user.id, {
+      newEmail: String(body.newEmail ?? ''),
+      currentPassword: String(body.currentPassword ?? ''),
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/account/email-change/confirm' && method === 'POST') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const res = await clientAccountService.confirmEmailChange(
+      authRes.session.user.id,
+      String(body.code ?? '')
+    );
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    const updatedSession = await ctx.authService.getAuthenticatedSession(
+      ctx.extractSessionToken(request)
+    );
+    return json({ ok: true, profile: res.profile, user: updatedSession?.user ?? authRes.session.user });
+  }
+
+  if (pathname === '/api/account/password' && method === 'POST') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const res = await clientAccountService.changePasswordAuthenticated(
+      authRes.session.user.id,
+      authRes.session.sessionId,
+      {
+        currentPassword: String(body.currentPassword ?? ''),
+        newPassword: String(body.newPassword ?? ''),
+        confirmPassword:
+          body.confirmPassword !== undefined ? String(body.confirmPassword) : undefined,
+        revokeOthers: body.revokeOthers !== false,
+      }
+    );
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
+  if (pathname === '/api/account/sessions/revoke-others' && method === 'POST') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const res = await clientAccountService.revokeOtherSessions(
+      authRes.session.user.id,
+      authRes.session.sessionId
+    );
+    return json(res);
+  }
+
+  if (pathname === '/api/account/login-history' && method === 'GET') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const entries = await clientAccountService.listLoginHistory(authRes.session.user.id, 40);
+    return json({ entries });
+  }
+
+  if (pathname === '/api/account/export' && method === 'GET') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const res = await clientAccountService.exportClientData(authRes.session.user.id);
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ exportData: res.bundle });
+  }
+
+  if (pathname === '/api/account/deletion-request' && method === 'POST') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const res = await clientAccountService.requestAccountDeletion(authRes.session.user.id, {
+      currentPassword: String(body.currentPassword ?? ''),
+      reason: typeof body.reason === 'string' ? body.reason : undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
   }
 
   // ==================== PUBLIC API V1 (API KEY AUTH) ====================

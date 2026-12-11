@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNodeAuthService, parseCookies, readPaymentEnvFromProcess } from './server/authStore.ts';
 import { createTransactionalEmailHooks } from './server/emailService.ts';
+import { NexusClientAccountService } from './shared/clientAccountService.ts';
 import { NexusOwnerSecurityService, type SmsEnvConfig } from './shared/ownerSecurityService.ts';
 import { getMultiProviderReadiness } from './shared/paymentProviders.ts';
 import { handlePlatformApiRoute } from './shared/platformRouter.ts';
@@ -66,19 +67,26 @@ const allowPreviewCodes =
 
 const paymentEnv = readPaymentEnvFromProcess();
 
+const emailHooks = createTransactionalEmailHooks({
+  resendApiKey: process.env.RESEND_API_KEY,
+  mailFrom: process.env.MAIL_FROM,
+});
+
 const { service, saasService, adapter } = createNodeAuthService({
   dbFilePath: dbPath,
   sessionSecret: SESSION_SECRET,
   adminBootstrapSecret: process.env.ADMIN_BOOTSTRAP_SECRET,
   allowPreviewCodes,
-  emailHooks: createTransactionalEmailHooks({
-    resendApiKey: process.env.RESEND_API_KEY,
-    mailFrom: process.env.MAIL_FROM,
-  }),
+  emailHooks,
   saasOptions: {
     waveEnv: paymentEnv,
     paymentEnv,
   },
+});
+
+const clientAccountService = new NexusClientAccountService(adapter, {
+  allowPreviewCodes,
+  emailHooks,
 });
 
 const smsEnv: SmsEnvConfig = {
@@ -299,8 +307,8 @@ async function startServer() {
       schemaVerified: true,
       tablesVerified: 15,
       enterpriseSchemaReady: true,
-      enterpriseTablesVerified: 27,
-      enterpriseTablesTotal: 27,
+      enterpriseTablesVerified: 29,
+      enterpriseTablesTotal: 29,
       emailProvider: hasResendKey ? 'resend' : 'preview',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
@@ -319,6 +327,8 @@ async function startServer() {
         password: String(body.password ?? ''),
         confirmPassword:
           body.confirmPassword !== undefined ? String(body.confirmPassword) : undefined,
+        termsAccepted:
+          body.termsAccepted !== undefined ? Boolean(body.termsAccepted) : undefined,
       },
       { ipHint: extractIpHint(req) }
     );
@@ -327,6 +337,12 @@ async function startServer() {
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
     }
+
+    await clientAccountService.safeUpsertRegistrationProfile(result.user.id, {
+      country: typeof body.country === 'string' ? body.country : '',
+      sector: typeof body.sector === 'string' ? body.sector : '',
+      termsAccepted: Boolean(body.termsAccepted ?? true),
+    });
 
     try {
       await ownerSecurityService.emitOwnerAlert({
@@ -397,23 +413,41 @@ async function startServer() {
 
   app.post('/api/auth/login', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const emailInput = String(body.email ?? '');
     const rememberMe = Boolean(body.rememberMe);
+    const ipHint = extractIpHint(req);
+    const userAgent = extractUserAgent(req);
     const result = await service.authenticateUser(
       {
-        email: String(body.email ?? ''),
+        email: emailInput,
         password: String(body.password ?? ''),
         rememberMe,
       },
       {
-        userAgent: extractUserAgent(req),
-        ipHint: extractIpHint(req),
+        userAgent,
+        ipHint,
       }
     );
 
     if (!result.ok) {
+      await clientAccountService.safeRecordLoginAttempt({
+        email: emailInput,
+        ipHint,
+        userAgent,
+        success: false,
+        failureReason: result.code || 'AUTH_FAILED',
+      });
       res.status(result.status).json({ error: result.error, code: result.code });
       return;
     }
+
+    await clientAccountService.safeRecordLoginAttempt({
+      email: result.user.email,
+      userId: result.user.id,
+      ipHint,
+      userAgent,
+      success: true,
+    });
 
     setSessionCookie(
       req,
@@ -1081,6 +1115,7 @@ async function startServer() {
         saasService,
         sessionSecret: SESSION_SECRET,
         allowPreviewCodes,
+        emailHooks,
         paymentEnv,
         smsEnv,
         baseHeaders,

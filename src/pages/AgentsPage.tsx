@@ -772,6 +772,12 @@ export const AgentsPage: React.FC = () => {
                 );
               })}
             </div>
+          ) : agents.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 text-sm text-slate-500 dark:text-slate-400">
+              {isFr
+                ? 'Aucun agent IA créé pour le moment. Utilisez le formulaire à gauche pour enregistrer votre premier agent.'
+                : 'No AI agents created yet. Use the registration form on the left to create your first agent.'}
+            </div>
           ) : (
             <div className="space-y-3">
               {agents.map((agent: DemoAgent) => {
