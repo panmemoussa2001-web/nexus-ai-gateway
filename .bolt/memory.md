@@ -2,35 +2,38 @@
 
 ## Product intent & audience
 
-- **NEXUS AI GATEWAY** : plateforme SaaS (frontend React + backend Express + worker Cloudflare) incluant authentification, facturation, paiements, gouvernance, organisations, simulateur, espace propriétaire, dashboard.
-- Audiences visées : utilisateurs finaux (dashboard, simulateur, traductions FR) et propriétaires/admin (OwnerSpace, gouvernance).
-- Projet importé depuis GitHub (`panmemoussa2001-web/nexus-ai-gateway`), stack Vite + React, démarrage full-stack via `npm run dev` (Express + `tsx server.ts`).
+- **NEXUS AI GATEWAY** : plateforme SaaS (React/Vite + Express + worker Cloudflare) — passerelle de sécurité pour agents IA : authentification, organisations, espace client, centre de contrôle propriétaire, abonnements/paiements, notifications, gouvernance.
+- Deux espaces : client (dashboard, agents IA, approbations, journal de sécurité, abonnement, factures, clés API, intégrations, assistance, paramètres) et propriétaire (utilisateurs, organisations, tarifs, approbations, incidents, paramètres plateforme).
+- Cible utilisateur : marché francophone (FCFA), exige un vrai produit commercialisable, pas une maquette.
+- Client space strictement isolé : chaque client ne voit que ses propres données.
 
 ## Brand personality & voice
 
-- Ton produit orienté professionnel/SaaS ; interface multilingue (système de traductions présent, français actif).
-- Utilisateur communique en français ; répondre en français.
+- Inspiration Apple : design épuré, animations discrètes, typographie élégante, excellente expérience mobile.
+- Communication en français ; ton professionnel SaaS.
 
 ## Visual design & UX direction
 
-- Styling via Tailwind (intégré à la config Vite React).
-- Architecture frontend riche : 21 pages, composants réutilisables, contexte d'état global, moteur de règles métier, types partagés, données de démarrage.
-- Client API robuste : gestion des erreurs réseau et des réponses non-JSON (pattern à préserver).
-- Aucune direction visuelle précise inférée pour l'instant (pas d'analyse UI effectuée — diagnostic backend/build uniquement).
+- Tailwind via config Vite React ; 21 pages, composants réutilisables, contexte global, i18n (FR actif).
+- Mobile-first obligatoire (Android) : navigation simple, menus adaptés, tableaux lisibles, boutons/formulaires adaptés, chargement rapide, messages d'erreur compréhensibles.
+- Client API : gestion erreurs réseau et réponses non-JSON (pattern à préserver).
 
 ## Decisions, constraints & rationale
 
-- **Diagnostic only** : l'utilisateur a explicitement interdit toute modification de fichiers, suppression de données, migration DB ou déploiement tant que le rapport n'est pas validé. Attendre son feu vert (« corrige-le ») avant tout changement.
-- **Cause racine du build failure** : conflit ERESOLVE dans `package.json` — esbuild `^0.25.0` incompatible avec Vite `^8.3.0` (exige esbuild 0.27/0.28). L'installation échoue, donc `node_modules` absent et `vite build` ne peut pas s'exécuter. Ce n'est pas un problème de code applicatif.
-- **Correctif minimal convenu** : passer esbuild à `^0.28.0` (outil interne, sans effet de bord). Alternative rejetée : downgrade Vite à 7 (changements plus nombreux).
-- État du code vérifié et sain : frontend complet (pages, composants, contexte, moteur de règles, i18n, types), backend complet (~20 modules, serveur Express ~1 239 lignes, worker Cloudflare, adaptateur API), 12 migrations SQL intactes.
-- Point de veille secondaire : `typescript ^7.0.2` très récent — envisager la série stable si problèmes futurs (non bloquant).
-- Configuration valide : `index.html` → `src/main.tsx`, alias de chemins, config Vite React + Tailwind corrects.
-- Authentification gérée côté backend (module dédié) ; secrets éventuels ne doivent jamais être stockés en mémoire.
+- **Méthode par phases imposée** (1 stabilité → 8 production) ; rapport attendu et accord explicite avant toute opération sensible (migration distante, déploiement, modification de secrets ou de comptes clients).
+- **PHASE 1 validée** : correctif esbuild `^0.28.0` (incompatibilité avec Vite 8) confirmé ; compilation OK (~1 698 modules), typage OK, 45/45 tests passent, serveur démarre, `/api/health` OK (SQLite, 44 tables). Prochaine étape : PHASE 2 (auth, sécurité, base de données).
+- Remarques non bloquantes : bundle JS principal volumineux (747 Ko) ; avertissement SQLite embarquée en local.
+- **Passerelle de sécurité** : chaque requête d'agent doit être authentifiée, rattachée à une org, vérifiée par permissions, évaluée par règles configurables (limites financières, catégories, restrictions par agent), puis autorisée/bloquée/suspendue pour approbation humaine, et journalisée. Aucune exécution avant approbation.
+- **Auth** : hachages de mots de passe, jamais de mots de passe en clair dans les journaux/admin ; pas de contournement de vérification de compte ; anti-force brute et RBAC déjà testés.
+- **Tarifs de départ** : STARTER 5 000 FCFA/mois ; PRO 10 000 FCFA/mois (1 agent inclus) ; agent supplémentaire 2 000 FCFA/mois. Prévoir offres annuelles/Entreprise. Tarifs modifiables par le propriétaire.
+- **Intégrations non simulées** : paiements (Wave, Orange Money, PayPal), e-mails, SMS — rien n'est actif tant que les fournisseurs/clés ne sont pas configurés et testés ; ne jamais considérer une capture d'écran comme preuve de paiement. Indiquer précisément ce qui manque.
+- **Données** : pas de faux clients/revenus/paiements/témoignages affichés comme réels ; données de démo isolées si nécessaires ; dashboards sur données réelles uniquement.
+- **Base/Cloudflare** : migrations non destructives, versionnées, documentées, testées ; pas de migration distante sans autorisation explicite ; ne pas toucher aux secrets ni à la production.
+- Configs externes à prévoir (rien à faire maintenant) : clés Wave/Orange Money/PayPal côté serveur, Resend (e-mails), Twilio (SMS), `ADMIN_BOOTSTRAP_SECRET` pour le compte propriétaire initial.
 
 ## Open questions & assumptions
 
-- Hypothèse : corriger esbuild suffira à rétablir install + build ; à valider en relançant la construction après correctif.
-- Inconnu : comportement au runtime (backend, migrations, worker Cloudflare) — non testé car diagnostic sans exécution.
-- Vérifier plus tard si TypeScript 7 pose des erreurs de typage au build.
-- L'utilisateur n'a pas encore confirmé l'application du correctif.
+- Comportement runtime complet (migrations D1, worker Cloudflare en production) non encore validé.
+- Vérifier en PHASE 2+ que la passerelle évalue toutes les requêtes réelles des agents (pas seulement les simulations) ; TypeScript `^7.0.2` à surveiller au build.
+- Étendue de la messagerie interne sécurisée entre client et propriétaire à confirmer selon l'architecture.
+- État réel des notifications (créées/envoyées/délivrées/échouées) et du mode aperçu e-mail à auditer en PHASE 7.
