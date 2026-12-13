@@ -118,7 +118,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             return (
               <div
                 key={p.code}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3 text-xs"
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 space-y-3 text-xs"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
@@ -329,7 +329,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
         )}
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
-          <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2">
+          <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-slate-500">{isFr ? 'Statut configuration' : 'Configuration Status'}</span>
               <span
@@ -362,7 +362,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2">
+          <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 space-y-2">
             <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
               <span>

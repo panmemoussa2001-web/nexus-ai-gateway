@@ -195,7 +195,7 @@ export const PoliciesPage: React.FC = () => {
                   setAmountError(null);
                   setSavedBanner(false);
                 }}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               {amountError && (
                 <p role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
@@ -238,7 +238,7 @@ export const PoliciesPage: React.FC = () => {
                       disabled={!canEditPolicies}
                       value={mode}
                       onChange={(e) => handleCategoryModeChange(cat, e.target.value as CategoryMode)}
-                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
+                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
                     >
                       <option value="allow">{t.policies.modeAllow}</option>
                       <option value="approval">{t.policies.modeApproval}</option>
@@ -289,7 +289,7 @@ export const PoliciesPage: React.FC = () => {
                           e.target.value as AgentPermissionOverride
                         )
                       }
-                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
+                      className="w-full sm:w-auto rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
                     >
                       <option value="inherit">{t.policies.overrideInherit}</option>
                       <option value="require_approval">{t.policies.overrideApproval}</option>
@@ -340,7 +340,7 @@ export const PoliciesPage: React.FC = () => {
               return (
                 <div
                   key={ruleId}
-                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3.5 space-y-1"
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3.5 space-y-1"
                 >
                   <div className="text-xs font-semibold text-blue-600 dark:text-blue-400">
                     {info.title}
@@ -419,7 +419,7 @@ export const PoliciesPage: React.FC = () => {
               value={versionName}
               onChange={(e) => setVersionName(e.target.value)}
               placeholder={isFr ? 'Nom de version (ex. Politique Q4 Stricte)' : 'Version label (e.g. Strict Q4 Policy)'}
-              className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+              className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
             />
             <button
               type="button"
@@ -458,7 +458,7 @@ export const PoliciesPage: React.FC = () => {
               {versions.map((v) => (
                 <div
                   key={v.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs"
                 >
                   <div>
                     <span className="font-mono font-bold text-blue-600 dark:text-blue-400">

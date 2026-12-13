@@ -546,7 +546,7 @@ export const SettingsPage: React.FC = () => {
             className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5"
           >
             <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
-              <div className="h-16 w-16 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-[#070D1A] overflow-hidden flex items-center justify-center shrink-0">
+              <div className="h-16 w-16 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-[#050916] overflow-hidden flex items-center justify-center shrink-0">
                 {profAvatar ? (
                   <img
                     src={profAvatar}
@@ -564,7 +564,7 @@ export const SettingsPage: React.FC = () => {
                   {isFr ? 'Photo ou logo de profil' : 'Profile Photo or Logo'}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{isFr ? 'Choisir une image' : 'Upload Image'}</span>
                     <input
@@ -600,7 +600,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     value={profFullName}
                     onChange={(e) => setProfFullName(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -612,7 +612,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     value={profOrg}
                     onChange={(e) => setProfOrg(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -625,7 +625,7 @@ export const SettingsPage: React.FC = () => {
                     value={profPhone}
                     onChange={(e) => setProfPhone(e.target.value)}
                     placeholder="+221 77 000 00 00"
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -636,7 +636,7 @@ export const SettingsPage: React.FC = () => {
                     id="prof-country"
                     value={profCountry}
                     onChange={(e) => setProfCountry(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     {COUNTRY_OPTIONS.map((c) => (
                       <option key={c} value={c}>
@@ -653,7 +653,7 @@ export const SettingsPage: React.FC = () => {
                     id="prof-sector"
                     value={profSector}
                     onChange={(e) => setProfSector(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
                     {SECTOR_OPTIONS.map((s) => (
                       <option key={s.value} value={s.value}>
@@ -698,7 +698,7 @@ export const SettingsPage: React.FC = () => {
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="nouveau@entreprise.com"
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -747,7 +747,7 @@ export const SettingsPage: React.FC = () => {
                     value={emailChangeCode}
                     onChange={(e) => setEmailChangeCode(e.target.value)}
                     placeholder="123456"
-                    className="w-40 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-3 py-2 font-mono text-sm tracking-widest"
+                    className="w-40 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#050916] px-3 py-2 font-mono text-sm tracking-widest"
                   />
                   <button
                     type="submit"
@@ -1061,7 +1061,7 @@ export const SettingsPage: React.FC = () => {
                 value={delReason}
                 onChange={(e) => setDelReason(e.target.value)}
                 placeholder={isFr ? 'Motif (optionnel)' : 'Reason (optional)'}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
               />
               <button
                 type="submit"
@@ -1097,7 +1097,7 @@ export const SettingsPage: React.FC = () => {
                   setAppName(e.target.value);
                   setSavedFlag(false);
                 }}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
             </div>
 
@@ -1113,7 +1113,7 @@ export const SettingsPage: React.FC = () => {
                   id="settings-language"
                   value={language}
                   onChange={(e) => handleLanguageImmediate(e.target.value as Language)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="fr">Français</option>
                   <option value="en">English</option>
@@ -1131,7 +1131,7 @@ export const SettingsPage: React.FC = () => {
                   id="settings-theme"
                   value={theme}
                   onChange={(e) => handleThemeImmediate(e.target.value as ThemeMode)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="dark">{t.settings.themeDark}</option>
                   <option value="light">{t.settings.themeLight}</option>
@@ -1156,7 +1156,7 @@ export const SettingsPage: React.FC = () => {
                   setQuickCeiling(e.target.value);
                   setSavedFlag(false);
                 }}
-                className="w-full max-w-xs rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full max-w-xs rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
             </div>
 

@@ -318,7 +318,7 @@ export const ApprovalsPage: React.FC = () => {
 
                       <p className="text-sm text-slate-600 dark:text-slate-300">{req.description}</p>
 
-                      <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                      <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
                         <div>
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {t.approvals.reasonLabel}:{' '}
@@ -353,7 +353,7 @@ export const ApprovalsPage: React.FC = () => {
                                 ? 'Commentaire d’audit optionnel (ex: validé après vérification facture)'
                                 : 'Optional audit comment (e.g. verified against invoice)'
                             }
-                            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
                           />
                         </div>
                       )}
@@ -464,7 +464,7 @@ export const ApprovalsPage: React.FC = () => {
 
                     <p className="text-sm text-slate-600 dark:text-slate-300">{req.description}</p>
 
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
                       <div>
                         <span className="font-semibold text-slate-900 dark:text-white">
                           {t.approvals.reasonLabel}:{' '}

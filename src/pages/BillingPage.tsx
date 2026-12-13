@@ -496,7 +496,7 @@ export const BillingPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-2.5">{isFr ? 'Métrique' : 'Metric'}</th>
                   <th className="px-4 py-2.5">{isFr ? 'Crédits' : 'Credits'}</th>
@@ -541,7 +541,7 @@ export const BillingPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t.saas.orderReference}</th>
                   <th className="px-4 py-3">{t.saas.planLabel}</th>
@@ -641,7 +641,7 @@ export const BillingPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t.saas.invoiceNumber}</th>
                   <th className="px-4 py-3">{t.saas.planLabel}</th>
@@ -681,7 +681,7 @@ export const BillingPage: React.FC = () => {
         )}
 
         {selectedInvoice && (
-          <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-5 space-y-3 text-xs">
+          <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <div className="font-mono font-bold text-slate-900 dark:text-white">
                 {selectedInvoice.invoiceNumber} · {statusLabel(selectedInvoice.status)}

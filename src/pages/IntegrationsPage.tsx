@@ -261,7 +261,7 @@ export const IntegrationsPage: React.FC = () => {
               ? 'Secret de signature Webhook HMAC-SHA256 (affiché une seule fois) :'
               : 'Webhook HMAC-SHA256 Signing Secret (shown once):'}
           </div>
-          <code className="block font-mono bg-white/80 dark:bg-[#070D1A] px-2.5 py-1.5 rounded border border-amber-500/30 select-all">
+          <code className="block font-mono bg-white/80 dark:bg-[#050916] px-2.5 py-1.5 rounded border border-amber-500/30 select-all">
             {createdSigningSecret}
           </code>
         </div>
@@ -288,7 +288,7 @@ export const IntegrationsPage: React.FC = () => {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="ex. ERP Facturation Production"
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -300,7 +300,7 @@ export const IntegrationsPage: React.FC = () => {
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as IntegrationCategory)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
               >
                 {INTEGRATION_CATEGORIES.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -318,7 +318,7 @@ export const IntegrationsPage: React.FC = () => {
                 value={providerLabel}
                 onChange={(e) => setProviderLabel(e.target.value)}
                 placeholder="ex. Odoo, HubSpot, Stripe"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -333,7 +333,7 @@ export const IntegrationsPage: React.FC = () => {
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="https://api.entreprise.com/v1/nexus-hook"
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
             />
           </div>
 
@@ -345,7 +345,7 @@ export const IntegrationsPage: React.FC = () => {
               <select
                 value={authType}
                 onChange={(e) => setAuthType(e.target.value as never)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
               >
                 <option value="bearer">Bearer Token</option>
                 <option value="api_key_header">X-Api-Key Header</option>
@@ -363,7 +363,7 @@ export const IntegrationsPage: React.FC = () => {
                 max={600}
                 value={rateLimit}
                 onChange={(e) => setRateLimit(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -412,7 +412,7 @@ export const IntegrationsPage: React.FC = () => {
                 {integrations.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2.5"
+                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 space-y-2.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>

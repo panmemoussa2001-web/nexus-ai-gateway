@@ -362,7 +362,7 @@ export const AgentsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-md border border-amber-500/30 bg-white/80 dark:bg-[#070D1A]/80 p-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-md border border-amber-500/30 bg-white/80 dark:bg-[#050916]/80 p-3.5 text-xs">
             <div>
               <div className="text-slate-500 dark:text-slate-400">
                 {isFr ? 'Tarif actuel' : 'Current monthly rate'}
@@ -468,7 +468,7 @@ export const AgentsPage: React.FC = () => {
                   if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }));
                 }}
                 placeholder={t.agents.namePlaceholder}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               {errors.name && (
                 <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -488,7 +488,7 @@ export const AgentsPage: React.FC = () => {
                 id="agent-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as AgentCategory)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {AGENT_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -514,7 +514,7 @@ export const AgentsPage: React.FC = () => {
                   if (errors.purpose) setErrors((prev) => ({ ...prev, purpose: undefined }));
                 }}
                 placeholder={t.agents.purposePlaceholder}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               {errors.purpose && (
                 <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -536,7 +536,7 @@ export const AgentsPage: React.FC = () => {
                     id="agent-rule-override"
                     value={ruleOverride}
                     onChange={(e) => setRuleOverride(e.target.value as AgentPermissionOverride)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="inherit">{t.policies.overrideInherit}</option>
                     <option value="require_approval">{t.policies.overrideApproval}</option>
@@ -557,7 +557,7 @@ export const AgentsPage: React.FC = () => {
                     value={ruleNote}
                     onChange={(e) => setRuleNote(e.target.value)}
                     placeholder={isFr ? 'ex. Validation humaine > 500 000 FCFA' : 'e.g., Require human sign-off'}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                   />
                 </div>
               </>
@@ -679,7 +679,7 @@ export const AgentsPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setSelectedAgent({ id: agent.id, name: agent.name })}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Activity className="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
                           <span>
@@ -712,13 +712,13 @@ export const AgentsPage: React.FC = () => {
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
                           aria-label={t.agents.nameLabel}
-                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                         <select
                           value={editCategory}
                           onChange={(e) => setEditCategory(e.target.value as AgentCategory)}
                           aria-label={t.agents.categoryLabel}
-                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                         >
                           {AGENT_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>
@@ -731,12 +731,12 @@ export const AgentsPage: React.FC = () => {
                           value={editDesc}
                           onChange={(e) => setEditDesc(e.target.value)}
                           aria-label={t.agents.purposeLabel}
-                          className="sm:col-span-2 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          className="sm:col-span-2 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                         <select
                           value={editRuleOverride}
                           onChange={(e) => setEditRuleOverride(e.target.value as AgentPermissionOverride)}
-                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                         >
                           <option value="inherit">{t.policies.overrideInherit}</option>
                           <option value="require_approval">{t.policies.overrideApproval}</option>
@@ -748,7 +748,7 @@ export const AgentsPage: React.FC = () => {
                           value={editRuleNote}
                           onChange={(e) => setEditRuleNote(e.target.value)}
                           placeholder={isFr ? 'Note de règle' : 'Rule note'}
-                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                         />
                         <div className="sm:col-span-2 flex gap-2">
                           <button
@@ -842,7 +842,7 @@ export const AgentsPage: React.FC = () => {
                           type="button"
                           onClick={() => setSelectedAgent({ id: agent.id, name: agent.name })}
                           aria-label={`${t.agents.viewActivity} ${agent.name}`}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap min-h-[38px]"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap min-h-[38px]"
                         >
                           <Activity className="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
                           <span>

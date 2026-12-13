@@ -80,7 +80,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
             aria-label={isFr ? 'Statut envoi' : 'Delivery status'}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs self-start"
+            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 text-xs self-start"
           >
             <option value="ALL">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
             <option value="sent">sent</option>
@@ -94,7 +94,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
         {/* Real delivery test form ("Tester l'envoi") */}
         <form
           onSubmit={handleTestSend}
-          className="flex flex-col sm:flex-row gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs"
+          className="flex flex-col sm:flex-row gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 text-xs"
         >
           <select
             aria-label={isFr ? 'Canal de test' : 'Test channel'}
@@ -193,7 +193,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
             aria-label={isFr ? 'Catégorie notification' : 'Notification category'}
             value={notifCategory}
             onChange={(e) => setNotifCategory(e.target.value)}
-            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs self-start"
+            className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 text-xs self-start"
           >
             <option value="ALL">{isFr ? 'Toutes catégories' : 'All categories'}</option>
             <option value="users">users</option>
@@ -214,7 +214,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
             filteredEvents.map((ev) => (
               <div
                 key={ev.id}
-                className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs space-y-1.5"
+                className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 text-xs space-y-1.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
                   <span>

@@ -587,7 +587,7 @@ export const AccountPage: React.FC = () => {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Auth Form Card */}
           <section className="lg:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5">
-            <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-1">
+            <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-1">
               <button
                 type="button"
                 onClick={() => {
@@ -675,7 +675,7 @@ export const AccountPage: React.FC = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={t.account.emailPlaceholder}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
@@ -745,7 +745,7 @@ export const AccountPage: React.FC = () => {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder={t.account.fullNamePlaceholder}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
@@ -763,7 +763,7 @@ export const AccountPage: React.FC = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={t.account.emailPlaceholder}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
@@ -782,7 +782,7 @@ export const AccountPage: React.FC = () => {
                       value={organization}
                       onChange={(e) => setOrganization(e.target.value)}
                       placeholder={t.account.orgPlaceholder}
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
                   <div>
@@ -796,7 +796,7 @@ export const AccountPage: React.FC = () => {
                       id="reg-country"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     >
                       {[
                         'Sénégal',
@@ -857,7 +857,7 @@ export const AccountPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="space-y-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                <div className="space-y-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                   <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                     <input
                       id="reg-terms-accepted"
@@ -929,7 +929,7 @@ export const AccountPage: React.FC = () => {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
@@ -948,7 +948,7 @@ export const AccountPage: React.FC = () => {
                     value={verificationCode}
                     onChange={(e) => setVerificationCode(e.target.value)}
                     placeholder="123456"
-                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
 
@@ -989,7 +989,7 @@ export const AccountPage: React.FC = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={t.account.emailPlaceholder}
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
                   <button
@@ -1023,7 +1023,7 @@ export const AccountPage: React.FC = () => {
                         value={resetCode}
                         onChange={(e) => setResetCode(e.target.value)}
                         placeholder="123456"
-                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-base tracking-widest text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       />
                     </div>
                     <div>
@@ -1080,7 +1080,7 @@ export const AccountPage: React.FC = () => {
                   switchMode('demo');
                   navigate('dashboard');
                 }}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-4 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-4 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>{t.account.continueDemoBtn}</span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1147,7 +1147,7 @@ export const AccountPage: React.FC = () => {
                     setEditOrganization(user.organization || '');
                     setEditingProfile((v) => !v);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{t.account.editProfileBtn}</span>
@@ -1155,7 +1155,7 @@ export const AccountPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={logout}
-                  className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{t.common.signOut}</span>
@@ -1166,7 +1166,7 @@ export const AccountPage: React.FC = () => {
             {editingProfile && (
               <form
                 onSubmit={handleSaveProfile}
-                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3"
               >
                 <div>
                   <label
@@ -1319,7 +1319,7 @@ export const AccountPage: React.FC = () => {
             </div>
 
             {/* Commercial SaaS Subscription Summary */}
-            <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1 text-xs">
                 <div className="font-semibold text-slate-900 dark:text-white">
                   {billingOverview?.subscription
@@ -1372,7 +1372,7 @@ export const AccountPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => switchMode('demo')}
-                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   {t.account.useDemoBtn}
                 </button>
@@ -1559,7 +1559,7 @@ export const AccountPage: React.FC = () => {
                       placeholder={t.account.adminSecretLabel}
                       ariaLabel={t.account.adminSecretLabel}
                       language={language}
-                      className="bg-white dark:bg-[#070D1A]"
+                      className="bg-white dark:bg-[#050916]"
                     />
                   </div>
                 )}
@@ -1618,13 +1618,13 @@ export const AccountPage: React.FC = () => {
               {adminSaasOverview && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminClientsLabel}</div>
                       <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                         {adminSaasOverview.metrics.totalClients}
                       </div>
                     </div>
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminActiveSubsLabel}</div>
                       <div className="mt-1 font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                         {adminSaasOverview.metrics.activeSubscriptions}
@@ -1633,13 +1633,13 @@ export const AccountPage: React.FC = () => {
                         STARTER: {adminSaasOverview.metrics.starterSubscriptions} · PRO: {adminSaasOverview.metrics.proSubscriptions}
                       </div>
                     </div>
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminExpiredSubsLabel}</div>
                       <div className="mt-1 font-mono text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                         {adminSaasOverview.metrics.expiredSubscriptions}
                       </div>
                     </div>
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminAgentsLabel}</div>
                       <div className="mt-1 font-mono text-lg font-bold text-blue-600 dark:text-blue-400 tabular-nums">
                         {adminSaasOverview.metrics.totalAgentsCreated}
@@ -1648,7 +1648,7 @@ export const AccountPage: React.FC = () => {
                         {language === 'fr' ? 'Actifs' : 'Active'}: {adminSaasOverview.metrics.activeAgentsCount}
                       </div>
                     </div>
-                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.saas.adminConfirmedPayLabel}</div>
                       <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                         {adminSaasOverview.metrics.confirmedPaymentsCount}
@@ -1668,7 +1668,7 @@ export const AccountPage: React.FC = () => {
                   </div>
 
                   {/* Admin-Only Masked Receiving Account Status */}
-                  <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="space-y-0.5">
                       <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
@@ -1758,7 +1758,7 @@ export const AccountPage: React.FC = () => {
                                   onChange={(e) => {
                                     void handleRoleChange(client, e.target.value as UserRole);
                                   }}
-                                  className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
+                                  className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2 py-1 text-xs text-slate-900 dark:text-white"
                                 >
                                   <option value="client">Client</option>
                                   <option value="admin">Admin</option>
@@ -1849,7 +1849,7 @@ export const AccountPage: React.FC = () => {
 
                   {/* Admin Client Inspector Drawer Card */}
                   {inspectedClient && (
-                    <div className="rounded-md border border-blue-500/40 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3 text-xs">
+                    <div className="rounded-md border border-blue-500/40 bg-slate-50 dark:bg-[#050916] p-4 space-y-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <span className="font-semibold text-slate-900 dark:text-white">
@@ -2111,7 +2111,7 @@ export const AccountPage: React.FC = () => {
                       return (
                         <div
                           key={plan.code}
-                          className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3 text-xs"
+                          className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 space-y-3 text-xs"
                         >
                           <div className="flex items-center justify-between">
                             <span className="font-display text-sm font-bold text-slate-900 dark:text-white">

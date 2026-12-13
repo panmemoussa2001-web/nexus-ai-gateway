@@ -56,7 +56,7 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
               return (
                 <div
                   key={code}
-                  className="rounded border border-amber-500/30 bg-white/75 dark:bg-[#070D1A]/75 px-3 py-2.5 space-y-1.5"
+                  className="rounded border border-amber-500/30 bg-white/75 dark:bg-[#050916]/75 px-3 py-2.5 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-900 dark:text-white">{p.name}</span>
@@ -120,7 +120,7 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
 
       {!compact && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-xs">
-          <div className="rounded border border-amber-500/30 bg-white/60 dark:bg-[#070D1A]/60 px-3 py-2 space-y-1">
+          <div className="rounded border border-amber-500/30 bg-white/60 dark:bg-[#050916]/60 px-3 py-2 space-y-1">
             <div className="flex items-center gap-1.5 font-semibold">
               <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{isFr ? 'Clés serveur requises' : 'Required Server Secrets'}</span>
@@ -132,7 +132,7 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
             </div>
           </div>
 
-          <div className="rounded border border-amber-500/30 bg-white/60 dark:bg-[#070D1A]/60 px-3 py-2 space-y-1">
+          <div className="rounded border border-amber-500/30 bg-white/60 dark:bg-[#050916]/60 px-3 py-2 space-y-1">
             <div className="flex items-center gap-1.5 font-semibold">
               <Webhook className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{isFr ? 'Endpoint Webhook Wave' : 'Wave Webhook Endpoint'}</span>

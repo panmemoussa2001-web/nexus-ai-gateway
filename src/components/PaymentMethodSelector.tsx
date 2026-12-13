@@ -174,8 +174,8 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
                 item.enabled
                   ? isSelected
                     ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-600'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] hover:border-blue-500/70'
-                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#070D1A]/50 opacity-80 cursor-not-allowed'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#050916] hover:border-blue-500/70'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#050916]/50 opacity-80 cursor-not-allowed'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -234,7 +234,7 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
         })}
       </div>
 
-      <div className="flex items-start gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+      <div className="flex items-start gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
         <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
         <span>
           {isFr

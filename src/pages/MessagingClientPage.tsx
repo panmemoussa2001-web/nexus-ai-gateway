@@ -281,7 +281,7 @@ export const MessagingClientPage: React.FC = () => {
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -295,7 +295,7 @@ export const MessagingClientPage: React.FC = () => {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
             <div>
@@ -307,7 +307,7 @@ export const MessagingClientPage: React.FC = () => {
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -321,7 +321,7 @@ export const MessagingClientPage: React.FC = () => {
                 type="text"
                 value={sector}
                 onChange={(e) => setSector(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
               />
             </div>
             <div>
@@ -333,7 +333,7 @@ export const MessagingClientPage: React.FC = () => {
                 maxLength={4}
                 value={country}
                 onChange={(e) => setCountry(e.target.value.toUpperCase())}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
               />
             </div>
             <div>
@@ -346,7 +346,7 @@ export const MessagingClientPage: React.FC = () => {
                 max={1000}
                 value={estimatedAgents}
                 onChange={(e) => setEstimatedAgents(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -365,7 +365,7 @@ export const MessagingClientPage: React.FC = () => {
                   ? 'Décrivez vos cas d’usage, politiques de sécurité souhaitées et volumes...'
                   : 'Describe your AI governance use cases, security controls, and volume...'
               }
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
             />
           </div>
 
@@ -441,7 +441,7 @@ export const MessagingClientPage: React.FC = () => {
                         className={`w-full text-left rounded border p-2.5 text-xs ${
                           activeThread?.conversation.id === conversation.id
                             ? 'border-blue-500 bg-blue-500/10'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A]'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916]'
                         }`}
                       >
                         <div className="font-semibold text-slate-900 dark:text-white truncate">
@@ -454,7 +454,7 @@ export const MessagingClientPage: React.FC = () => {
                     ))}
                   </div>
 
-                  <div className="md:col-span-7 space-y-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
+                  <div className="md:col-span-7 space-y-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3">
                     {activeThread && (
                       <>
                         <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
@@ -525,7 +525,7 @@ export const MessagingClientPage: React.FC = () => {
                   value={newSubject}
                   onChange={(e) => setNewSubject(e.target.value)}
                   placeholder={isFr ? 'Sujet du message' : 'Subject'}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                 />
                 <textarea
                   rows={2}
@@ -533,7 +533,7 @@ export const MessagingClientPage: React.FC = () => {
                   value={newBody}
                   onChange={(e) => setNewBody(e.target.value)}
                   placeholder={isFr ? 'Votre message à la direction NEXUS...' : 'Your message to NEXUS leadership...'}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                 />
                 <button
                   type="submit"

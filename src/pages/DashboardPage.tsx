@@ -153,7 +153,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('billing')}
-              className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#050916] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {t.nav.billing}
             </button>
@@ -309,7 +309,7 @@ export const DashboardPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-5 py-3">{t.common.requestId}</th>
                   <th className="px-5 py-3">{t.common.agent}</th>

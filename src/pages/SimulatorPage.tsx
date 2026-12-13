@@ -310,7 +310,7 @@ export const SimulatorPage: React.FC = () => {
                   setAgentId(e.target.value);
                   setErrors((prev) => ({ ...prev, agentId: '' }));
                 }}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 <option value="">{t.simulator.selectAgent}</option>
                 {agents.map((a) => (
@@ -337,7 +337,7 @@ export const SimulatorPage: React.FC = () => {
                 id="sim-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ActionCategory)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {ACTION_CATEGORY_LIST.map((cat) => (
                   <option key={cat} value={cat}>
@@ -365,7 +365,7 @@ export const SimulatorPage: React.FC = () => {
                   setErrors((prev) => ({ ...prev, requestedAction: '' }));
                 }}
                 placeholder={t.simulator.actionPlaceholder}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               {errors.requestedAction && (
                 <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -391,7 +391,7 @@ export const SimulatorPage: React.FC = () => {
                   setAmountInput(e.target.value);
                   setErrors((prev) => ({ ...prev, amount: '' }));
                 }}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               {errors.amount && (
                 <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -417,7 +417,7 @@ export const SimulatorPage: React.FC = () => {
                 setErrors((prev) => ({ ...prev, description: '' }));
               }}
               placeholder={t.simulator.descriptionPlaceholder}
-              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
             {errors.description && (
               <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -440,7 +440,7 @@ export const SimulatorPage: React.FC = () => {
                 id="sim-integration"
                 value={selectedIntegrationId}
                 onChange={(e) => setSelectedIntegrationId(e.target.value)}
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
               >
                 <option value="">
                   {isFr ? 'Évaluation seule (aucun connecteur externe)' : 'Evaluation only (no external connector)'}
@@ -468,7 +468,7 @@ export const SimulatorPage: React.FC = () => {
               type="button"
               disabled={!canSimulate}
               onClick={handleTestIncomplete}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
               <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
               <span>{t.simulator.testIncompleteBtn}</span>
@@ -563,7 +563,7 @@ export const SimulatorPage: React.FC = () => {
                   </div>
 
                   {serverAction && (
-                    <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-2.5 text-xs space-y-1">
+                    <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-2.5 text-xs space-y-1">
                       <div className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
                         {serverAction.requestId} · risque {serverAction.riskLevel.toUpperCase()} · {serverAction.executionStatus}
                       </div>

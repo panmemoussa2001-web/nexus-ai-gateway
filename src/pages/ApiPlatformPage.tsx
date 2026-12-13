@@ -168,7 +168,7 @@ export const ApiPlatformPage: React.FC = () => {
               : 'Plaintext API Key (shown once — only its SHA-256 hash is stored server-side):'}
           </div>
           <div className="flex items-center gap-2">
-            <code className="flex-1 font-mono bg-white/80 dark:bg-[#070D1A] px-3 py-2 rounded border border-amber-500/30 select-all">
+            <code className="flex-1 font-mono bg-white/80 dark:bg-[#050916] px-3 py-2 rounded border border-amber-500/30 select-all">
               {plaintextKey}
             </code>
             <button
@@ -206,7 +206,7 @@ export const ApiPlatformPage: React.FC = () => {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="ex. Backend Trésorerie Production"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
 
@@ -238,7 +238,7 @@ export const ApiPlatformPage: React.FC = () => {
                   max={1000}
                   value={rateLimit}
                   onChange={(e) => setRateLimit(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -251,7 +251,7 @@ export const ApiPlatformPage: React.FC = () => {
                   max={365}
                   value={expiresInDays}
                   onChange={(e) => setExpiresInDays(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -282,7 +282,7 @@ export const ApiPlatformPage: React.FC = () => {
                 {apiKeys.map((k) => (
                   <div
                     key={k.id}
-                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3.5 space-y-2"
+                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3.5 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>

@@ -95,7 +95,7 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
           disabled={disabled}
           aria-label={ariaLabel}
           data-testid={dataTestId}
-          className={`w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] pl-3 pr-10 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
+          className={`w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] pl-3 pr-10 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
         />
         <button
           type="button"

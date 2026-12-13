@@ -221,7 +221,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               aria-label={isFr ? 'Catégorie activité' : 'Activity category'}
               value={catFilter}
               onChange={(e) => setCatFilter(e.target.value)}
-              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5"
+              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5"
             >
               <option value="ALL">{isFr ? 'Toutes catégories' : 'All categories'}</option>
               <option value="users">users</option>
@@ -236,7 +236,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               aria-label={isFr ? 'Priorité activité' : 'Activity priority'}
               value={prioFilter}
               onChange={(e) => setPrioFilter(e.target.value)}
-              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5"
+              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5"
             >
               <option value="ALL">{isFr ? 'Toutes priorités' : 'All priorities'}</option>
               <option value="critical">critical</option>
@@ -249,7 +249,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isFr ? 'Rechercher user / org / action...' : 'Search user / org...'}
-              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 w-48"
+              className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 w-48"
             />
           </div>
         </div>
@@ -263,7 +263,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
             filteredLive.map((item) => (
               <div
                 key={item.id}
-                className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs space-y-1"
+                className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 text-xs space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
                   <span>
@@ -290,7 +290,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
           {healthComponents.map((comp) => (
             <div
               key={comp.key}
-              className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs space-y-1"
+              className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 text-xs space-y-1"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-900 dark:text-white">{comp.label}</span>
@@ -322,7 +322,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               <select
                 value={incComponent}
                 onChange={(e) => setIncComponent(e.target.value)}
-                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-2"
+                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-2"
               >
                 {healthComponents.map((c) => (
                   <option key={c.key} value={c.key}>
@@ -333,7 +333,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               <select
                 value={incSeverity}
                 onChange={(e) => setIncSeverity(e.target.value as 'info' | 'warning' | 'critical')}
-                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-2"
+                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-2"
               >
                 <option value="info">info</option>
                 <option value="warning">warning</option>
@@ -346,7 +346,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               value={incTitle}
               onChange={(e) => setIncTitle(e.target.value)}
               placeholder={isFr ? 'Titre court de l’incident' : 'Short incident title'}
-              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
             />
             <textarea
               rows={2}
@@ -354,7 +354,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               value={incDetail}
               onChange={(e) => setIncDetail(e.target.value)}
               placeholder={isFr ? 'Impact, symptôme, contexte...' : 'Impact & symptoms'}
-              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
             />
             <button
               type="submit"
@@ -376,7 +376,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                 incidents.map((inc) => (
                   <div
                     key={inc.id}
-                    className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 space-y-1.5"
+                    className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 space-y-1.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
                       <span>
@@ -431,7 +431,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                 type="text"
                 value={appNameDraft}
                 onChange={(e) => setAppNameDraft(e.target.value)}
-                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
               />
             </div>
             <div>
@@ -440,7 +440,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                 type="text"
                 value={taglineDraft}
                 onChange={(e) => setTaglineDraft(e.target.value)}
-                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
               />
             </div>
             <div>
@@ -449,7 +449,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                 rows={2}
                 value={descDraft}
                 onChange={(e) => setDescDraft(e.target.value)}
-                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
               />
             </div>
             <label className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2">
@@ -468,14 +468,14 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               value={maintMsgDraft}
               onChange={(e) => setMaintMsgDraft(e.target.value)}
               placeholder={isFr ? 'Message affiché durant la maintenance...' : 'Maintenance notice message...'}
-              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
             />
             <input
               type="text"
               value={changeSummary}
               onChange={(e) => setChangeSummary(e.target.value)}
               placeholder={isFr ? 'Motif de modification (journalisé dans l’historique)' : 'Change reason for audit history'}
-              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2"
             />
             <button
               type="submit"
@@ -494,7 +494,7 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
               {featureFlags.map((f) => (
                 <label
                   key={f.flagKey}
-                  className="flex items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2"
+                  className="flex items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3 py-2"
                 >
                   <div>
                     <div className="font-medium text-slate-900 dark:text-white">

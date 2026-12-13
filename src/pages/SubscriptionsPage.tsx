@@ -547,7 +547,7 @@ export const SubscriptionsPage: React.FC = () => {
               </div>
 
               <div className="space-y-3 pt-2">
-                <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3.5 py-2.5 flex items-center justify-between text-xs">
                   <span className="text-slate-600 dark:text-slate-400">
                     {billingCycle === 'annual'
                       ? isFr
@@ -642,7 +642,7 @@ export const SubscriptionsPage: React.FC = () => {
                 max={50}
                 value={desiredAgents}
                 onChange={(e) => setDesiredAgents(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
-                className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 font-mono text-xs text-slate-900 dark:text-white tabular-nums"
+                className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2 py-1 font-mono text-xs text-slate-900 dark:text-white tabular-nums"
               />
             </div>
           </div>
@@ -722,7 +722,7 @@ export const SubscriptionsPage: React.FC = () => {
               return (
                 <article
                   key={item.code}
-                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 flex flex-col justify-between gap-3"
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">

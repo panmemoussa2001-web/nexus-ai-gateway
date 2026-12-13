@@ -95,6 +95,47 @@ function loadDemoState(): PersistedWorkspace {
   };
 }
 
+const VALID_PAGES: PageId[] = [
+  'landing',
+  'features',
+  'pricing',
+  'support',
+  'dashboard',
+  'subscriptions',
+  'billing',
+  'agents',
+  'policies',
+  'simulator',
+  'approvals',
+  'audit',
+  'analytics',
+  'settings',
+  'documentation',
+  'about',
+  'account',
+  'organizations',
+  'integrations',
+  'api',
+  'messaging',
+  'owner-control',
+  'owner-revenue',
+  'owner-clients',
+  'owner-contacts',
+  'owner-messaging',
+  'owner-security',
+];
+
+function resolvePageFromLocation(): PageId {
+  if (typeof window === 'undefined') return 'landing';
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('autostart') === '1') return 'dashboard';
+  const pageParam = params.get('page') as PageId | null;
+  if (pageParam && VALID_PAGES.includes(pageParam)) return pageParam;
+  const pathSlug = window.location.pathname.replace(/^\/+|\/+$/g, '') as PageId;
+  if (pathSlug && VALID_PAGES.includes(pathSlug)) return pathSlug;
+  return 'landing';
+}
+
 export interface AuthActionResult {
   ok: boolean;
   error?: string;
@@ -280,49 +321,15 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const skipNextAccountSyncRef = useRef(false);
 
-  const [currentPage, setCurrentPage] = useState<PageId>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1') {
-        return 'dashboard';
-      }
-      const pageParam = params.get('page') as PageId | null;
-      const validPages: PageId[] = [
-        'landing',
-        'dashboard',
-        'subscriptions',
-        'billing',
-        'agents',
-        'policies',
-        'simulator',
-        'approvals',
-        'audit',
-        'analytics',
-        'settings',
-        'documentation',
-        'about',
-        'account',
-        'organizations',
-        'integrations',
-        'api',
-        'messaging',
-        'owner-control',
-        'owner-revenue',
-        'owner-clients',
-        'owner-contacts',
-        'owner-messaging',
-        'owner-security',
-      ];
-      if (pageParam && validPages.includes(pageParam)) {
-        return pageParam;
-      }
-      const pathSlug = window.location.pathname.replace(/^\/+|\/+$/g, '') as PageId;
-      if (pathSlug && validPages.includes(pathSlug)) {
-        return pathSlug;
-      }
-    }
-    return 'landing';
-  });
+  const [currentPage, setCurrentPage] = useState<PageId>(() => resolvePageFromLocation());
+
+  useEffect(() => {
+    const onPopState = () => {
+      setCurrentPage(resolvePageFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const activeWorkspace: PersistedWorkspace =
     workspaceMode === 'account' && user && accountState ? accountState : demoState;
@@ -572,8 +579,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const navigate = (page: PageId) => {
     setCurrentPage(page);
     if (typeof window !== 'undefined') {
-      const nextUrl = page === 'landing' ? '/' : `?page=${encodeURIComponent(page)}`;
-      window.history.replaceState(null, '', nextUrl);
+      const nextUrl = page === 'landing' ? '/' : `/${page}`;
+      if (window.location.pathname !== nextUrl || window.location.search) {
+        window.history.pushState({ page }, '', nextUrl);
+      }
     }
     window.scrollTo({ top: 0, behavior: 'instant' });
   };

@@ -298,7 +298,7 @@ export const AuditLogsPage: React.FC = () => {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs font-medium text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="px-3 py-3 whitespace-nowrap">#Seq</th>
                     <th className="px-3 py-3 whitespace-nowrap">{t.common.requestId}</th>
@@ -368,7 +368,7 @@ export const AuditLogsPage: React.FC = () => {
                           </td>
                         </tr>
                         {isExpanded && (
-                          <tr className="bg-slate-50/70 dark:bg-[#0B1325]/60">
+                          <tr className="bg-slate-50/70 dark:bg-[#0A1022]/60">
                             <td colSpan={8} className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
                               <div>
                                 <strong className="text-slate-900 dark:text-white">
@@ -400,7 +400,7 @@ export const AuditLogsPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
+              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0A1022] text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.requestId}</th>
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.agent}</th>
@@ -468,7 +468,7 @@ export const AuditLogsPage: React.FC = () => {
                         </td>
                       </tr>
                       {isExpanded && (
-                        <tr className="bg-slate-50/70 dark:bg-[#0B1325]/60">
+                        <tr className="bg-slate-50/70 dark:bg-[#0A1022]/60">
                           <td colSpan={7} className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
                             <div className="flex flex-wrap items-center gap-4">
                               <span>

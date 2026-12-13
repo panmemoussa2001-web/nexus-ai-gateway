@@ -1,32 +1,54 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { AppShell } from './components/AppShell';
-import { AboutPage } from './pages/AboutPage';
-import { AccountPage } from './pages/AccountPage';
-import { AgentsPage } from './pages/AgentsPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ApiPlatformPage } from './pages/ApiPlatformPage';
-import { ApprovalsPage } from './pages/ApprovalsPage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
-import { BillingPage } from './pages/BillingPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DocumentationPage } from './pages/DocumentationPage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LandingPage } from './pages/LandingPage';
-import { MessagingClientPage } from './pages/MessagingClientPage';
-import { OrganizationsPage } from './pages/OrganizationsPage';
-import { OwnerSpacePage } from './pages/OwnerSpacePage';
-import { PoliciesPage } from './pages/PoliciesPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SimulatorPage } from './pages/SimulatorPage';
-import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { NexusProvider, useNexus } from './state/NexusContext';
 
-const ActivePageRouter: React.FC = () => {
+const named = <T extends Record<string, React.ComponentType>>(
+  loader: () => Promise<T>,
+  key: keyof T,
+) => lazy(() => loader().then((m) => ({ default: m[key] as React.ComponentType })));
+
+const AboutPage = named(() => import('./pages/AboutPage'), 'AboutPage');
+const AccountPage = named(() => import('./pages/AccountPage'), 'AccountPage');
+const AgentsPage = named(() => import('./pages/AgentsPage'), 'AgentsPage');
+const AnalyticsPage = named(() => import('./pages/AnalyticsPage'), 'AnalyticsPage');
+const ApiPlatformPage = named(() => import('./pages/ApiPlatformPage'), 'ApiPlatformPage');
+const ApprovalsPage = named(() => import('./pages/ApprovalsPage'), 'ApprovalsPage');
+const AuditLogsPage = named(() => import('./pages/AuditLogsPage'), 'AuditLogsPage');
+const BillingPage = named(() => import('./pages/BillingPage'), 'BillingPage');
+const DashboardPage = named(() => import('./pages/DashboardPage'), 'DashboardPage');
+const DocumentationPage = named(() => import('./pages/DocumentationPage'), 'DocumentationPage');
+const FeaturesPage = named(() => import('./pages/FeaturesPage'), 'FeaturesPage');
+const IntegrationsPage = named(() => import('./pages/IntegrationsPage'), 'IntegrationsPage');
+const MessagingClientPage = named(() => import('./pages/MessagingClientPage'), 'MessagingClientPage');
+const OrganizationsPage = named(() => import('./pages/OrganizationsPage'), 'OrganizationsPage');
+const OwnerSpacePage = named(() => import('./pages/OwnerSpacePage'), 'OwnerSpacePage');
+const PoliciesPage = named(() => import('./pages/PoliciesPage'), 'PoliciesPage');
+const PricingPage = named(() => import('./pages/PricingPage'), 'PricingPage');
+const SettingsPage = named(() => import('./pages/SettingsPage'), 'SettingsPage');
+const SimulatorPage = named(() => import('./pages/SimulatorPage'), 'SimulatorPage');
+const SubscriptionsPage = named(() => import('./pages/SubscriptionsPage'), 'SubscriptionsPage');
+const SupportPage = named(() => import('./pages/SupportPage'), 'SupportPage');
+
+const PageFallback: React.FC = () => (
+  <div className="flex min-h-[50vh] items-center justify-center" role="status" aria-live="polite">
+    <span className="h-6 w-6 animate-spin rounded-full border-2 border-blue-500/30 border-t-blue-500" />
+    <span className="sr-only">Chargement…</span>
+  </div>
+);
+
+const ActivePage: React.FC = () => {
   const { currentPage } = useNexus();
 
   switch (currentPage) {
     case 'landing':
       return <LandingPage />;
+    case 'features':
+      return <FeaturesPage />;
+    case 'pricing':
+      return <PricingPage />;
+    case 'support':
+      return <SupportPage />;
     case 'dashboard':
       return <DashboardPage />;
     case 'subscriptions':
@@ -72,6 +94,12 @@ const ActivePageRouter: React.FC = () => {
       return <LandingPage />;
   }
 };
+
+const ActivePageRouter: React.FC = () => (
+  <Suspense fallback={<PageFallback />}>
+    <ActivePage />
+  </Suspense>
+);
 
 export default function App() {
   return (

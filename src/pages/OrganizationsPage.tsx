@@ -265,7 +265,7 @@ export const OrganizationsPage: React.FC = () => {
               ? 'Jeton d’invitation généré (copiez-le maintenant pour l’invité) :'
               : 'Invitation token generated (copy now for the invitee):'}
           </div>
-          <code className="block font-mono text-xs bg-white/70 dark:bg-[#070D1A] px-2.5 py-1.5 rounded border border-blue-500/30 select-all">
+          <code className="block font-mono text-xs bg-white/70 dark:bg-[#050916] px-2.5 py-1.5 rounded border border-blue-500/30 select-all">
             {lastPreviewToken}
           </code>
         </div>
@@ -300,7 +300,7 @@ export const OrganizationsPage: React.FC = () => {
                       className={`w-full text-left rounded-md border p-3 transition-colors ${
                         selected
                           ? 'border-blue-500 bg-blue-600/10'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] hover:border-slate-300 dark:hover:border-slate-700'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -339,7 +339,7 @@ export const OrganizationsPage: React.FC = () => {
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
                 placeholder="ex. Banque Atlantique IA"
-                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -350,7 +350,7 @@ export const OrganizationsPage: React.FC = () => {
                 <select
                   value={sector}
                   onChange={(e) => setSector(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs text-slate-900 dark:text-white"
                 >
                   {SECTORS.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -368,7 +368,7 @@ export const OrganizationsPage: React.FC = () => {
                   maxLength={4}
                   value={country}
                   onChange={(e) => setCountry(e.target.value.toUpperCase())}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -378,7 +378,7 @@ export const OrganizationsPage: React.FC = () => {
                 <select
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-white"
                 >
                   <option value="XOF">XOF (FCFA)</option>
                   <option value="EUR">EUR</option>
@@ -412,7 +412,7 @@ export const OrganizationsPage: React.FC = () => {
                 value={acceptToken}
                 onChange={(e) => setAcceptToken(e.target.value)}
                 placeholder="nxinv_..."
-                className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
               />
               <button
                 type="submit"
@@ -478,7 +478,7 @@ export const OrganizationsPage: React.FC = () => {
                                 onChange={(e) =>
                                   void handleUpdateMember(m.id, { role: e.target.value as OrgRole })
                                 }
-                                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs"
+                                className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2 py-1 text-xs"
                               >
                                 <option value="admin">admin</option>
                                 <option value="security_officer">security_officer</option>
@@ -537,12 +537,12 @@ export const OrganizationsPage: React.FC = () => {
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
                       placeholder="securite@entreprise.com"
-                      className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+                      className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-sm text-slate-900 dark:text-white"
                     />
                     <select
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value as Exclude<OrgRole, 'owner'>)}
-                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white"
+                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white"
                     >
                       <option value="admin">admin</option>
                       <option value="security_officer">security_officer</option>
@@ -567,7 +567,7 @@ export const OrganizationsPage: React.FC = () => {
                       {invitations.map((inv) => (
                         <div
                           key={inv.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs"
                         >
                           <span className="font-mono">{inv.email}</span>
                           <span className="text-slate-500 dark:text-slate-400">

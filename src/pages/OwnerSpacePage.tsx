@@ -490,7 +490,7 @@ export const OwnerSpacePage: React.FC = () => {
                           onChange={(e) =>
                             setEditingPrice((p) => ({ ...p, [item.code]: e.target.value }))
                           }
-                          className="w-28 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 font-mono text-xs"
+                          className="w-28 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2 py-1 font-mono text-xs"
                         />
                       </td>
                       <td className="py-2.5 text-right">
@@ -591,7 +591,7 @@ export const OwnerSpacePage: React.FC = () => {
                 {approvedClients.map((c) => (
                   <div
                     key={c.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916] p-3 text-xs"
                   >
                     <div>
                       <div className="font-semibold">{c.userFullName || c.userId}</div>
@@ -689,7 +689,7 @@ export const OwnerSpacePage: React.FC = () => {
                     value={noteDrafts[req.id] ?? ''}
                     onChange={(e) => setNoteDrafts((n) => ({ ...n, [req.id]: e.target.value }))}
                     placeholder={isFr ? 'Notes internes propriétaire...' : 'Owner internal notes...'}
-                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-1.5 text-xs"
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-1.5 text-xs"
                   />
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -854,7 +854,7 @@ export const OwnerSpacePage: React.FC = () => {
                             ? 'border border-amber-500/40 bg-amber-500/10'
                             : m.senderRole === 'owner'
                               ? 'bg-blue-600/10 ml-6'
-                              : 'bg-slate-50 dark:bg-[#070D1A] mr-6'
+                              : 'bg-slate-50 dark:bg-[#050916] mr-6'
                         }`}
                       >
                         <div className="flex justify-between font-mono text-[10px] text-slate-500 mb-1">
@@ -890,7 +890,7 @@ export const OwnerSpacePage: React.FC = () => {
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       placeholder={isFr ? 'Réponse propriétaire...' : 'Owner reply...'}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs"
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 text-xs"
                     />
                     <div className="flex items-center justify-between">
                       <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
@@ -966,7 +966,7 @@ export const OwnerSpacePage: React.FC = () => {
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
                   placeholder="+221771234567"
-                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs"
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-3 py-2 font-mono text-xs"
                 />
                 <PasswordInput
                   id="owner-phone-reauth"
@@ -1018,7 +1018,7 @@ export const OwnerSpacePage: React.FC = () => {
                       value={otpInput}
                       onChange={(e) => setOtpInput(e.target.value)}
                       placeholder="123456"
-                      className="w-32 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs"
+                      className="w-32 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#050916] px-2.5 py-1.5 font-mono text-xs"
                     />
                     <button
                       type="button"
@@ -1150,7 +1150,7 @@ export const OwnerSpacePage: React.FC = () => {
                     key={n.id}
                     className={`rounded border p-3 text-xs space-y-1 ${
                       n.readAt
-                        ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A]'
+                        ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#050916]'
                         : 'border-blue-500/40 bg-blue-500/5'
                     }`}
                   >

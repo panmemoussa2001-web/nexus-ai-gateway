@@ -12,7 +12,7 @@ export const LandingPage: React.FC = () => {
   const [imgError, setImgError] = useState(false);
 
   return (
-    <div className="bg-slate-50 text-slate-900 dark:bg-[#070D1A] dark:text-slate-100">
+    <div className="bg-slate-50 text-slate-900 dark:bg-[#050916] dark:text-slate-100">
       {/* Hero Section */}
       <section className="border-b border-slate-200 dark:border-slate-800/80">
         <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
@@ -74,7 +74,7 @@ export const LandingPage: React.FC = () => {
             </div>
 
             <div className="lg:col-span-6">
-              <div className="relative h-full min-h-[260px] overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-[#0B1325]">
+              <div className="relative h-full min-h-[260px] overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 bg-[#0A1022]">
                 {!imgError ? (
                   <img
                     src={HERO_IMAGE_PATH}
@@ -84,7 +84,7 @@ export const LandingPage: React.FC = () => {
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full min-h-[300px] flex-col items-center justify-center bg-gradient-to-br from-[#0B1325] via-[#0F1E3A] to-[#070D1A] p-8 text-center">
+                  <div className="flex h-full min-h-[300px] flex-col items-center justify-center bg-gradient-to-br from-[#0A1022] via-[#0F1E3A] to-[#050916] p-8 text-center">
                     <ShieldCheck className="h-12 w-12 text-blue-400 mb-3" aria-hidden="true" />
                     <div className="font-display text-lg font-semibold text-white">
                       {settings.appName}
@@ -224,7 +224,7 @@ export const LandingPage: React.FC = () => {
                   className={`inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors ${
                     plan.code === 'PRO'
                       ? 'bg-blue-600 text-white hover:bg-blue-500'
-                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#050916] text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
                   <span>{t.saas.selectPlanBtn}</span>
@@ -260,7 +260,7 @@ export const LandingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('about')}
-                className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#070D1A] px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#050916] px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
                 <span>{t.landing.founderProfileBtn}</span>
                 <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -271,7 +271,7 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* Architecture & Prototype Disclosure */}
-      <section className="bg-slate-50 dark:bg-[#070D1A]">
+      <section className="bg-slate-50 dark:bg-[#050916]">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 sm:p-8">
             <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-8">

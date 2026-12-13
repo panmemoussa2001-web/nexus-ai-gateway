@@ -1,5 +1,8 @@
 export type PageId =
   | 'landing'
+  | 'features'
+  | 'pricing'
+  | 'support'
   | 'dashboard'
   | 'organizations'
   | 'subscriptions'

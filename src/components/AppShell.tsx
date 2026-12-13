@@ -12,6 +12,7 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   Lock,
   Menu,
   MessageSquare,
@@ -59,6 +60,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       label: t.nav.overviewGroup,
       items: [
         { id: 'landing', label: t.nav.landing, icon: Home },
+        { id: 'features', label: t.nav.features, icon: Activity },
+        { id: 'pricing', label: t.nav.pricing, icon: Sparkles },
         { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
         { id: 'subscriptions', label: t.nav.subscriptions, icon: Sparkles },
         { id: 'billing', label: t.nav.billing, icon: CreditCard },
@@ -111,6 +114,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { id: 'about', label: t.nav.about, icon: Building2 },
         { id: 'settings', label: t.nav.settings, icon: SettingsIcon },
         { id: 'documentation', label: t.nav.documentation, icon: BookOpen },
+        { id: 'support', label: t.nav.support, icon: LifeBuoy },
       ],
     },
   ];
@@ -124,10 +128,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     navGroups.flatMap((g) => g.items).find((item) => item.id === currentPage)?.label ??
     settings.appName;
 
-  if (currentPage === 'landing') {
+  const isPublicPage =
+    currentPage === 'landing' ||
+    currentPage === 'features' ||
+    currentPage === 'pricing' ||
+    currentPage === 'support';
+
+  if (isPublicPage) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#070D1A] dark:text-slate-100 flex flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#070D1A]/95 backdrop-blur-sm">
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#050916] dark:text-slate-100 flex flex-col">
+        <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#050916]/95 backdrop-blur-sm">
           <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
             {/* Zone 1: Brand Wordmark */}
             <button
@@ -146,27 +156,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               aria-label="Primary"
               className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
             >
-              <button
-                type="button"
-                onClick={() => handleSelectPage('dashboard')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.nav.dashboard}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectPage('subscriptions')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.nav.subscriptions}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectPage('policies')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.nav.policies}
-              </button>
+              {(['features', 'pricing', 'documentation', 'support'] as PageId[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectPage(id)}
+                  aria-current={currentPage === id ? 'page' : undefined}
+                  className={`transition-colors whitespace-nowrap shrink-0 ${
+                    currentPage === id
+                      ? 'text-slate-900 dark:text-white'
+                      : 'hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {t.nav[id as 'features' | 'pricing' | 'documentation' | 'support']}
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => handleSelectPage('about')}
@@ -207,7 +211,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {mobileMenuOpen && (
             <nav
               aria-label="Mobile Navigation"
-              className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1325] px-4 py-3 space-y-1 max-h-[80vh] overflow-y-auto"
+              className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A1022] px-4 py-3 space-y-1 max-h-[80vh] overflow-y-auto"
             >
               {navGroups.flatMap((g) => g.items).map((item) => {
                 const Icon = item.icon;
@@ -244,9 +248,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#070D1A] dark:text-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#050916] dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0B1325]">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0A1022]">
         <div className="flex h-14 items-center gap-2.5 px-5 border-b border-slate-200 dark:border-slate-800/90">
           <button
             type="button"
@@ -320,7 +324,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Bar (Strictly 1 row, <= 56px high for <= 15% mobile sticky cap) */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#070D1A]/95 px-4 sm:px-6 lg:px-8 backdrop-blur-sm">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#050916]/95 px-4 sm:px-6 lg:px-8 backdrop-blur-sm">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -366,7 +370,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-72 max-w-[82vw] flex-col bg-white dark:bg-[#0B1325] border-r border-slate-200 dark:border-slate-800 shadow-xl">
+            <aside className="relative z-50 flex w-72 max-w-[82vw] flex-col bg-white dark:bg-[#0A1022] border-r border-slate-200 dark:border-slate-800 shadow-xl">
               <div className="flex h-14 items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
                 <span className="flex items-center gap-2.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
                   <NexusLogo size={24} />

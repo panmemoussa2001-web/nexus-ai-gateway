@@ -16,6 +16,9 @@ export interface TranslationPack {
   prototypeBanner: string;
   nav: {
     landing: string;
+    features: string;
+    pricing: string;
+    support: string;
     dashboard: string;
     subscriptions: string;
     billing: string;
@@ -448,6 +451,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       'NEXUS AI GATEWAY evaluates simulated agent actions deterministically against configured policies. No real bank accounts, payment processors, or external AI agents are connected.',
     nav: {
       landing: 'Overview',
+      features: 'Features',
+      pricing: 'Pricing',
+      support: 'Support',
       dashboard: 'Dashboard',
       subscriptions: 'Plans & Pricing',
       billing: 'Billing & Invoices',
@@ -994,6 +1000,9 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       'NEXUS AI GATEWAY évalue de manière déterministe des actions simulées d’agents selon vos politiques. Aucun compte bancaire réel, processeur de paiement ou agent externe n’est connecté.',
     nav: {
       landing: 'Accueil',
+      features: 'Fonctionnalités',
+      pricing: 'Tarifs',
+      support: 'Assistance',
       dashboard: 'Tableau de bord',
       subscriptions: 'Abonnements & Tarifs',
       billing: 'Facturation & Paiements',
