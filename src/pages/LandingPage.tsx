@@ -44,31 +44,31 @@ export const LandingPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => navigate('dashboard')}
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap"
+                  className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-5 py-3 text-sm font-semibold text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap"
                 >
                   <span>{t.landing.ctaPrimary}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('account')}
+                  onClick={() => navigate(user ? 'account' : 'register')}
                   className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-5 py-3 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                 >
                   <span>{user ? user.fullName : t.landing.ctaAccount}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('simulator')}
+                  onClick={() => navigate('presentation')}
                   className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
                 >
-                  <span>{t.landing.ctaSecondary}</span>
+                  <span>{t.nav.presentation}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('messaging')}
-                  className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:underline whitespace-nowrap"
+                  onClick={() => navigate('features')}
+                  className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-violet-600 dark:text-violet-400 hover:underline whitespace-nowrap"
                 >
-                  <span>{t.nav.messaging}</span>
+                  <span>{t.nav.features}</span>
                 </button>
               </div>
             </div>
@@ -324,17 +324,24 @@ export const LandingPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-5">
             <button
               type="button"
+              onClick={() => navigate('presentation')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              {t.nav.presentation}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('features')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              {t.nav.features}
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('about')}
               className="hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               {t.nav.about}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('account')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              {t.nav.account}
             </button>
             <button
               type="button"
@@ -349,13 +356,6 @@ export const LandingPage: React.FC = () => {
               className="hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               {t.nav.messaging}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('settings')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              {t.nav.settings}
             </button>
           </div>
         </div>

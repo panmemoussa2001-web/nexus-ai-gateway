@@ -16,6 +16,8 @@ export interface TranslationPack {
   prototypeBanner: string;
   nav: {
     landing: string;
+    presentation: string;
+    features: string;
     dashboard: string;
     subscriptions: string;
     billing: string;
@@ -29,6 +31,10 @@ export interface TranslationPack {
     documentation: string;
     about: string;
     account: string;
+    register: string;
+    login: string;
+    verifyCode: string;
+    forgotPassword: string;
     organizations: string;
     integrations: string;
     api: string;
@@ -40,6 +46,7 @@ export interface TranslationPack {
     ownerMessaging: string;
     ownerSecurity: string;
     overviewGroup: string;
+    authGroup: string;
     governanceGroup: string;
     enterpriseSpaceGroup: string;
     ownerSpaceGroup: string;
@@ -445,33 +452,40 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
         'His vision is to contribute to a future where autonomous artificial intelligence operates with greater transparency, accountability and control.',
     },
     prototypeBanner:
-      'NEXUS AI GATEWAY evaluates simulated agent actions deterministically against configured policies. No real bank accounts, payment processors, or external AI agents are connected.',
+      'NEXUS AI GATEWAY enforces deterministic policy verification across simulated requests and Public API v1 SDK integrations. External email, SMS, and payment connectors remain strictly gated until configured via server secrets.',
     nav: {
-      landing: 'Overview',
+      landing: 'Home',
+      presentation: 'NEXUS Overview',
+      features: 'Capabilities',
       dashboard: 'Dashboard',
-      subscriptions: 'Plans & Pricing',
-      billing: 'Billing & Invoices',
-      agents: 'AI Agents',
+      subscriptions: 'Pricing',
+      billing: 'Subscription & Billing',
+      agents: 'My Agents',
       policies: 'Security Policies',
       simulator: 'Action Simulator',
-      approvals: 'Human Approvals',
-      audit: 'Audit Logs',
+      approvals: 'Approval Center',
+      audit: 'Security Logs',
       analytics: 'Analytics',
-      settings: 'Settings',
+      settings: 'Account Settings',
       documentation: 'Documentation',
       about: 'About & Founder',
       account: 'Account & Access',
+      register: 'Sign Up',
+      login: 'Sign In',
+      verifyCode: 'Code Verification',
+      forgotPassword: 'Forgot Password',
       organizations: 'Organizations & Teams',
       integrations: 'Connectors & Apps',
-      api: 'API Keys & v1',
-      messaging: 'Contact & Messaging',
-      ownerControl: 'NEXUS Control Center',
+      api: 'API Keys',
+      messaging: 'Support',
+      ownerControl: 'Administration',
       ownerRevenue: 'Owner: Revenue & Catalog',
       ownerClients: 'Owner: Clients & Orgs',
       ownerContacts: 'Owner: Contact Queue',
       ownerMessaging: 'Owner: Direct Inbox',
       ownerSecurity: 'Owner: Security & Alerts',
       overviewGroup: 'Platform',
+      authGroup: 'Access & Verification',
       governanceGroup: 'Governance & Control',
       enterpriseSpaceGroup: 'Enterprise Workspace',
       ownerSpaceGroup: 'NEXUS Owner Space',
@@ -595,13 +609,13 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       ],
       founderSectionTitle: 'Leadership & Vision',
       founderProfileBtn: 'View Founder Profile',
-      prototypeTitle: 'Demonstration Scope & Architecture Notice',
+      prototypeTitle: 'Cloud Infrastructure & Security Readiness',
       prototypeBody:
-        'User accounts use Express / Cloudflare Workers authentication (PBKDF2-SHA256 password hashing + HMAC-signed HttpOnly session cookies) backed by SQLite / Cloudflare D1 with isolated per-user workspaces, while Demo Mode uses browser localStorage. It does not claim certified cybersecurity protection or live financial integrations.',
+        'User accounts run on Express / Cloudflare Workers authentication (PBKDF2-SHA256 hashing + HMAC-signed HttpOnly session cookies) backed by SQLite / Cloudflare D1 (nexus-auth-db) with isolated multi-tenant workspaces, per-agent API keys, and Demo Mode sandbox separation.',
       prototypeBullets: [
-        'All policy decisions are computed deterministically without relying on AI guesswork.',
-        'No real bank accounts, payment processors, email gateways, or external AI agents are connected.',
-        'Production cloud deployment requires binding your Cloudflare D1 database ID, setting SESSION_SECRET, and running independent security audits.',
+        'Deterministic 5-rule policy evaluation across both the Action Simulator and Public API v1 (/api/v1/authorize).',
+        'Transactional Email (Resend / Brevo), SMS OTP (Twilio / HTTPS Webhook), and FCFA billing (Wave, Orange Money, PayPal) activate explicitly when official server secrets are configured.',
+        'Production edge deployment requires applying Cloudflare D1 migrations (0001 through 0013), setting SESSION_SECRET, and configuring VITE_API_BASE_URL.',
       ],
       footerMission:
         'NEXUS · NEXUS AI GATEWAY — Founded by Adama Watt, Founder & CEO.',
@@ -772,7 +786,7 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
     },
     docs: {
       title: 'Documentation & Setup',
-      subtitle: 'Control architecture, deterministic policy model, backend setup details, and prototype boundaries.',
+      subtitle: 'Control architecture, deterministic policy model, Public API v1, and cloud deployment guide.',
       sections: [
         {
           title: '1. Control Layer Architecture',
@@ -790,18 +804,18 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
           ],
         },
         {
-          title: '3. Authentication & Persistent Database Setup',
+          title: '3. Authentication, Channels & Persistent Database Setup',
           body: 'NEXUS AI GATEWAY pairs a separated Demo Mode (browser localStorage) with persistent authenticated accounts powered by Express + Node SQLite (server.ts) or Cloudflare Workers + D1 (worker.ts / wrangler.toml):',
           items: [
             'Password Hashing: PBKDF2-SHA256 (100,000 iterations) with per-user 16-byte random salts and constant-time comparison.',
             'Multi-Device Sessions: Server-persisted sessions in SQLite/D1 verified via HMAC-signed Bearer tokens and HttpOnly cookies, with Remember Me support and per-device revocation.',
-            'Email Verification & Password Reset: Single-use 6-digit codes stored as SHA-256 hashes with expiry and brute-force rate limiting.',
+            'Email & SMS Verification: Single-use 6-digit codes stored as SHA-256 hashes with live expiry countdown, Resend/Brevo email delivery, and Twilio/Webhook SMS delivery.',
             'Owner Admin Governance: Strict server-side RBAC (role === admin) with first-run owner claim / ADMIN_BOOTSTRAP_SECRET, granular permissions, suspension, and authorized audit log inspection.',
           ],
         },
         {
-          title: '4. Security & Prototype Limitations',
-          body: 'This application is built strictly as a demonstration platform (Version 1.1). It does NOT claim certified cybersecurity protection, live payment protection, tamper-proof WORM audit logs, or live connections to external banks or AI agents.',
+          title: '4. External Connectors & Deployment Boundaries',
+          body: 'External services (Resend, Brevo, Twilio, SMS Webhook, Wave Business, Orange Money, PayPal) never emit simulated confirmations: when credentials are unset, the backend returns HTTP 503 with an explicit configuration code until secrets are deployed.',
         },
       ],
     },
@@ -991,33 +1005,40 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
         'Sa vision est de contribuer à un avenir où l’intelligence artificielle autonome opère avec plus de transparence, de responsabilité et de contrôle.',
     },
     prototypeBanner:
-      'NEXUS AI GATEWAY évalue de manière déterministe des actions simulées d’agents selon vos politiques. Aucun compte bancaire réel, processeur de paiement ou agent externe n’est connecté.',
+      'NEXUS AI GATEWAY applique une vérification déterministe sur vos simulations et sur l’API Publique v1. Les canaux e-mail, SMS et paiements FCFA restent désactivés de manière transparente tant que leurs clés serveur ne sont pas configurées.',
     nav: {
       landing: 'Accueil',
+      presentation: 'Présentation de NEXUS',
+      features: 'Fonctionnalités',
       dashboard: 'Tableau de bord',
-      subscriptions: 'Abonnements & Tarifs',
-      billing: 'Facturation & Paiements',
-      agents: 'Agents IA',
+      subscriptions: 'Tarifs',
+      billing: 'Abonnement et facturation',
+      agents: 'Mes agents',
       policies: 'Politiques de sécurité',
       simulator: 'Simulateur d’actions',
-      approvals: 'Validations humaines',
-      audit: 'Journaux d’audit',
+      approvals: 'Centre d’approbation',
+      audit: 'Journaux de sécurité',
       analytics: 'Analytique',
-      settings: 'Paramètres',
+      settings: 'Paramètres du compte',
       documentation: 'Documentation',
       about: 'À propos & Fondateur',
       account: 'Compte & Accès',
+      register: 'Inscription',
+      login: 'Connexion',
+      verifyCode: 'Vérification par code',
+      forgotPassword: 'Mot de passe oublié',
       organizations: 'Organisations & Équipes',
       integrations: 'Connecteurs & Outils',
-      api: 'API v1 & Clés',
-      messaging: 'Contact & Messagerie',
-      ownerControl: 'NEXUS Control Center',
+      api: 'Clés API',
+      messaging: 'Assistance',
+      ownerControl: 'Administration',
       ownerRevenue: 'Revenus & Catalogue',
       ownerClients: 'Clients & Organisations',
       ownerContacts: 'Demandes de contact',
       ownerMessaging: 'Messagerie Propriétaire',
       ownerSecurity: 'Sécurité & Alertes',
       overviewGroup: 'Plateforme',
+      authGroup: 'Accès & Authentification',
       governanceGroup: 'Gouvernance & Contrôle',
       enterpriseSpaceGroup: 'Espace Entreprise',
       ownerSpaceGroup: 'Espace Propriétaire NEXUS',
@@ -1141,13 +1162,13 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
       ],
       founderSectionTitle: 'Direction & Vision',
       founderProfileBtn: 'Voir le profil du fondateur',
-      prototypeTitle: 'Périmètre de démonstration & Architecture',
+      prototypeTitle: 'Infrastructure Cloud & Conformité Opérationnelle',
       prototypeBody:
-        'Les comptes utilisateurs reposent sur l’authentification Express / Cloudflare Workers (hachage PBKDF2-SHA256 + cookies signés HttpOnly) et une base SQLite / Cloudflare D1 avec espaces isolés par client, tandis que le Mode Démo utilise localStorage.',
+        'Les comptes utilisateurs reposent sur l’authentification Express / Cloudflare Workers (hachage PBKDF2-SHA256 + cookies signés HttpOnly) et une base SQLite / Cloudflare D1 (nexus-auth-db) avec espaces isolés multi-organisations et clés API dédiées par agent.',
       prototypeBullets: [
-        'Toutes les décisions sont calculées de manière déterministe sans dépendre d’opinions IA.',
-        'Aucun compte bancaire réel, processeur de paiement, serveur d’e-mails ou agent externe n’est connecté.',
-        'Le déploiement cloud en production exige de lier votre database_id Cloudflare D1, configurer SESSION_SECRET et mener des audits de sécurité indépendants.',
+        'Moteur déterministe à 5 règles appliqué de façon identique dans le Simulateur et sur l’API Publique v1 (/api/v1/authorize).',
+        'Les envois E-mail (Resend / Brevo), SMS OTP (Twilio / Webhook HTTPS) et paiements FCFA (Wave, Orange Money, PayPal) s’activent dès configuration des secrets serveur.',
+        'Le déploiement production requiert l’application des migrations D1 (0001 à 0013), SESSION_SECRET et la variable Vercel VITE_API_BASE_URL.',
       ],
       footerMission:
         'NEXUS · NEXUS AI GATEWAY — Fondé par Adama Watt, Fondateur & PDG.',
@@ -1318,11 +1339,11 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
     },
     docs: {
       title: 'Documentation & Configuration',
-      subtitle: 'Architecture de contrôle, modèle de règles déterministes, backend et limites du prototype.',
+      subtitle: 'Architecture de contrôle, moteur de règles déterministes, API Publique v1 et guide de déploiement.',
       sections: [
         {
           title: '1. Architecture de couche de contrôle',
-          body: 'NEXUS AI GATEWAY se positionne entre les agents IA autonomes et les outils critiques. Chaque appel simulé est vérifié par des règles déterministes explicites avant toute décision.',
+          body: 'NEXUS AI GATEWAY se positionne entre les agents IA autonomes et les outils critiques. Chaque appel SDK ou requête simulée est vérifié par des règles déterministes explicites avant toute décision.',
         },
         {
           title: '2. Ordre déterministe d’évaluation',
@@ -1330,24 +1351,24 @@ export const TRANSLATIONS: Record<Language, TranslationPack> = {
           items: [
             'Règle 1 (BLOCK) : Agent désactivé, bloqué, restreint ou catégorie explicitement interdite.',
             'Règle 5 (HUMAN APPROVAL REQUIRED) : Requête incomplète, non classifiée ou montant manquant.',
-            'Règle 3 (BLOCK) : Montant simulé supérieur au plafond maximal configuré.',
+            'Règle 3 (BLOCK) : Montant supérieur au plafond maximal configuré.',
             'Règle 2 (HUMAN APPROVAL REQUIRED) : Catégorie ou agent exigeant une autorisation humaine.',
             'Règle 4 (ALLOW) : Catégorie autorisée et conformité complète avec toutes les règles.',
           ],
         },
         {
-          title: '3. Authentification et base de données persistante',
+          title: '3. Authentification, canaux OTP et base persistante',
           body: 'NEXUS AI GATEWAY sépare le Mode Démo (localStorage) des comptes clients persistants gérés par le serveur Express + SQLite (server.ts) ou Cloudflare Workers + D1 (worker.ts / wrangler.toml) :',
           items: [
             'Hachage des mots de passe : PBKDF2-SHA256 (100 000 itérations) avec sel aléatoire de 16 octets et comparaison à temps constant.',
             'Sessions multi-appareils : Sessions persistées en base SQLite/D1, jetons signés HMAC + cookies HttpOnly, option « Se souvenir de moi » et révocation par appareil.',
-            'Vérification e-mail & réinitialisation : Codes à 6 chiffres à usage unique hachés en SHA-256 avec expiration et limitation anti-force brute.',
+            'Vérification E-mail & SMS : Codes à 6 chiffres à usage unique hachés en SHA-256 avec minuteur d’expiration, envoi Resend/Brevo et Twilio/Webhook SMS.',
             'Gouvernance Administrateur : Contrôle RBAC strict côté serveur (role === admin), rôles, permissions granulaires, suspension et journaux autorisés.',
           ],
         },
         {
-          title: '4. Sécurité et limites du prototype',
-          body: 'Ce logiciel est un prototype de démonstration (Version 1.1). Il ne fournit ni protection cybersécurité certifiée, ni sécurité bancaire réelle, ni journaux infalsifiables.',
+          title: '4. Connecteurs externes & Transparence de configuration',
+          body: 'Les connecteurs externes (Resend, Brevo, Twilio, Webhook SMS, Wave Business, Orange Money, PayPal) ne génèrent aucune fausse confirmation : sans clé configurée côté serveur, l’API renvoie un statut HTTP 503 explicite.',
         },
       ],
     },

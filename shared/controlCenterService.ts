@@ -27,7 +27,9 @@ import type {
 
 export type VerificationCodeType =
   | 'registration_email'
+  | 'registration_sms'
   | 'resend_email'
+  | 'resend_sms'
   | 'password_reset_email'
   | 'owner_phone_otp'
   | 'owner_test_email'
@@ -122,23 +124,52 @@ export async function safeLogVerificationDelivery(
   try {
     const kind = input.recipientKind ?? (input.channel === 'sms' ? 'phone' : 'email');
     const masked = maskRecipientForLog(input.recipient, kind);
-    await db.run(
-      `INSERT INTO verification_delivery_logs (
-         id, user_id, code_type, channel, masked_recipient, status, provider, provider_message_id, error_detail, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        genId('NX-VLOG'),
-        input.userId ?? null,
-        input.codeType,
-        input.channel,
-        masked,
-        input.status,
-        input.provider,
-        input.providerMessageId ?? null,
-        (input.errorDetail ?? '').slice(0, 400),
-        new Date().toISOString(),
-      ]
-    );
+    const id = genId('NX-VLOG');
+    const createdAt = new Date().toISOString();
+    const maskedErr = (input.errorDetail ?? '').slice(0, 400);
+    try {
+      await db.run(
+        `INSERT INTO verification_delivery_logs (
+           id, user_id, code_type, channel, masked_recipient, status, provider, provider_message_id, error_detail, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          input.userId ?? null,
+          input.codeType,
+          input.channel,
+          masked,
+          input.status,
+          input.provider,
+          input.providerMessageId ?? null,
+          maskedErr,
+          createdAt,
+        ]
+      );
+    } catch (insertErr) {
+      const errMsg = insertErr instanceof Error ? insertErr.message : String(insertErr ?? '');
+      if (/CHECK constraint/i.test(errMsg) && (input.codeType === 'registration_sms' || input.codeType === 'resend_sms')) {
+        const legacyCodeType = input.codeType === 'registration_sms' ? 'registration_email' : 'resend_email';
+        await db.run(
+          `INSERT INTO verification_delivery_logs (
+             id, user_id, code_type, channel, masked_recipient, status, provider, provider_message_id, error_detail, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            input.userId ?? null,
+            legacyCodeType,
+            input.channel,
+            masked,
+            input.status,
+            input.provider,
+            input.providerMessageId ?? null,
+            `[SMS] ${maskedErr}`.slice(0, 400),
+            createdAt,
+          ]
+        );
+      } else {
+        throw insertErr;
+      }
+    }
     if (
       input.status === 'failed' ||
       input.status === 'provider_not_configured' ||
@@ -411,10 +442,11 @@ export class NexusControlCenterService {
     }
 
     if (input.channel === 'email') {
-      const apiKey = this.smsEnv.RESEND_API_KEY?.trim();
+      const resendKey = this.smsEnv.RESEND_API_KEY?.trim();
+      const brevoKey = this.smsEnv.BREVO_API_KEY?.trim();
       const from = this.smsEnv.MAIL_FROM?.trim() || 'NEXUS AI GATEWAY <onboarding@resend.dev>';
-      if (!apiKey) {
-        const msg = 'Fournisseur e-mail Resend non configuré (RESEND_API_KEY manquant). Aucun e-mail envoyé.';
+      if (!resendKey && !brevoKey) {
+        const msg = 'Fournisseur e-mail non configuré (RESEND_API_KEY ou BREVO_API_KEY manquant). Aucun e-mail envoyé.';
         await safeLogVerificationDelivery(this.db, {
           userId: ownerUserId,
           codeType: 'owner_test_email',
@@ -422,29 +454,57 @@ export class NexusControlCenterService {
           recipient: target,
           recipientKind: 'email',
           status: 'provider_not_configured',
-          provider: 'resend',
+          provider: 'none',
           errorDetail: msg,
         });
         return { ok: false, status: 503, code: 'EMAIL_PROVIDER_NOT_CONFIGURED', error: msg };
       }
 
-      try {
-        const res = await this.fetchFn('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from,
-            to: [target],
-            subject: 'NEXUS Control Center — Test réel d’envoi e-mail',
-            text: `Test de connectivité e-mail déclenché depuis NEXUS Control Center (${new Date().toISOString()}).`,
-          }),
-        });
-        const raw = await res.json().catch(() => ({} as Record<string, unknown>));
-        if (!res.ok) {
-          const detail = `Échec Resend HTTP ${res.status}`;
+      if (resendKey) {
+        try {
+          const res = await this.fetchFn('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from,
+              to: [target],
+              subject: 'NEXUS Control Center — Test réel d’envoi e-mail',
+              text: `Test de connectivité e-mail déclenché depuis NEXUS Control Center (${new Date().toISOString()}).`,
+            }),
+          });
+          const raw = await res.json().catch(() => ({} as Record<string, unknown>));
+          if (!res.ok) {
+            const detail = `Échec Resend HTTP ${res.status}`;
+            await safeLogVerificationDelivery(this.db, {
+              userId: ownerUserId,
+              codeType: 'owner_test_email',
+              channel: 'email',
+              recipient: target,
+              recipientKind: 'email',
+              status: 'failed',
+              provider: 'resend',
+              errorDetail: detail,
+            });
+            return { ok: false, status: 502, code: 'RESEND_ERROR', error: detail };
+          }
+          const messageId = typeof raw.id === 'string' ? raw.id : null;
+          await safeLogVerificationDelivery(this.db, {
+            userId: ownerUserId,
+            codeType: 'owner_test_email',
+            channel: 'email',
+            recipient: target,
+            recipientKind: 'email',
+            status: 'sent',
+            provider: 'resend',
+            providerMessageId: messageId,
+            errorDetail: 'Envoi accepté par l’API Resend',
+          });
+          return { ok: true, status: 'sent', provider: 'resend', detail: 'E-mail de test envoyé via Resend.' };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erreur réseau Resend';
           await safeLogVerificationDelivery(this.db, {
             userId: ownerUserId,
             codeType: 'owner_test_email',
@@ -453,11 +513,51 @@ export class NexusControlCenterService {
             recipientKind: 'email',
             status: 'failed',
             provider: 'resend',
+            errorDetail: msg,
+          });
+          return { ok: false, status: 502, code: 'RESEND_NETWORK_ERROR', error: msg };
+        }
+      }
+
+      // Brevo SMTP REST fallback when RESEND_API_KEY is absent
+      const angleMatch = from.match(/^(.*)<([^>]+)>$/);
+      const sender = angleMatch
+        ? {
+            name: angleMatch[1].trim().replace(/^["']|["']$/g, '') || 'NEXUS AI GATEWAY',
+            email: angleMatch[2].trim(),
+          }
+        : { name: 'NEXUS AI GATEWAY', email: from.includes('@') ? from : 'onboarding@resend.dev' };
+      try {
+        const res = await this.fetchFn('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': brevoKey!,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            sender,
+            to: [{ email: target }],
+            subject: 'NEXUS Control Center — Test réel d’envoi e-mail',
+            textContent: `Test de connectivité e-mail déclenché depuis NEXUS Control Center (${new Date().toISOString()}).`,
+          }),
+        });
+        const raw = await res.json().catch(() => ({} as Record<string, unknown>));
+        if (!res.ok) {
+          const detail = `Échec Brevo HTTP ${res.status}`;
+          await safeLogVerificationDelivery(this.db, {
+            userId: ownerUserId,
+            codeType: 'owner_test_email',
+            channel: 'email',
+            recipient: target,
+            recipientKind: 'email',
+            status: 'failed',
+            provider: 'brevo',
             errorDetail: detail,
           });
-          return { ok: false, status: 502, code: 'RESEND_ERROR', error: detail };
+          return { ok: false, status: 502, code: 'BREVO_ERROR', error: detail };
         }
-        const messageId = typeof raw.id === 'string' ? raw.id : null;
+        const messageId = typeof raw.messageId === 'string' ? raw.messageId : null;
         await safeLogVerificationDelivery(this.db, {
           userId: ownerUserId,
           codeType: 'owner_test_email',
@@ -465,13 +565,13 @@ export class NexusControlCenterService {
           recipient: target,
           recipientKind: 'email',
           status: 'sent',
-          provider: 'resend',
+          provider: 'brevo',
           providerMessageId: messageId,
-          errorDetail: 'Envoi accepté par l’API Resend',
+          errorDetail: 'Envoi accepté par l’API Brevo',
         });
-        return { ok: true, status: 'sent', provider: 'resend', detail: 'E-mail de test envoyé via Resend.' };
+        return { ok: true, status: 'sent', provider: 'brevo', detail: 'E-mail de test envoyé via Brevo.' };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erreur réseau Resend';
+        const msg = err instanceof Error ? err.message : 'Erreur réseau Brevo';
         await safeLogVerificationDelivery(this.db, {
           userId: ownerUserId,
           codeType: 'owner_test_email',
@@ -479,10 +579,10 @@ export class NexusControlCenterService {
           recipient: target,
           recipientKind: 'email',
           status: 'failed',
-          provider: 'resend',
+          provider: 'brevo',
           errorDetail: msg,
         });
-        return { ok: false, status: 502, code: 'RESEND_NETWORK_ERROR', error: msg };
+        return { ok: false, status: 502, code: 'BREVO_NETWORK_ERROR', error: msg };
       }
     }
 
@@ -1211,7 +1311,9 @@ export class NexusControlCenterService {
       incidents = [];
     }
 
-    const emailConfigured = Boolean(this.smsEnv.RESEND_API_KEY?.trim());
+    const hasResend = Boolean(this.smsEnv.RESEND_API_KEY?.trim());
+    const hasBrevo = Boolean(this.smsEnv.BREVO_API_KEY?.trim());
+    const emailConfigured = hasResend || hasBrevo;
     const smsConfigured = Boolean(
       (this.smsEnv.TWILIO_ACCOUNT_SID?.trim() &&
         this.smsEnv.TWILIO_AUTH_TOKEN?.trim() &&
@@ -1271,11 +1373,11 @@ export class NexusControlCenterService {
       },
       {
         key: 'email_delivery',
-        label: 'Envoi E-mails (Resend)',
+        label: 'Envoi E-mails (Resend / Brevo)',
         status: !emailConfigured ? 'not_configured' : failedVerifCount > 5 ? 'degraded' : 'operational',
         detail: emailConfigured
-          ? `Resend API active (${failedVerifCount} échec(s) récent(s)).`
-          : 'RESEND_API_KEY non configuré : mode aperçu/non envoyé honnête.',
+          ? `${hasResend ? 'Resend' : 'Brevo'} API active (${failedVerifCount} échec(s) récent(s)).`
+          : 'RESEND_API_KEY / BREVO_API_KEY non configuré : mode aperçu honnête.',
         checkedAt: nowIso,
       },
       {

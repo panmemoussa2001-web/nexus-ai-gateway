@@ -9,6 +9,7 @@ import {
   verifyPassword,
   createNodeAuthService,
 } from './authStore.ts';
+import { createTransactionalEmailHooks, resolveEmailProvider } from './emailService.ts';
 import { apiRequest } from '../src/lib/apiClient.ts';
 
 function createTempAuthService(options?: { adminBootstrapSecret?: string }): {
@@ -417,6 +418,46 @@ test('apiRequest explains HTML fallback instead of vague unreachable server erro
     assert.equal(res.ok, false);
     assert.equal(res.code, 'NON_JSON_HTML_RESPONSE');
     assert.match(res.error ?? '', /HTML/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Brevo email provider sends transactional verification OTP via Brevo v3 SMTP API', async () => {
+  assert.equal(resolveEmailProvider({ brevoApiKey: 'xkeysib-test-key' }), 'brevo');
+  assert.equal(resolveEmailProvider({}), 'none');
+
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedHeaders: Record<string, string> = {};
+  let capturedBody = '';
+  globalThis.fetch = async (input, init) => {
+    capturedUrl = String(input);
+    capturedBody = String(init?.body ?? '');
+    const hdrs = new Headers(init?.headers);
+    hdrs.forEach((v, k) => {
+      capturedHeaders[k.toLowerCase()] = v;
+    });
+    return new Response(JSON.stringify({ messageId: '<msg-brevo-1>' }), { status: 201 });
+  };
+  try {
+    const hooks = createTransactionalEmailHooks({
+      brevoApiKey: 'xkeysib-test-key',
+      mailFrom: 'NEXUS Security <security@nexus.sn>',
+    });
+    assert.ok(hooks.sendVerificationEmail);
+    const res = await hooks.sendVerificationEmail({
+      to: 'client@entreprise.sn',
+      fullName: 'Fatou Ndiaye',
+      code: '482913',
+      expiresMinutes: 30,
+    });
+    assert.equal(res.delivered, true);
+    assert.equal(res.channel, 'brevo');
+    assert.equal(capturedUrl, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(capturedHeaders['api-key'], 'xkeysib-test-key');
+    assert.ok(capturedBody.includes('482913'));
+    assert.ok(capturedBody.includes('client@entreprise.sn'));
   } finally {
     globalThis.fetch = originalFetch;
   }

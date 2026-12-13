@@ -53,6 +53,8 @@ interface ApiKeyRow {
   id: string;
   organization_id: string | null;
   user_id: string;
+  agent_id?: string | null;
+  agent_name?: string | null;
   name: string;
   key_prefix: string;
   key_hash: string;
@@ -125,6 +127,8 @@ function mapApiKeyRow(r: ApiKeyRow): ApiKeyRecord {
     id: r.id,
     organizationId: r.organization_id,
     userId: r.user_id,
+    agentId: r.agent_id ?? null,
+    agentName: r.agent_name ?? null,
     name: r.name,
     keyPrefix: r.key_prefix,
     scopes,
@@ -542,10 +546,20 @@ export class NexusIntegrationAndApiService {
 
   // ==================== PUBLIC API V1 KEYS ====================
 
+  private async hasApiKeyAgentColumn(): Promise<boolean> {
+    try {
+      const cols = await this.db.all<{ name: string }>('PRAGMA table_info(api_keys)');
+      return cols.some((c) => c.name === 'agent_id');
+    } catch {
+      return false;
+    }
+  }
+
   async createApiKey(
     userId: string,
     input: {
       organizationId?: string | null;
+      agentId?: string | null;
       name: string;
       scopes?: ApiKeyScope[];
       rateLimitPerMin?: number;
@@ -575,6 +589,28 @@ export class NexusIntegrationAndApiService {
       };
     }
 
+    const cleanAgentId = input.agentId?.trim() || null;
+    if (cleanAgentId) {
+      const ownsSaasAgent = await this.db.get<{ id: string }>(
+        `SELECT id FROM agents WHERE id = ? AND user_id = ? AND status <> 'deleted'`,
+        [cleanAgentId, userId]
+      );
+      const ownsAiAgent = ownsSaasAgent
+        ? ownsSaasAgent
+        : await this.db.get<{ id: string }>(
+            `SELECT id FROM ai_agents WHERE id = ? AND user_id = ?`,
+            [cleanAgentId, userId]
+          );
+      if (!ownsAiAgent) {
+        return {
+          ok: false,
+          status: 404,
+          code: 'AGENT_NOT_FOUND',
+          error: 'Agent IA introuvable pour cette clé API.',
+        };
+      }
+    }
+
     const prefix = `nxk_live_${randomHex(4)}`;
     const secretPart = randomHex(24);
     const plaintextKey = `${prefix}_${secretPart}`;
@@ -587,34 +623,76 @@ export class NexusIntegrationAndApiService {
         ? new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString()
         : null;
 
-    await this.db.run(
-      `INSERT INTO api_keys (
-         id, organization_id, user_id, name, key_prefix, key_hash, scopes_json,
-         rate_limit_per_min, status, expires_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-      [
-        keyId,
-        input.organizationId ?? null,
-        userId,
-        name,
-        prefix,
-        keyHash,
-        JSON.stringify(scopes),
-        rateLimit,
-        expiresAt,
-        nowIso,
-      ]
-    );
+    const supportsAgentCol = await this.hasApiKeyAgentColumn();
+    if (supportsAgentCol) {
+      await this.db.run(
+        `INSERT INTO api_keys (
+           id, organization_id, user_id, agent_id, name, key_prefix, key_hash, scopes_json,
+           rate_limit_per_min, status, expires_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+        [
+          keyId,
+          input.organizationId ?? null,
+          userId,
+          cleanAgentId,
+          name,
+          prefix,
+          keyHash,
+          JSON.stringify(scopes),
+          rateLimit,
+          expiresAt,
+          nowIso,
+        ]
+      );
+    } else {
+      await this.db.run(
+        `INSERT INTO api_keys (
+           id, organization_id, user_id, name, key_prefix, key_hash, scopes_json,
+           rate_limit_per_min, status, expires_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+        [
+          keyId,
+          input.organizationId ?? null,
+          userId,
+          name,
+          prefix,
+          keyHash,
+          JSON.stringify(scopes),
+          rateLimit,
+          expiresAt,
+          nowIso,
+        ]
+      );
+    }
 
+    const keys = await this.listApiKeys(userId);
+    const created = keys.find((k) => k.id === keyId);
+    if (created) {
+      return { ok: true, apiKey: created, plaintextKey };
+    }
     const row = await this.db.get<ApiKeyRow>('SELECT * FROM api_keys WHERE id = ?', [keyId]);
     return { ok: true, apiKey: mapApiKeyRow(row!), plaintextKey };
   }
 
-  async listApiKeys(userId: string): Promise<ApiKeyRecord[]> {
-    const rows = await this.db.all<ApiKeyRow>(
-      `SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`,
-      [userId]
-    );
+  async listApiKeys(userId: string, agentIdFilter?: string | null): Promise<ApiKeyRecord[]> {
+    const supportsAgentCol = await this.hasApiKeyAgentColumn();
+    const rows = supportsAgentCol
+      ? await this.db.all<ApiKeyRow>(
+          `SELECT k.*,
+             COALESCE(
+               (SELECT a.name FROM agents a WHERE a.id = k.agent_id AND a.user_id = k.user_id LIMIT 1),
+               (SELECT aa.name FROM ai_agents aa WHERE aa.id = k.agent_id AND aa.user_id = k.user_id LIMIT 1)
+             ) AS agent_name
+           FROM api_keys k
+           WHERE k.user_id = ?
+             AND (? IS NULL OR k.agent_id = ?)
+           ORDER BY k.created_at DESC`,
+          [userId, agentIdFilter ?? null, agentIdFilter ?? null]
+        )
+      : await this.db.all<ApiKeyRow>(
+          `SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`,
+          [userId]
+        );
     return rows.map(mapApiKeyRow);
   }
 

@@ -100,8 +100,38 @@ export interface AuthActionResult {
   error?: string;
   code?: string;
   requiresEmailVerification?: boolean;
-  emailDelivery?: 'resend' | 'preview';
+  verificationChannel?: 'email' | 'sms';
+  verificationExpiresAt?: string;
+  delivered?: boolean;
+  deliveryDetail?: string;
+  emailDelivery?: 'resend' | 'brevo' | 'preview';
+  smsDelivery?: 'twilio' | 'webhook' | 'none';
   previewCode?: string;
+}
+
+export interface DashboardSummary {
+  agentsCount: number;
+  activeAgentsCount: number;
+  totalActions: number;
+  allowedActions: number;
+  blockedActions: number;
+  pendingApprovalsCount: number;
+  apiKeysCount: number;
+  organizationsCount: number;
+  auditEventsCount: number;
+  activePlanCode: PlanCode | null;
+  subscriptionStatus: string;
+  recentActions: Array<{
+    id: string;
+    requestId: string;
+    agentName: string;
+    requestedAction: string;
+    category: string;
+    decision: string;
+    riskLevel: string;
+    createdAt: string;
+  }>;
+  generatedAt: string;
 }
 
 interface NexusContextValue {
@@ -112,6 +142,8 @@ interface NexusContextValue {
   backendHealth: BackendHealthStatus | null;
   publicAppConfig: PublicAppConfig | null;
   adminStatus: AdminStatusInfo | null;
+  dashboardSummary: DashboardSummary | null;
+  refreshDashboardSummary: () => Promise<DashboardSummary | null>;
   refreshBackendHealth: () => Promise<BackendHealthStatus>;
   refreshPublicAppConfig: () => Promise<PublicAppConfig | null>;
   workspaceMode: WorkspaceMode;
@@ -120,10 +152,26 @@ interface NexusContextValue {
   activeOrganizationId: string | null;
   setActiveOrganizationId: (orgId: string | null) => void;
   refreshOrganizations: () => Promise<OrganizationRecord[]>;
+  pendingVerification: {
+    email: string;
+    phone: string;
+    channel: 'email' | 'sms';
+    expiresAt: string | null;
+  };
+  setPendingVerification: React.Dispatch<
+    React.SetStateAction<{
+      email: string;
+      phone: string;
+      channel: 'email' | 'sms';
+      expiresAt: string | null;
+    }>
+  >;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<AuthActionResult>;
   register: (input: {
     fullName: string;
     email: string;
+    phone?: string;
+    verificationChannel?: 'email' | 'sms';
     organization?: string;
     country?: string;
     sector?: string;
@@ -132,7 +180,7 @@ interface NexusContextValue {
     confirmPassword?: string;
   }) => Promise<AuthActionResult>;
   verifyEmail: (email: string, code: string) => Promise<AuthActionResult>;
-  resendVerification: (email: string) => Promise<AuthActionResult>;
+  resendVerification: (email: string, channel?: 'email' | 'sms') => Promise<AuthActionResult>;
   forgotPassword: (email: string) => Promise<AuthActionResult>;
   resetPassword: (input: {
     email: string;
@@ -277,6 +325,18 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [billingLoading, setBillingLoading] = useState(false);
   const [organizations, setOrganizations] = useState<OrganizationRecord[]>([]);
   const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(null);
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
+  const [pendingVerification, setPendingVerification] = useState<{
+    email: string;
+    phone: string;
+    channel: 'email' | 'sms';
+    expiresAt: string | null;
+  }>({
+    email: '',
+    phone: '',
+    channel: 'email',
+    expiresAt: null,
+  });
 
   const skipNextAccountSyncRef = useRef(false);
 
@@ -286,9 +346,11 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (params.get('autostart') === '1') {
         return 'dashboard';
       }
-      const pageParam = params.get('page') as PageId | null;
+      const pageParam = params.get('page');
       const validPages: PageId[] = [
         'landing',
+        'presentation',
+        'features',
         'dashboard',
         'subscriptions',
         'billing',
@@ -302,6 +364,10 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'documentation',
         'about',
         'account',
+        'register',
+        'login',
+        'verify-code',
+        'forgot-password',
         'organizations',
         'integrations',
         'api',
@@ -313,12 +379,14 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'owner-messaging',
         'owner-security',
       ];
-      if (pageParam && validPages.includes(pageParam)) {
-        return pageParam;
+      if (pageParam === 'pricing') return 'subscriptions';
+      if (pageParam && validPages.includes(pageParam as PageId)) {
+        return pageParam as PageId;
       }
-      const pathSlug = window.location.pathname.replace(/^\/+|\/+$/g, '') as PageId;
-      if (pathSlug && validPages.includes(pathSlug)) {
-        return pathSlug;
+      const pathSlug = window.location.pathname.replace(/^\/+|\/+$/g, '');
+      if (pathSlug === 'pricing') return 'subscriptions';
+      if (pathSlug && validPages.includes(pathSlug as PageId)) {
+        return pathSlug as PageId;
       }
     }
     return 'landing';
@@ -327,6 +395,18 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const activeWorkspace: PersistedWorkspace =
     workspaceMode === 'account' && user && accountState ? accountState : demoState;
   const activeLanguage = activeWorkspace.settings.language;
+
+  const refreshDashboardSummary = useCallback(async (): Promise<DashboardSummary | null> => {
+    const res = await apiRequest<{ summary?: DashboardSummary }>('/api/dashboard/summary', {
+      method: 'GET',
+      lang: activeLanguage,
+    });
+    if (res.ok && res.data?.summary) {
+      setDashboardSummary(res.data.summary);
+      return res.data.summary;
+    }
+    return null;
+  }, [activeLanguage]);
 
   const fetchAccountWorkspace = useCallback(async () => {
     const wsRes = await apiRequest<{ workspace?: PersistedWorkspace }>('/api/workspace', {
@@ -479,6 +559,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             fetchAccountWorkspace(),
             refreshBillingOverview(),
             refreshOrganizations(),
+            refreshDashboardSummary(),
           ]);
           if (active) setWorkspaceMode('account');
         }
@@ -489,7 +570,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       active = false;
     };
-  }, [fetchAccountWorkspace, refreshBillingOverview, refreshOrganizations]);
+  }, [fetchAccountWorkspace, refreshBillingOverview, refreshOrganizations, refreshDashboardSummary]);
 
   // Persist Demo Mode changes strictly to browser localStorage
   useEffect(() => {
@@ -610,6 +691,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       refreshBillingOverview(),
       refreshBackendHealth(),
       refreshOrganizations(),
+      refreshDashboardSummary(),
     ]);
     setWorkspaceMode('account');
     return { ok: true };
@@ -618,6 +700,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const register = async (input: {
     fullName: string;
     email: string;
+    phone?: string;
+    verificationChannel?: 'email' | 'sms';
     organization?: string;
     country?: string;
     sector?: string;
@@ -628,7 +712,12 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = await apiRequest<{
       user?: AuthUser;
       requiresEmailVerification?: boolean;
-      emailDelivery?: 'resend' | 'preview';
+      verificationChannel?: 'email' | 'sms';
+      verificationExpiresAt?: string;
+      delivered?: boolean;
+      deliveryDetail?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'preview';
+      smsDelivery?: 'twilio' | 'webhook' | 'none';
       verificationPreviewCode?: string;
     }>('/api/auth/register', {
       method: 'POST',
@@ -640,10 +729,23 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: res.error, code: res.code };
     }
 
+    const chosenChannel = res.data.verificationChannel ?? input.verificationChannel ?? 'email';
+    setPendingVerification({
+      email: input.email.trim(),
+      phone: (input.phone ?? '').trim(),
+      channel: chosenChannel,
+      expiresAt: res.data.verificationExpiresAt ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+
     return {
       ok: true,
       requiresEmailVerification: Boolean(res.data.requiresEmailVerification ?? true),
+      verificationChannel: chosenChannel,
+      verificationExpiresAt: res.data.verificationExpiresAt,
+      delivered: res.data.delivered,
+      deliveryDetail: res.data.deliveryDetail,
       emailDelivery: res.data.emailDelivery,
+      smsDelivery: res.data.smsDelivery,
       previewCode: res.data.verificationPreviewCode,
     };
   };
@@ -671,19 +773,28 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       refreshBillingOverview(),
       refreshBackendHealth(),
       refreshOrganizations(),
+      refreshDashboardSummary(),
     ]);
     setWorkspaceMode('account');
     return { ok: true };
   };
 
-  const resendVerification = async (email: string): Promise<AuthActionResult> => {
+  const resendVerification = async (
+    email: string,
+    channel?: 'email' | 'sms'
+  ): Promise<AuthActionResult> => {
     const res = await apiRequest<{
       ok?: boolean;
-      emailDelivery?: 'resend' | 'preview';
+      verificationChannel?: 'email' | 'sms';
+      verificationExpiresAt?: string;
+      delivered?: boolean;
+      deliveryDetail?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'preview';
+      smsDelivery?: 'twilio' | 'webhook' | 'none';
       verificationPreviewCode?: string;
     }>('/api/auth/resend-verification', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, ...(channel ? { channel } : {}) }),
       lang: activeLanguage,
     });
 
@@ -691,9 +802,23 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: res.error, code: res.code };
     }
 
+    const nextChannel = res.data?.verificationChannel ?? channel ?? 'email';
+    setPendingVerification((prev) => ({
+      ...prev,
+      email: email.trim() || prev.email,
+      channel: nextChannel,
+      expiresAt:
+        res.data?.verificationExpiresAt ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    }));
+
     return {
       ok: true,
+      verificationChannel: nextChannel,
+      verificationExpiresAt: res.data?.verificationExpiresAt,
+      delivered: res.data?.delivered,
+      deliveryDetail: res.data?.deliveryDetail,
       emailDelivery: res.data?.emailDelivery,
+      smsDelivery: res.data?.smsDelivery,
       previewCode: res.data?.verificationPreviewCode,
     };
   };
@@ -701,7 +826,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const forgotPassword = async (email: string): Promise<AuthActionResult> => {
     const res = await apiRequest<{
       ok?: boolean;
-      emailDelivery?: 'resend' | 'preview';
+      emailDelivery?: 'resend' | 'brevo' | 'preview';
       resetPreviewCode?: string;
     }>('/api/auth/forgot-password', {
       method: 'POST',
@@ -739,6 +864,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setInMemorySessionToken(null);
     setUser(null);
     setAccountState(null);
+    setDashboardSummary(null);
     setWorkspaceMode('demo');
     return { ok: true };
   };
@@ -769,6 +895,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setUser(null);
     setAccountState(null);
     setBillingOverview(null);
+    setDashboardSummary(null);
     setOrganizations([]);
     setActiveOrganizationId(null);
     setWorkspaceMode('demo');
@@ -1214,6 +1341,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         backendHealth,
         publicAppConfig,
         adminStatus,
+        dashboardSummary,
+        refreshDashboardSummary,
         refreshBackendHealth,
         refreshPublicAppConfig,
         workspaceMode,
@@ -1222,6 +1351,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeOrganizationId,
         setActiveOrganizationId,
         refreshOrganizations,
+        pendingVerification,
+        setPendingVerification,
         login,
         register,
         verifyEmail,

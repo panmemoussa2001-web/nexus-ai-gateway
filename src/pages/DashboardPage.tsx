@@ -1,10 +1,18 @@
-import React, { useMemo } from 'react';
-import { ArrowRight, Info, UserCheck } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, Info, RefreshCw, UserCheck } from 'lucide-react';
 import { DailyActivityChart, DecisionDistributionChart } from '../components/Charts';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { computeDailyActivity, computeDashboardMetrics } from '../engine/analytics';
 import { formatFcfa } from '../../shared/billing';
 import { useNexus } from '../state/NexusContext';
+import type { DecisionType } from '../types/nexus';
+
+function normalizeDecision(raw: string): DecisionType {
+  const upper = String(raw || '').toUpperCase();
+  if (upper === 'ALLOW') return 'ALLOW';
+  if (upper === 'BLOCK') return 'BLOCK';
+  return 'HUMAN APPROVAL REQUIRED';
+}
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -16,37 +24,158 @@ export const DashboardPage: React.FC = () => {
     workspaceMode,
     switchMode,
     billingOverview,
+    dashboardSummary,
+    refreshDashboardSummary,
+    settings,
     navigate,
     t,
   } = useNexus();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const isAccount = workspaceMode === 'account' && Boolean(user);
 
   const metrics = useMemo(
     () => computeDashboardMetrics(auditLogs, approvals, agents),
     [auditLogs, approvals, agents]
   );
 
-  const dailyActivity = useMemo(() => computeDailyActivity(auditLogs, 7), [auditLogs]);
+  const displayMetrics = useMemo(() => {
+    if (!isAccount || !dashboardSummary) {
+      return metrics;
+    }
+    const useServerActions = dashboardSummary.totalActions > 0 && metrics.totalRequests === 0;
+    return {
+      totalRequests: useServerActions
+        ? dashboardSummary.totalActions
+        : Math.max(metrics.totalRequests, dashboardSummary.totalActions),
+      approvedActions: useServerActions
+        ? dashboardSummary.allowedActions
+        : Math.max(metrics.approvedActions, dashboardSummary.allowedActions),
+      blockedActions: useServerActions
+        ? dashboardSummary.blockedActions
+        : Math.max(metrics.blockedActions, dashboardSummary.blockedActions),
+      pendingApprovals: Math.max(metrics.pendingApprovals, dashboardSummary.pendingApprovalsCount),
+      registeredAgents: Math.max(metrics.registeredAgents, dashboardSummary.agentsCount),
+    };
+  }, [isAccount, dashboardSummary, metrics]);
+
+  const dailyActivity = useMemo(() => {
+    if (auditLogs.length > 0) {
+      return computeDailyActivity(auditLogs, 7);
+    }
+    if (isAccount && dashboardSummary && dashboardSummary.recentActions.length > 0) {
+      const syntheticLogs = dashboardSummary.recentActions.map((act) => ({
+        id: act.id,
+        requestId: act.requestId,
+        agentId: act.agentName,
+        agentName: act.agentName,
+        requestedAction: act.requestedAction,
+        category: 'unclassified' as const,
+        amount: 0,
+        decision: normalizeDecision(act.decision),
+        triggeredRule: 'RULE_4' as const,
+        ruleLabel: act.riskLevel,
+        explanationEn: act.requestedAction,
+        explanationFr: act.requestedAction,
+        timestamp: act.createdAt,
+        eventType: 'simulation' as const,
+      }));
+      return computeDailyActivity(syntheticLogs, 7);
+    }
+    return [];
+  }, [auditLogs, isAccount, dashboardSummary]);
 
   const simulationCounts = useMemo(() => {
     const sims = auditLogs.filter((l) => l.eventType === 'simulation');
-    return {
+    const localCounts = {
       allow: sims.filter((l) => l.decision === 'ALLOW').length,
       block: sims.filter((l) => l.decision === 'BLOCK').length,
       approval: sims.filter((l) => l.decision === 'HUMAN APPROVAL REQUIRED').length,
     };
-  }, [auditLogs]);
+    if (
+      isAccount &&
+      dashboardSummary &&
+      dashboardSummary.totalActions > 0 &&
+      localCounts.allow + localCounts.block + localCounts.approval === 0
+    ) {
+      return {
+        allow: dashboardSummary.allowedActions,
+        block: dashboardSummary.blockedActions,
+        approval: dashboardSummary.pendingApprovalsCount,
+      };
+    }
+    return localCounts;
+  }, [auditLogs, isAccount, dashboardSummary]);
 
-  const recentLogs = auditLogs.slice(0, 6);
+  const recentRows = useMemo(() => {
+    const localRows = auditLogs.map((log) => ({
+      id: log.id,
+      requestId: log.requestId,
+      agentName: log.agentName,
+      requestedAction: log.requestedAction,
+      decision: log.decision,
+      timestamp: log.timestamp,
+    }));
+
+    if (!isAccount || !dashboardSummary?.recentActions.length) {
+      return localRows.slice(0, 6);
+    }
+
+    const seen = new Set(localRows.map((r) => r.requestId));
+    const merged = [...localRows];
+    for (const srv of dashboardSummary.recentActions) {
+      if (!seen.has(srv.requestId)) {
+        seen.add(srv.requestId);
+        merged.push({
+          id: srv.id,
+          requestId: srv.requestId,
+          agentName: srv.agentName,
+          requestedAction: srv.requestedAction,
+          decision: normalizeDecision(srv.decision),
+          timestamp: srv.createdAt,
+        });
+      }
+    }
+    return merged
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, 6);
+  }, [auditLogs, isAccount, dashboardSummary]);
 
   const kpiCards = [
-    { label: t.dashboard.kpiTotal, value: metrics.totalRequests, accent: 'text-slate-900 dark:text-white' },
-    { label: t.dashboard.kpiApproved, value: metrics.approvedActions, accent: 'text-emerald-600 dark:text-emerald-400' },
-    { label: t.dashboard.kpiBlocked, value: metrics.blockedActions, accent: 'text-rose-600 dark:text-rose-400' },
-    { label: t.dashboard.kpiPending, value: metrics.pendingApprovals, accent: 'text-amber-600 dark:text-amber-400' },
-    { label: t.dashboard.kpiAgents, value: metrics.registeredAgents, accent: 'text-blue-600 dark:text-blue-400' },
+    {
+      label: t.dashboard.kpiTotal,
+      value: displayMetrics.totalRequests,
+      accent: 'text-slate-900 dark:text-white',
+    },
+    {
+      label: t.dashboard.kpiApproved,
+      value: displayMetrics.approvedActions,
+      accent: 'text-emerald-600 dark:text-emerald-400',
+    },
+    {
+      label: t.dashboard.kpiBlocked,
+      value: displayMetrics.blockedActions,
+      accent: 'text-rose-600 dark:text-rose-400',
+    },
+    {
+      label: t.dashboard.kpiPending,
+      value: displayMetrics.pendingApprovals,
+      accent: 'text-amber-600 dark:text-amber-400',
+    },
+    {
+      label: t.dashboard.kpiAgents,
+      value: displayMetrics.registeredAgents,
+      accent: 'text-blue-600 dark:text-blue-400',
+    },
   ];
 
-  const isAccount = workspaceMode === 'account' && Boolean(user);
+  const handleRefreshSummary = async () => {
+    setRefreshing(true);
+    await refreshDashboardSummary();
+    setRefreshing(false);
+  };
+
+  const isFr = settings.language === 'fr';
 
   return (
     <div className="space-y-6">
@@ -71,6 +200,21 @@ export const DashboardPage: React.FC = () => {
             <span>{isAccount ? t.dashboard.accountNotice : t.dashboard.sampleNotice}</span>
           </div>
 
+          {isAccount && (
+            <button
+              type="button"
+              onClick={handleRefreshSummary}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isFr ? 'Actualiser' : 'Refresh'}</span>
+            </button>
+          )}
+
           {user ? (
             <button
               type="button"
@@ -82,7 +226,7 @@ export const DashboardPage: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={() => navigate('account')}
+              onClick={() => navigate('login')}
               className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
             >
               {t.common.signIn}
@@ -109,6 +253,68 @@ export const DashboardPage: React.FC = () => {
           </div>
         ))}
       </section>
+
+      {/* Account Mode Live Infrastructure Counters */}
+      {isAccount && dashboardSummary && (
+        <section
+          aria-label="Live Account Infrastructure"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+        >
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-4 py-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isFr ? 'Clés API actives' : 'Active API Keys'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
+                {dashboardSummary.apiKeysCount}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('api')}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {t.nav.api}
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-4 py-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isFr ? 'Organisations' : 'Organizations'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                {dashboardSummary.organizationsCount}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('organizations')}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {t.nav.organizations}
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-4 py-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isFr ? 'Événements d’audit serveur' : 'Server Audit Events'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-slate-900 dark:text-white tabular-nums">
+                {dashboardSummary.auditEventsCount}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('audit')}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {t.nav.audit}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Account Mode SaaS Subscription Strip */}
       {isAccount && billingOverview && (
@@ -162,7 +368,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* Clean Workspace Empty State Banner when newly started */}
-      {metrics.totalRequests === 0 && metrics.registeredAgents === 0 && (
+      {displayMetrics.totalRequests === 0 && displayMetrics.registeredAgents === 0 && (
         <section className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -281,13 +487,13 @@ export const DashboardPage: React.FC = () => {
             {t.dashboard.recentActivityTitle}
           </h3>
           <div className="flex items-center gap-4">
-            {metrics.pendingApprovals > 0 && (
+            {displayMetrics.pendingApprovals > 0 && (
               <button
                 type="button"
                 onClick={() => navigate('approvals')}
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline whitespace-nowrap"
               >
-                <span>{t.dashboard.reviewPending} ({metrics.pendingApprovals})</span>
+                <span>{t.dashboard.reviewPending} ({displayMetrics.pendingApprovals})</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
@@ -302,7 +508,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {recentLogs.length === 0 ? (
+        {recentRows.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             {t.common.noResults}
           </div>
@@ -319,7 +525,7 @@ export const DashboardPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {recentLogs.map((log) => (
+                {recentRows.map((log) => (
                   <tr
                     key={log.id}
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"

@@ -14,13 +14,15 @@ const ALL_SCOPES: Array<{ id: ApiKeyScope; fr: string; en: string }> = [
 ];
 
 export const ApiPlatformPage: React.FC = () => {
-  const { user, workspaceMode, activeOrganizationId, settings, navigate } = useNexus();
+  const { user, workspaceMode, activeOrganizationId, billingOverview, agents, settings, navigate } = useNexus();
   const isFr = settings.language === 'fr';
 
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [name, setName] = useState('');
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [filterAgentId, setFilterAgentId] = useState('ALL');
   const [selectedScopes, setSelectedScopes] = useState<ApiKeyScope[]>([
     'agents:read',
     'actions:execute',
@@ -32,9 +34,18 @@ export const ApiPlatformPage: React.FC = () => {
   const [plaintextKey, setPlaintextKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const availableAgents =
+    billingOverview?.agents && billingOverview.agents.length > 0
+      ? billingOverview.agents.map((a) => ({ id: a.id, name: a.name }))
+      : agents.map((a) => ({ id: a.id, name: a.name }));
+
   const loadKeys = useCallback(async () => {
     setLoading(true);
-    const res = await apiRequest<{ apiKeys?: ApiKeyRecord[] }>('/api/api-keys', {
+    const query =
+      filterAgentId && filterAgentId !== 'ALL'
+        ? `/api/api-keys?agentId=${encodeURIComponent(filterAgentId)}`
+        : '/api/api-keys';
+    const res = await apiRequest<{ apiKeys?: ApiKeyRecord[] }>(query, {
       method: 'GET',
       lang: settings.language,
     });
@@ -42,7 +53,7 @@ export const ApiPlatformPage: React.FC = () => {
     if (res.ok && res.data?.apiKeys) {
       setApiKeys(res.data.apiKeys);
     }
-  }, [settings.language]);
+  }, [settings.language, filterAgentId]);
 
   useEffect(() => {
     if (user && workspaceMode === 'account') {
@@ -64,6 +75,7 @@ export const ApiPlatformPage: React.FC = () => {
       method: 'POST',
       body: JSON.stringify({
         organizationId: activeOrganizationId,
+        agentId: selectedAgentId || null,
         name,
         scopes: selectedScopes,
         rateLimitPerMin: Number(rateLimit) || 120,
@@ -197,10 +209,14 @@ export const ApiPlatformPage: React.FC = () => {
             </h2>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              <label
+                htmlFor="apikey-name"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
                 {isFr ? 'Nom de l’application / agent' : 'Application / Key Name'}
               </label>
               <input
+                id="apikey-name"
                 type="text"
                 required
                 value={name}
@@ -208,6 +224,30 @@ export const ApiPlatformPage: React.FC = () => {
                 placeholder="ex. Backend Trésorerie Production"
                 className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="apikey-agent-bind"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                {isFr ? 'Lier à un agent IA (optionnel)' : 'Link to AI Agent (optional)'}
+              </label>
+              <select
+                id="apikey-agent-bind"
+                value={selectedAgentId}
+                onChange={(e) => setSelectedAgentId(e.target.value)}
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
+              >
+                <option value="">
+                  {isFr ? 'Clé générale (tous les agents de l’espace)' : 'Workspace-wide key (all agents)'}
+                </option>
+                {availableAgents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.id})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-1.5">
@@ -266,11 +306,27 @@ export const ApiPlatformPage: React.FC = () => {
           </form>
 
           <section className="lg:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 space-y-4">
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <KeyRound className="h-4 w-4 text-blue-500" aria-hidden="true" />
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                {isFr ? `Clés actives et révoquées (${apiKeys.length})` : `Issued API Keys (${apiKeys.length})`}
-              </h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  {isFr ? `Clés actives et révoquées (${apiKeys.length})` : `Issued API Keys (${apiKeys.length})`}
+                </h2>
+              </div>
+
+              <select
+                aria-label={isFr ? 'Filtrer par agent' : 'Filter by agent'}
+                value={filterAgentId}
+                onChange={(e) => setFilterAgentId(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+              >
+                <option value="ALL">{isFr ? 'Tous les agents' : 'All agents'}</option>
+                {availableAgents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {apiKeys.length === 0 ? (
@@ -303,6 +359,7 @@ export const ApiPlatformPage: React.FC = () => {
                     </div>
                     <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       Scopes: {k.scopes.join(', ')} · {k.rateLimitPerMin}/min
+                      {(k.agentName || k.agentId) ? ` · Agent: ${k.agentName || k.agentId}` : ''}
                       {k.lastUsedAt ? ` · Used: ${k.lastUsedAt.slice(0, 16).replace('T', ' ')}` : ''}
                     </div>
                     {k.status === 'active' && (

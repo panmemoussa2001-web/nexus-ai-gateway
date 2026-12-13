@@ -5,11 +5,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNodeAuthService, parseCookies, readPaymentEnvFromProcess } from './server/authStore.ts';
-import { createTransactionalEmailHooks } from './server/emailService.ts';
+import { createTransactionalEmailHooks, resolveEmailProvider } from './server/emailService.ts';
 import { NexusClientAccountService } from './shared/clientAccountService.ts';
 import { NexusOwnerSecurityService, type SmsEnvConfig } from './shared/ownerSecurityService.ts';
 import { getMultiProviderReadiness } from './shared/paymentProviders.ts';
 import { handlePlatformApiRoute } from './shared/platformRouter.ts';
+import { createTransactionalSmsHooks, resolveClientSmsProvider } from './shared/smsService.ts';
 import { getWaveReadiness } from './shared/waveService.ts';
 import type {
   AgentCategory,
@@ -61,15 +62,33 @@ const SESSION_SECRET =
     : crypto.randomBytes(32).toString('hex');
 
 const dbPath = process.env.DATABASE_PATH?.trim() || path.join(__dirname, 'data', 'nexus-gateway.db');
-const hasResendKey = Boolean(process.env.RESEND_API_KEY?.trim());
+const emailProviderKind = resolveEmailProvider({
+  resendApiKey: process.env.RESEND_API_KEY,
+  brevoApiKey: process.env.BREVO_API_KEY,
+});
+const hasEmailProvider = emailProviderKind !== 'none';
+const smsReadiness = resolveClientSmsProvider({
+  TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID,
+  TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,
+  TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
+  SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
+});
 const allowPreviewCodes =
-  process.env.ALLOW_DEV_MAIL_PREVIEW === 'true' || (!IS_PROD && !hasResendKey);
+  process.env.ALLOW_DEV_MAIL_PREVIEW === 'true' || (!IS_PROD && !hasEmailProvider);
 
 const paymentEnv = readPaymentEnvFromProcess();
 
 const emailHooks = createTransactionalEmailHooks({
   resendApiKey: process.env.RESEND_API_KEY,
+  brevoApiKey: process.env.BREVO_API_KEY,
   mailFrom: process.env.MAIL_FROM,
+});
+
+const smsHooks = createTransactionalSmsHooks({
+  TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID,
+  TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,
+  TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
+  SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
 });
 
 const { service, saasService, adapter } = createNodeAuthService({
@@ -78,6 +97,7 @@ const { service, saasService, adapter } = createNodeAuthService({
   adminBootstrapSecret: process.env.ADMIN_BOOTSTRAP_SECRET,
   allowPreviewCodes,
   emailHooks,
+  smsHooks,
   saasOptions: {
     waveEnv: paymentEnv,
     paymentEnv,
@@ -95,6 +115,7 @@ const smsEnv: SmsEnvConfig = {
   TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
   SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
+  BREVO_API_KEY: process.env.BREVO_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
   ALLOW_DEV_MAIL_PREVIEW: allowPreviewCodes ? 'true' : 'false',
 };
@@ -309,7 +330,10 @@ async function startServer() {
       enterpriseSchemaReady: true,
       enterpriseTablesVerified: 29,
       enterpriseTablesTotal: 29,
-      emailProvider: hasResendKey ? 'resend' : 'preview',
+      emailProvider: emailProviderKind === 'none' ? 'preview' : emailProviderKind,
+      emailConfigured: hasEmailProvider,
+      smsProvider: smsReadiness.provider,
+      smsConfigured: smsReadiness.configured,
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -323,6 +347,8 @@ async function startServer() {
       {
         fullName: String(body.fullName ?? ''),
         email: String(body.email ?? ''),
+        phone: typeof body.phone === 'string' ? body.phone : '',
+        verificationChannel: body.verificationChannel === 'sms' ? 'sms' : 'email',
         organization: String(body.organization ?? ''),
         password: String(body.password ?? ''),
         confirmPassword:
@@ -341,6 +367,7 @@ async function startServer() {
     await clientAccountService.safeUpsertRegistrationProfile(result.user.id, {
       country: typeof body.country === 'string' ? body.country : '',
       sector: typeof body.sector === 'string' ? body.sector : '',
+      phone: typeof body.phone === 'string' ? body.phone : '',
       termsAccepted: Boolean(body.termsAccepted ?? true),
     });
 
@@ -358,7 +385,12 @@ async function startServer() {
     res.status(201).json({
       user: result.user,
       requiresEmailVerification: true,
+      verificationChannel: result.verificationChannel,
+      verificationExpiresAt: result.verificationExpiresAt,
+      delivered: result.delivered,
+      deliveryDetail: result.deliveryDetail,
       emailDelivery: result.emailDelivery,
+      ...(result.smsDelivery ? { smsDelivery: result.smsDelivery } : {}),
       ...(result.verificationPreviewCode
         ? { verificationPreviewCode: result.verificationPreviewCode }
         : {}),
@@ -395,6 +427,7 @@ async function startServer() {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await service.resendVerificationCode(String(body.email ?? ''), {
       ipHint: extractIpHint(req),
+      channel: body.channel === 'sms' ? 'sms' : body.channel === 'email' ? 'email' : undefined,
     });
 
     if (!result.ok) {
@@ -404,7 +437,12 @@ async function startServer() {
 
     res.json({
       ok: true,
+      channel: result.channel,
+      verificationExpiresAt: result.verificationExpiresAt,
+      delivered: result.delivered,
+      deliveryDetail: result.deliveryDetail,
       emailDelivery: result.emailDelivery,
+      ...(result.smsDelivery ? { smsDelivery: result.smsDelivery } : {}),
       ...(result.verificationPreviewCode
         ? { verificationPreviewCode: result.verificationPreviewCode }
         : {}),

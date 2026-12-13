@@ -11,6 +11,7 @@ import {
 import { safeLogVerificationDelivery } from '../shared/controlCenterService.ts';
 import { NexusSaasService, type SaasServiceOptions } from '../shared/saasService.ts';
 import type { PaymentEnvConfig } from '../shared/paymentProviders.ts';
+import type { ClientSmsHooks } from '../shared/smsService.ts';
 import { NodeSqliteAdapter } from './sqliteStore.ts';
 
 export {
@@ -48,6 +49,7 @@ export function createNodeAuthService(options: {
   adminBootstrapSecret?: string;
   allowPreviewCodes?: boolean;
   emailHooks?: AuthEmailHooks;
+  smsHooks?: ClientSmsHooks;
   onCodeDelivery?: (event: CodeDeliveryEvent) => Promise<void>;
   saasOptions?: SaasServiceOptions;
 }): { service: NexusAuthService; saasService: NexusSaasService; adapter: NodeSqliteAdapter } {
@@ -57,18 +59,36 @@ export function createNodeAuthService(options: {
     adminBootstrapSecret: options.adminBootstrapSecret,
     allowPreviewCodes: options.allowPreviewCodes,
     emailHooks: options.emailHooks,
+    smsHooks: options.smsHooks,
     onCodeDelivery:
       options.onCodeDelivery ??
       (async (evt) => {
+        const isSms = evt.codeType === 'registration_sms' || evt.codeType === 'resend_sms';
+        const channel = isSms
+          ? evt.delivered
+            ? 'sms'
+            : evt.channel === 'preview'
+              ? 'preview'
+              : 'sms'
+          : evt.delivered
+            ? 'email'
+            : evt.channel === 'preview'
+              ? 'preview'
+              : 'email';
         await safeLogVerificationDelivery(adapter, {
           userId: evt.userId ?? null,
           codeType: evt.codeType,
-          channel: evt.delivered ? 'email' : evt.channel === 'preview' ? 'preview' : 'email',
-          recipient: evt.recipientEmail,
-          recipientKind: 'email',
-          status: evt.delivered ? 'sent' : evt.detail?.includes('non configur') ? 'provider_not_configured' : 'preview_only',
-          provider: evt.delivered ? 'resend' : 'none',
-          errorDetail: evt.detail ?? (evt.delivered ? 'E-mail accepté par Resend' : 'Mode aperçu sans fournisseur e-mail'),
+          channel,
+          recipient: isSms ? evt.recipientPhone || evt.recipientEmail : evt.recipientEmail,
+          recipientKind: isSms ? 'phone' : 'email',
+          status: evt.delivered
+            ? 'sent'
+            : evt.detail?.includes('non configur')
+              ? 'provider_not_configured'
+              : 'preview_only',
+          provider: evt.channel === 'preview' ? 'none' : evt.channel,
+          errorDetail:
+            evt.detail ?? (evt.delivered ? 'Code transmis au fournisseur' : 'Mode aperçu développement'),
         });
       }),
   });

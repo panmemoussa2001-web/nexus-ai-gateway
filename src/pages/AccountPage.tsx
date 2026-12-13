@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Database,
   FileText,
   KeyRound,
@@ -12,10 +13,12 @@ import {
   LogOut,
   MailCheck,
   Pencil,
+  Phone,
   RefreshCw,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -38,10 +41,17 @@ import { formatFcfa } from '../../shared/billing';
 import { formatPaymentMethodLabel, formatProviderLabel } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
 
-type AuthView = 'login' | 'register' | 'verify' | 'forgot';
+export type AuthView = 'login' | 'register' | 'verify' | 'forgot';
 type AdminTabId = 'clients' | 'payments' | 'invoices' | 'plans' | 'logs';
 
-export const AccountPage: React.FC = () => {
+function formatCountdown(secondsLeft: number): string {
+  const clamped = Math.max(0, Math.floor(secondsLeft));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialAuthView }) => {
   const {
     user,
     backendHealth,
@@ -49,6 +59,8 @@ export const AccountPage: React.FC = () => {
     refreshBackendHealth,
     workspaceMode,
     switchMode,
+    pendingVerification,
+    setPendingVerification,
     login,
     register,
     verifyEmail,
@@ -79,9 +91,13 @@ export const AccountPage: React.FC = () => {
   } = useNexus();
   const language = settings.language;
 
-  const [view, setView] = useState<AuthView>('login');
+  const [view, setView] = useState<AuthView>(initialAuthView ?? 'login');
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => pendingVerification.email || '');
+  const [phone, setPhone] = useState(() => pendingVerification.phone || '');
+  const [verificationChannel, setVerificationChannel] = useState<'email' | 'sms'>(
+    () => pendingVerification.channel || 'email'
+  );
   const [organization, setOrganization] = useState('');
   const [country, setCountry] = useState('Sénégal');
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -90,6 +106,10 @@ export const AccountPage: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [verificationCode, setVerificationCode] = useState('');
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(() => {
+    if (!pendingVerification.expiresAt) return 0;
+    return Math.max(0, Math.floor((Date.parse(pendingVerification.expiresAt) - Date.now()) / 1000));
+  });
   const [resetRequested, setResetRequested] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -179,6 +199,26 @@ export const AccountPage: React.FC = () => {
   }, [user, listAdminUsers, listAdminAuditLogs, getAdminSaasOverview]);
 
   useEffect(() => {
+    if (!user && initialAuthView) {
+      setView(initialAuthView);
+    }
+  }, [initialAuthView, user]);
+
+  useEffect(() => {
+    if (view !== 'verify' || !pendingVerification.expiresAt) {
+      setCountdownSeconds(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const diff = Math.floor((Date.parse(pendingVerification.expiresAt!) - Date.now()) / 1000);
+      setCountdownSeconds(Math.max(0, diff));
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [view, pendingVerification.expiresAt]);
+
+  useEffect(() => {
     if (user) {
       setView('login');
       setEditFullName(user.fullName);
@@ -220,6 +260,10 @@ export const AccountPage: React.FC = () => {
 
     if (!res.ok) {
       if (res.code === 'EMAIL_NOT_VERIFIED') {
+        setPendingVerification((prev) => ({
+          ...prev,
+          email: email.trim(),
+        }));
         setView('verify');
         setErrorMsg(res.error ?? null);
         return;
@@ -240,6 +284,14 @@ export const AccountPage: React.FC = () => {
     }
     if (!email.includes('@') || !email.includes('.')) {
       setErrorMsg(t.account.errEmail);
+      return;
+    }
+    if (verificationChannel === 'sms' && phone.replace(/[^\d+]/g, '').length < 8) {
+      setErrorMsg(
+        language === 'fr'
+          ? 'Veuillez saisir un numéro de téléphone valide (indicatif international recommandé, ex. +221 77 000 00 00) pour la vérification par SMS.'
+          : 'Please enter a valid phone number (international format recommended, e.g. +221 77 000 00 00) for SMS verification.'
+      );
       return;
     }
     if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
@@ -263,6 +315,8 @@ export const AccountPage: React.FC = () => {
     const res = await register({
       fullName,
       email,
+      phone: phone.trim() || undefined,
+      verificationChannel,
       organization,
       country,
       termsAccepted,
@@ -278,7 +332,19 @@ export const AccountPage: React.FC = () => {
     setConfirmPassword('');
     setVerificationCode('');
     setPreviewCodeHint(res.previewCode ?? null);
-    setSuccessMsg(res.emailDelivery === 'resend' ? t.account.emailSentNotice : null);
+    if (res.delivered) {
+      setSuccessMsg(
+        res.verificationChannel === 'sms'
+          ? language === 'fr'
+            ? 'Un code de vérification à 6 chiffres vient d’être envoyé par SMS.'
+            : 'A 6-digit verification code was sent by SMS.'
+          : t.account.emailSentNotice
+      );
+    } else if (res.deliveryDetail) {
+      setSuccessMsg(res.deliveryDetail);
+    } else {
+      setSuccessMsg(null);
+    }
     setView('verify');
   };
 
@@ -305,21 +371,31 @@ export const AccountPage: React.FC = () => {
     setPreviewCodeHint(null);
   };
 
-  const handleResendCode = async () => {
+  const handleResendCode = async (overrideChannel?: 'email' | 'sms') => {
     clearBanners();
     if (!email.includes('@') || !email.includes('.')) {
       setErrorMsg(t.account.errEmail);
       return;
     }
+    const targetChannel = overrideChannel ?? verificationChannel;
     setSubmitting(true);
-    const res = await resendVerification(email);
+    const res = await resendVerification(email, targetChannel);
     setSubmitting(false);
     if (!res.ok) {
       setErrorMsg(res.error ?? 'Impossible de renvoyer le code.');
       return;
     }
+    if (res.verificationChannel) {
+      setVerificationChannel(res.verificationChannel);
+    }
     setPreviewCodeHint(res.previewCode ?? null);
-    setSuccessMsg(t.account.emailSentNotice);
+    setSuccessMsg(
+      targetChannel === 'sms'
+        ? language === 'fr'
+          ? 'Nouveau code de vérification généré et transmis par SMS.'
+          : 'New verification code sent via SMS.'
+        : t.account.emailSentNotice
+    );
   };
 
   const handleRequestResetSubmit = async (e: React.FormEvent) => {
@@ -556,6 +632,13 @@ export const AccountPage: React.FC = () => {
                     ? 'Base D1 opérationnelle (cloudflare-d1)'
                     : 'D1 Database Operational (cloudflare-d1)'
                   : `${t.account.backendOnline} (${backendHealth.database})`}
+                <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  {' · '}
+                  {language === 'fr' ? 'E-mail' : 'Email'}:{' '}
+                  {backendHealth.emailConfigured ? backendHealth.emailProvider : language === 'fr' ? 'non configuré' : 'unconfigured'}
+                  {' · SMS: '}
+                  {backendHealth.smsConfigured ? backendHealth.smsProvider : language === 'fr' ? 'non configuré' : 'unconfigured'}
+                </span>
               </span>
             ) : (
               <span className="text-rose-600 dark:text-rose-400 font-medium">
@@ -767,6 +850,73 @@ export const AccountPage: React.FC = () => {
                   />
                 </div>
 
+                <div>
+                  <label
+                    htmlFor="reg-phone"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {language === 'fr'
+                      ? 'Numéro de téléphone (format international recommandé)'
+                      : 'Phone Number (international format recommended)'}
+                  </label>
+                  <div className="relative">
+                    <Phone
+                      className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="reg-phone"
+                      type="tel"
+                      autoComplete="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+221 77 000 00 00"
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {language === 'fr'
+                      ? 'Canal de vérification du compte'
+                      : 'Account verification channel'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setVerificationChannel('email')}
+                      className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
+                        verificationChannel === 'email'
+                          ? 'border-blue-600 bg-blue-600/15 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <MailCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{language === 'fr' ? 'Par E-mail' : 'Via Email'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVerificationChannel('sms')}
+                      className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
+                        verificationChannel === 'sms'
+                          ? 'border-violet-600 bg-violet-600/15 text-violet-700 dark:text-violet-300'
+                          : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{language === 'fr' ? 'Par SMS' : 'Via SMS'}</span>
+                    </button>
+                  </div>
+                  {verificationChannel === 'sms' && backendHealth && !backendHealth.smsConfigured && (
+                    <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                      {language === 'fr'
+                        ? 'Fournisseur SMS (Twilio ou SMS_WEBHOOK_URL) non configuré sur ce serveur. Choisissez E-mail ou configurez les secrets SMS avant de soumettre.'
+                        : 'SMS provider (Twilio or SMS_WEBHOOK_URL) is not configured on this server. Select Email or configure SMS secrets first.'}
+                    </p>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label
@@ -907,14 +1057,42 @@ export const AccountPage: React.FC = () => {
 
             {view === 'verify' && (
               <form onSubmit={handleVerifyEmailSubmit} noValidate className="space-y-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                    <MailCheck className="h-4 w-4 text-blue-500" aria-hidden="true" />
-                    <span>{t.account.verificationTitle}</span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                      {verificationChannel === 'sms' ? (
+                        <Smartphone className="h-4 w-4 text-violet-500" aria-hidden="true" />
+                      ) : (
+                        <MailCheck className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                      )}
+                      <span>
+                        {verificationChannel === 'sms'
+                          ? language === 'fr'
+                            ? 'Vérification par code SMS'
+                            : 'SMS Code Verification'
+                          : t.account.verificationTitle}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {verificationChannel === 'sms' && phone
+                        ? language === 'fr'
+                          ? `Saisissez le code à 6 chiffres envoyé au ${phone}.`
+                          : `Enter the 6-digit code sent to ${phone}.`
+                        : t.account.verificationSubtitle}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {t.account.verificationSubtitle}
-                  </p>
+                  {pendingVerification.expiresAt && (
+                    <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200 shrink-0">
+                      <Clock className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+                      <span>
+                        {countdownSeconds > 0
+                          ? `${language === 'fr' ? 'Expire dans' : 'Expires in'} ${formatCountdown(countdownSeconds)}`
+                          : language === 'fr'
+                            ? 'Code expiré'
+                            : 'Code expired'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -956,7 +1134,7 @@ export const AccountPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors whitespace-nowrap"
                   >
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{t.account.verifyEmailBtn}</span>
@@ -964,11 +1142,21 @@ export const AccountPage: React.FC = () => {
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={handleResendCode}
-                    className="rounded-md border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    onClick={() => void handleResendCode('email')}
+                    className="rounded-md border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
-                    {t.account.resendCodeBtn}
+                    {language === 'fr' ? 'Renvoyer par e-mail' : 'Resend by Email'}
                   </button>
+                  {(phone.trim() || verificationChannel === 'sms') && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleResendCode('sms')}
+                      className="rounded-md border border-violet-500/40 px-3.5 py-2.5 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/10 whitespace-nowrap"
+                    >
+                      {language === 'fr' ? 'Renvoyer par SMS' : 'Resend by SMS'}
+                    </button>
+                  )}
                 </div>
               </form>
             )}

@@ -10,12 +10,14 @@ import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BillingPage } from './pages/BillingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentationPage } from './pages/DocumentationPage';
+import { FeaturesPage } from './pages/FeaturesPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LandingPage } from './pages/LandingPage';
 import { MessagingClientPage } from './pages/MessagingClientPage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
 import { OwnerSpacePage } from './pages/OwnerSpacePage';
 import { PoliciesPage } from './pages/PoliciesPage';
+import { PresentationPage } from './pages/PresentationPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SimulatorPage } from './pages/SimulatorPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
@@ -27,6 +29,10 @@ const ActivePageRouter: React.FC = () => {
   switch (currentPage) {
     case 'landing':
       return <LandingPage />;
+    case 'presentation':
+      return <PresentationPage />;
+    case 'features':
+      return <FeaturesPage />;
     case 'dashboard':
       return <DashboardPage />;
     case 'subscriptions':
@@ -66,6 +72,14 @@ const ActivePageRouter: React.FC = () => {
       return <DocumentationPage />;
     case 'about':
       return <AboutPage />;
+    case 'register':
+      return <AccountPage initialAuthView="register" />;
+    case 'login':
+      return <AccountPage initialAuthView="login" />;
+    case 'verify-code':
+      return <AccountPage initialAuthView="verify" />;
+    case 'forgot-password':
+      return <AccountPage initialAuthView="forgot" />;
     case 'account':
       return <AccountPage />;
     default:

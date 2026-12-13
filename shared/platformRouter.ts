@@ -57,6 +57,7 @@ export async function handlePlatformApiRoute(
 
   const isPlatformPrefix =
     pathname === '/api/app-config' ||
+    pathname === '/api/dashboard/summary' ||
     pathname.startsWith('/api/account') ||
     pathname.startsWith('/api/orgs') ||
     pathname.startsWith('/api/governance') ||
@@ -300,18 +301,29 @@ export async function handlePlatformApiRoute(
       return json({ agents });
     }
 
-    if (pathname === '/api/v1/actions' && method === 'POST') {
+    if ((pathname === '/api/v1/actions' || pathname === '/api/v1/authorize') && method === 'POST') {
       const auth = await integrationService.authenticateApiKey(rawApiKey, 'actions:execute');
       if (!auth.ok) return json({ error: auth.error, code: auth.code }, auth.status);
       const body = await readJson();
+      const requestedAgentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+      if (auth.key.agentId && requestedAgentId && requestedAgentId !== auth.key.agentId) {
+        return json(
+          {
+            error: 'Cette clé API est liée à un autre agent IA.',
+            code: 'AGENT_KEY_MISMATCH',
+          },
+          403
+        );
+      }
+      const effectiveAgentId = requestedAgentId || auth.key.agentId || '';
       const res = await governanceService.submitGatewayAction(
         auth.userId,
         auth.userId,
         `apikey:${auth.key.keyPrefix}`,
         {
           organizationId: auth.organizationId,
-          agentId: String(body.agentId ?? ''),
-          requestedAction: String(body.requestedAction ?? ''),
+          agentId: effectiveAgentId,
+          requestedAction: String(body.requestedAction ?? body.action ?? ''),
           category: String(body.category ?? 'unclassified') as ActionCategory,
           amount: Number(body.amount ?? 0),
           currency: typeof body.currency === 'string' ? body.currency : 'XOF',
@@ -321,7 +333,13 @@ export async function handlePlatformApiRoute(
         }
       );
       if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
-      return json(res, res.approvalRequest ? 202 : 200);
+      return json(
+        {
+          ...res,
+          decision: res.action.decision,
+        },
+        res.approvalRequest ? 202 : 200
+      );
     }
 
     if (pathname === '/api/v1/approvals' && method === 'GET') {
@@ -413,6 +431,90 @@ export async function handlePlatformApiRoute(
   const authCheck = await requireSession();
   if (!authCheck.ok) return authCheck.response;
   const { user } = authCheck.session;
+
+  // --- Live User-Isolated Dashboard Summary ---
+  if (pathname === '/api/dashboard/summary' && method === 'GET') {
+    const [
+      saasAgents,
+      workspace,
+      govActions,
+      govApprovals,
+      auditEvents,
+      apiKeys,
+      organizations,
+      billingOverview,
+    ] = await Promise.all([
+      ctx.saasService.listClientAgents(user.id).catch(() => []),
+      ctx.authService.getWorkspace(user.id).catch(() => null),
+      governanceService.listGatewayActions(user.id).catch(() => []),
+      governanceService.listGovernanceApprovals(user.id).catch(() => []),
+      governanceService.listAuditEvents(user.id).catch(() => []),
+      integrationService.listApiKeys(user.id).catch(() => []),
+      orgService.listUserOrganizations(user.id).catch(() => []),
+      ctx.saasService.getBillingOverview(user.id, ctx.requestOrigin).catch(() => null),
+    ]);
+
+    const wsAgents = workspace?.agents ?? [];
+    const wsLogs = workspace?.auditLogs ?? [];
+    const wsApprovals = workspace?.approvals ?? [];
+
+    const totalActions = govActions.length + wsLogs.length;
+    const allowedActions =
+      govActions.filter((a) => a.decision === 'ALLOW').length +
+      wsLogs.filter((l) => l.decision === 'ALLOW').length;
+    const blockedActions =
+      govActions.filter((a) => a.decision === 'BLOCK').length +
+      wsLogs.filter((l) => l.decision === 'BLOCK').length;
+    const pendingApprovalsCount =
+      govApprovals.filter((a) => a.status === 'pending').length +
+      wsApprovals.filter((a) => a.status === 'pending').length;
+
+    const activeSaasAgents = saasAgents.filter((a) => a.status === 'active').length;
+    const activeWsAgents = wsAgents.filter((a) => a.status === 'enabled').length;
+
+    const recentActions = [
+      ...govActions.slice(0, 8).map((a) => ({
+        id: a.id,
+        requestId: a.requestId,
+        agentName: a.agentName,
+        requestedAction: a.requestedAction,
+        category: a.category,
+        decision: a.decision,
+        riskLevel: a.riskLevel,
+        createdAt: a.createdAt,
+      })),
+      ...wsLogs.slice(0, 8).map((l) => ({
+        id: l.id,
+        requestId: l.requestId,
+        agentName: l.agentName,
+        requestedAction: l.requestedAction,
+        category: l.category,
+        decision: l.decision,
+        riskLevel: l.decision === 'BLOCK' ? ('high' as const) : ('low' as const),
+        createdAt: l.timestamp,
+      })),
+    ]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 10);
+
+    return json({
+      summary: {
+        agentsCount: saasAgents.length > 0 ? saasAgents.length : wsAgents.length,
+        activeAgentsCount: saasAgents.length > 0 ? activeSaasAgents : activeWsAgents,
+        totalActions,
+        allowedActions,
+        blockedActions,
+        pendingApprovalsCount,
+        apiKeysCount: apiKeys.filter((k) => k.status === 'active').length,
+        organizationsCount: organizations.length,
+        auditEventsCount: auditEvents.length + wsLogs.length,
+        activePlanCode: billingOverview?.subscription?.planCode ?? null,
+        subscriptionStatus: billingOverview?.subscription?.status ?? 'none',
+        recentActions,
+        generatedAt: new Date().toISOString(),
+      },
+    });
+  }
 
   // --- Organizations & Teams ---
   if (pathname === '/api/orgs' && method === 'GET') {
@@ -654,7 +756,8 @@ export async function handlePlatformApiRoute(
   }
 
   if (pathname === '/api/api-keys' && method === 'GET') {
-    const apiKeys = await integrationService.listApiKeys(user.id);
+    const agentId = url.searchParams.get('agentId');
+    const apiKeys = await integrationService.listApiKeys(user.id, agentId);
     return json({ apiKeys });
   }
 
@@ -662,6 +765,7 @@ export async function handlePlatformApiRoute(
     const body = await readJson();
     const res = await integrationService.createApiKey(user.id, {
       organizationId: typeof body.organizationId === 'string' ? body.organizationId : null,
+      agentId: typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : null,
       name: String(body.name ?? ''),
       scopes: Array.isArray(body.scopes) ? (body.scopes as ApiKeyScope[]) : undefined,
       rateLimitPerMin: body.rateLimitPerMin !== undefined ? Number(body.rateLimitPerMin) : undefined,

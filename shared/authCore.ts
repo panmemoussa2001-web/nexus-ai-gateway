@@ -14,6 +14,7 @@ import type {
   UserRole,
   UserStatus,
 } from '../src/types/nexus';
+import { isValidPhoneNumber, normalizePhoneNumber, type ClientSmsHooks } from './smsService';
 
 export interface SqlDatabase {
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
@@ -32,7 +33,7 @@ export interface UserWorkspaceData {
 
 export interface MailDeliveryResult {
   delivered: boolean;
-  channel: 'resend' | 'preview';
+  channel: 'resend' | 'brevo' | 'preview';
   detail?: string;
 }
 
@@ -53,10 +54,16 @@ export interface AuthEmailHooks {
 
 export interface CodeDeliveryEvent {
   userId?: string;
-  codeType: 'registration_email' | 'resend_email' | 'password_reset_email';
+  codeType:
+    | 'registration_email'
+    | 'registration_sms'
+    | 'resend_email'
+    | 'resend_sms'
+    | 'password_reset_email';
   recipientEmail: string;
+  recipientPhone?: string;
   delivered: boolean;
-  channel: 'resend' | 'preview';
+  channel: 'resend' | 'brevo' | 'twilio' | 'webhook' | 'preview';
   detail?: string;
 }
 
@@ -65,6 +72,7 @@ export interface AuthServiceOptions {
   adminBootstrapSecret?: string;
   allowPreviewCodes?: boolean;
   emailHooks?: AuthEmailHooks;
+  smsHooks?: ClientSmsHooks;
   onCodeDelivery?: (event: CodeDeliveryEvent) => Promise<void>;
 }
 
@@ -80,6 +88,9 @@ interface UserRow {
   email_verified: number;
   email_verification_hash: string | null;
   email_verification_expires_at: string | null;
+  phone?: string;
+  verification_channel?: 'email' | 'sms';
+  phone_verified?: number;
   password_reset_hash: string | null;
   password_reset_expires_at: string | null;
   created_at: string;
@@ -105,6 +116,9 @@ interface SessionJoinRow {
   permissions_json?: string;
   status: UserStatus;
   email_verified: number;
+  phone?: string;
+  verification_channel?: 'email' | 'sms';
+  phone_verified?: number;
   u_created_at: string;
   last_login_at: string | null;
 }
@@ -371,6 +385,9 @@ function toPublicUser(row: {
   permissions_json?: string;
   status: UserStatus;
   email_verified: number;
+  phone?: string;
+  verification_channel?: 'email' | 'sms';
+  phone_verified?: number;
   created_at?: string;
   u_created_at?: string;
   last_login_at?: string | null;
@@ -380,6 +397,12 @@ function toPublicUser(row: {
     fullName: row.full_name,
     email: row.email,
     organization: row.organization,
+    phone: row.phone || undefined,
+    phoneVerified: row.phone_verified !== undefined ? Boolean(row.phone_verified) : undefined,
+    verificationChannel:
+      row.verification_channel === 'sms' || row.verification_channel === 'email'
+        ? row.verification_channel
+        : undefined,
     role: row.role,
     permissions:
       row.role === 'admin'
@@ -419,6 +442,24 @@ export class NexusAuthService {
   constructor(db: SqlDatabase, options: AuthServiceOptions) {
     this.db = db;
     this.options = options;
+  }
+
+  private async getUserExtendedColumnSupport(): Promise<{
+    hasPhone: boolean;
+    hasVerificationChannel: boolean;
+    hasPhoneVerified: boolean;
+  }> {
+    try {
+      const rows = await this.db.all<{ name?: string }>('PRAGMA table_info(users)');
+      const cols = new Set(rows.map((r) => r.name).filter((n): n is string => Boolean(n)));
+      return {
+        hasPhone: cols.has('phone'),
+        hasVerificationChannel: cols.has('verification_channel'),
+        hasPhoneVerified: cols.has('phone_verified'),
+      };
+    } catch {
+      return { hasPhone: false, hasVerificationChannel: false, hasPhoneVerified: false };
+    }
   }
 
   private async checkRateLimit(
@@ -516,6 +557,8 @@ export class NexusAuthService {
     input: {
       fullName: string;
       email: string;
+      phone?: string;
+      verificationChannel?: 'email' | 'sms';
       organization?: string;
       password: string;
       confirmPassword?: string;
@@ -526,13 +569,22 @@ export class NexusAuthService {
     | {
         ok: true;
         user: AuthUser;
-        emailDelivery: 'resend' | 'preview';
+        verificationChannel: 'email' | 'sms';
+        verificationExpiresAt: string;
+        delivered: boolean;
+        deliveryDetail?: string;
+        emailDelivery: 'resend' | 'brevo' | 'preview';
+        smsDelivery?: 'twilio' | 'webhook' | 'none';
         verificationPreviewCode?: string;
       }
     | ServiceError
   > {
     const fullName = input.fullName.trim();
     const email = input.email.trim().toLowerCase();
+    const rawPhone = (input.phone ?? '').trim();
+    const phone = rawPhone ? normalizePhoneNumber(rawPhone) : '';
+    const verificationChannel: 'email' | 'sms' =
+      input.verificationChannel === 'sms' ? 'sms' : 'email';
     const organization = (input.organization ?? '').trim().slice(0, 120);
     const password = input.password;
 
@@ -571,6 +623,25 @@ export class NexusAuthService {
       };
     }
 
+    if ((verificationChannel === 'sms' || phone.length > 0) && !isValidPhoneNumber(phone)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_PHONE',
+        error: 'Veuillez saisir un numéro de téléphone international valide (ex. +221770000000).',
+      };
+    }
+
+    if (verificationChannel === 'sms' && !this.options.smsHooks?.isConfigured()) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'SMS_PROVIDER_NOT_CONFIGURED',
+        error:
+          'Aucun fournisseur SMS réel (Twilio ou Webhook SMS HTTPS) n’est configuré sur ce serveur. Choisissez la vérification par e-mail ou configurez Twilio.',
+      };
+    }
+
     if (input.confirmPassword !== undefined && input.confirmPassword !== password) {
       return {
         ok: false,
@@ -604,27 +675,53 @@ export class NexusAuthService {
     const codeHash = await sha256Hex(`${email}:${code}`);
     const expiresAt = new Date(Date.now() + VERIFY_CODE_TTL_MINUTES * 60_000).toISOString();
     const defaultPermsJson = JSON.stringify(DEFAULT_CLIENT_PERMISSIONS);
+    const extCols = await this.getUserExtendedColumnSupport();
 
     // Strictly hardcode role='client' — never read role from untrusted registration input
-    await this.db.run(
-      `INSERT INTO users (
-        id, full_name, email, organization, password_hash, role, permissions_json, status,
-        email_verified, email_verification_hash, email_verification_expires_at,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'client', ?, 'active', 0, ?, ?, ?, ?)`,
-      [
-        userId,
-        fullName,
-        email,
-        organization,
-        passwordHash,
-        defaultPermsJson,
-        codeHash,
-        expiresAt,
-        nowIso,
-        nowIso,
-      ]
-    );
+    if (extCols.hasPhone && extCols.hasVerificationChannel && extCols.hasPhoneVerified) {
+      await this.db.run(
+        `INSERT INTO users (
+          id, full_name, email, organization, password_hash, role, permissions_json, status,
+          email_verified, email_verification_hash, email_verification_expires_at,
+          phone, verification_channel, phone_verified,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'client', ?, 'active', 0, ?, ?, ?, ?, 0, ?, ?)`,
+        [
+          userId,
+          fullName,
+          email,
+          organization,
+          passwordHash,
+          defaultPermsJson,
+          codeHash,
+          expiresAt,
+          phone,
+          verificationChannel,
+          nowIso,
+          nowIso,
+        ]
+      );
+    } else {
+      await this.db.run(
+        `INSERT INTO users (
+          id, full_name, email, organization, password_hash, role, permissions_json, status,
+          email_verified, email_verification_hash, email_verification_expires_at,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'client', ?, 'active', 0, ?, ?, ?, ?)`,
+        [
+          userId,
+          fullName,
+          email,
+          organization,
+          passwordHash,
+          defaultPermsJson,
+          codeHash,
+          expiresAt,
+          nowIso,
+          nowIso,
+        ]
+      );
+    }
 
     const emptyWs = createEmptyPersonalWorkspace();
     await this.db.run(
@@ -643,23 +740,70 @@ export class NexusAuthService {
     await this.syncNormalizedGovernanceTables(userId, emptyWs);
 
     let delivery: MailDeliveryResult = { delivered: false, channel: 'preview' };
-    if (this.options.emailHooks?.sendVerificationEmail) {
-      delivery = await this.options.emailHooks.sendVerificationEmail({
-        to: email,
-        fullName,
-        code,
-        expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-      });
-    }
-    if (this.options.onCodeDelivery) {
-      await this.options.onCodeDelivery({
-        userId,
-        codeType: 'registration_email',
-        recipientEmail: email,
-        delivered: delivery.delivered,
-        channel: delivery.channel,
-        detail: delivery.detail,
-      });
+    let smsDeliveryProvider: 'twilio' | 'webhook' | 'none' | undefined;
+    let deliveryDetail: string | undefined;
+
+    if (verificationChannel === 'sms') {
+      if (this.options.smsHooks?.isConfigured()) {
+        const smsRes = await this.options.smsHooks.sendVerificationSms({
+          to: phone,
+          fullName,
+          code,
+          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+        });
+        smsDeliveryProvider = smsRes.provider;
+        deliveryDetail = smsRes.detail;
+        delivery = {
+          delivered: smsRes.delivered,
+          channel: 'preview',
+          detail: smsRes.detail,
+        };
+        if (this.options.onCodeDelivery) {
+          await this.options.onCodeDelivery({
+            userId,
+            codeType: 'registration_sms',
+            recipientEmail: email,
+            recipientPhone: phone,
+            delivered: smsRes.delivered,
+            channel: smsRes.provider === 'none' ? 'preview' : smsRes.provider,
+            detail: smsRes.detail,
+          });
+        }
+      } else {
+        smsDeliveryProvider = 'none';
+        deliveryDetail = 'Fournisseur SMS non configuré — code généré en mode aperçu développement.';
+        if (this.options.onCodeDelivery) {
+          await this.options.onCodeDelivery({
+            userId,
+            codeType: 'registration_sms',
+            recipientEmail: email,
+            recipientPhone: phone,
+            delivered: false,
+            channel: 'preview',
+            detail: deliveryDetail,
+          });
+        }
+      }
+    } else {
+      if (this.options.emailHooks?.sendVerificationEmail) {
+        delivery = await this.options.emailHooks.sendVerificationEmail({
+          to: email,
+          fullName,
+          code,
+          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+        });
+        deliveryDetail = delivery.detail;
+      }
+      if (this.options.onCodeDelivery) {
+        await this.options.onCodeDelivery({
+          userId,
+          codeType: 'registration_email',
+          recipientEmail: email,
+          delivered: delivery.delivered,
+          channel: delivery.channel,
+          detail: delivery.detail,
+        });
+      }
     }
 
     const createdRow = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
@@ -674,9 +818,18 @@ export class NexusAuthService {
 
     return {
       ok: true,
-      user: toPublicUser(createdRow),
+      user: toPublicUser({
+        ...createdRow,
+        phone: createdRow.phone ?? phone,
+        verification_channel: createdRow.verification_channel ?? verificationChannel,
+      }),
+      verificationChannel,
+      verificationExpiresAt: expiresAt,
+      delivered: delivery.delivered,
+      deliveryDetail,
       emailDelivery: delivery.channel,
-      ...(delivery.channel === 'preview' && this.options.allowPreviewCodes
+      ...(smsDeliveryProvider ? { smsDelivery: smsDeliveryProvider } : {}),
+      ...(!delivery.delivered && this.options.allowPreviewCodes
         ? { verificationPreviewCode: code }
         : {}),
     };
@@ -759,13 +912,24 @@ export class NexusAuthService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.db.run(
-      `UPDATE users
-       SET email_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
-           updated_at = ?, last_login_at = ?
-       WHERE id = ?`,
-      [nowIso, nowIso, user.id]
-    );
+    const extCols = await this.getUserExtendedColumnSupport();
+    if (extCols.hasPhoneVerified && user.verification_channel === 'sms') {
+      await this.db.run(
+        `UPDATE users
+         SET email_verified = 1, phone_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
+             updated_at = ?, last_login_at = ?
+         WHERE id = ?`,
+        [nowIso, nowIso, user.id]
+      );
+    } else {
+      await this.db.run(
+        `UPDATE users
+         SET email_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
+             updated_at = ?, last_login_at = ?
+         WHERE id = ?`,
+        [nowIso, nowIso, user.id]
+      );
+    }
     await this.clearRateLimit(`verify:${email}:${meta.ipHint || 'unknown'}`);
 
     const session = await this.createSessionForUser(user.id, meta);
@@ -780,9 +944,18 @@ export class NexusAuthService {
 
   async resendVerificationCode(
     emailInput: string,
-    meta: { ipHint?: string } = {}
+    meta: { ipHint?: string; channel?: 'email' | 'sms' } = {}
   ): Promise<
-    | { ok: true; emailDelivery: 'resend' | 'preview'; verificationPreviewCode?: string }
+    | {
+        ok: true;
+        channel: 'email' | 'sms';
+        verificationExpiresAt: string;
+        delivered: boolean;
+        deliveryDetail?: string;
+        emailDelivery: 'resend' | 'brevo' | 'preview';
+        smsDelivery?: 'twilio' | 'webhook' | 'none';
+        verificationPreviewCode?: string;
+      }
     | ServiceError
   > {
     const email = emailInput.trim().toLowerCase();
@@ -803,44 +976,135 @@ export class NexusAuthService {
     );
     if (rateErr) return rateErr;
 
+    const expiresAt = new Date(Date.now() + VERIFY_CODE_TTL_MINUTES * 60_000).toISOString();
     const user = await this.db.get<UserRow>('SELECT * FROM users WHERE email = ?', [email]);
     if (!user || user.email_verified || user.status === 'suspended') {
-      return { ok: true, emailDelivery: 'resend' };
+      return {
+        ok: true,
+        channel: meta.channel === 'sms' ? 'sms' : 'email',
+        verificationExpiresAt: expiresAt,
+        delivered: false,
+        emailDelivery: 'resend',
+      };
+    }
+
+    const targetChannel: 'email' | 'sms' =
+      meta.channel === 'sms' || meta.channel === 'email'
+        ? meta.channel
+        : user.verification_channel === 'sms'
+          ? 'sms'
+          : 'email';
+
+    if (targetChannel === 'sms') {
+      const targetPhone = (user.phone ?? '').trim();
+      if (!targetPhone || !isValidPhoneNumber(targetPhone)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'PHONE_REQUIRED',
+          error: 'Aucun numéro de téléphone valide n’est associé à ce compte pour l’envoi par SMS.',
+        };
+      }
+      if (!this.options.smsHooks?.isConfigured()) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'SMS_PROVIDER_NOT_CONFIGURED',
+          error:
+            'Aucun fournisseur SMS réel (Twilio ou Webhook SMS HTTPS) n’est configuré sur ce serveur.',
+        };
+      }
     }
 
     const code = generateVerificationCode();
     const codeHash = await sha256Hex(`${email}:${code}`);
-    const expiresAt = new Date(Date.now() + VERIFY_CODE_TTL_MINUTES * 60_000).toISOString();
+    const extCols = await this.getUserExtendedColumnSupport();
 
-    await this.db.run(
-      'UPDATE users SET email_verification_hash = ?, email_verification_expires_at = ?, updated_at = ? WHERE id = ?',
-      [codeHash, expiresAt, new Date().toISOString(), user.id]
-    );
+    if (extCols.hasVerificationChannel) {
+      await this.db.run(
+        'UPDATE users SET email_verification_hash = ?, email_verification_expires_at = ?, verification_channel = ?, updated_at = ? WHERE id = ?',
+        [codeHash, expiresAt, targetChannel, new Date().toISOString(), user.id]
+      );
+    } else {
+      await this.db.run(
+        'UPDATE users SET email_verification_hash = ?, email_verification_expires_at = ?, updated_at = ? WHERE id = ?',
+        [codeHash, expiresAt, new Date().toISOString(), user.id]
+      );
+    }
 
     let delivery: MailDeliveryResult = { delivered: false, channel: 'preview' };
-    if (this.options.emailHooks?.sendVerificationEmail) {
-      delivery = await this.options.emailHooks.sendVerificationEmail({
-        to: email,
-        fullName: user.full_name,
-        code,
-        expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-      });
-    }
-    if (this.options.onCodeDelivery) {
-      await this.options.onCodeDelivery({
-        userId: user.id,
-        codeType: 'resend_email',
-        recipientEmail: email,
-        delivered: delivery.delivered,
-        channel: delivery.channel,
-        detail: delivery.detail,
-      });
+    let smsDeliveryProvider: 'twilio' | 'webhook' | 'none' | undefined;
+    let deliveryDetail: string | undefined;
+
+    if (targetChannel === 'sms') {
+      const phone = user.phone!.trim();
+      if (this.options.smsHooks?.isConfigured()) {
+        const smsRes = await this.options.smsHooks.sendVerificationSms({
+          to: phone,
+          fullName: user.full_name,
+          code,
+          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+        });
+        smsDeliveryProvider = smsRes.provider;
+        deliveryDetail = smsRes.detail;
+        delivery = { delivered: smsRes.delivered, channel: 'preview', detail: smsRes.detail };
+        if (this.options.onCodeDelivery) {
+          await this.options.onCodeDelivery({
+            userId: user.id,
+            codeType: 'resend_sms',
+            recipientEmail: email,
+            recipientPhone: phone,
+            delivered: smsRes.delivered,
+            channel: smsRes.provider === 'none' ? 'preview' : smsRes.provider,
+            detail: smsRes.detail,
+          });
+        }
+      } else {
+        smsDeliveryProvider = 'none';
+        deliveryDetail = 'Fournisseur SMS non configuré — code généré en mode aperçu développement.';
+        if (this.options.onCodeDelivery) {
+          await this.options.onCodeDelivery({
+            userId: user.id,
+            codeType: 'resend_sms',
+            recipientEmail: email,
+            recipientPhone: phone,
+            delivered: false,
+            channel: 'preview',
+            detail: deliveryDetail,
+          });
+        }
+      }
+    } else {
+      if (this.options.emailHooks?.sendVerificationEmail) {
+        delivery = await this.options.emailHooks.sendVerificationEmail({
+          to: email,
+          fullName: user.full_name,
+          code,
+          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+        });
+        deliveryDetail = delivery.detail;
+      }
+      if (this.options.onCodeDelivery) {
+        await this.options.onCodeDelivery({
+          userId: user.id,
+          codeType: 'resend_email',
+          recipientEmail: email,
+          delivered: delivery.delivered,
+          channel: delivery.channel,
+          detail: delivery.detail,
+        });
+      }
     }
 
     return {
       ok: true,
+      channel: targetChannel,
+      verificationExpiresAt: expiresAt,
+      delivered: delivery.delivered,
+      deliveryDetail,
       emailDelivery: delivery.channel,
-      ...(delivery.channel === 'preview' && this.options.allowPreviewCodes
+      ...(smsDeliveryProvider ? { smsDelivery: smsDeliveryProvider } : {}),
+      ...(!delivery.delivered && this.options.allowPreviewCodes
         ? { verificationPreviewCode: code }
         : {}),
     };
@@ -1047,7 +1311,7 @@ export class NexusAuthService {
   async requestPasswordReset(
     emailInput: string,
     meta: { ipHint?: string } = {}
-  ): Promise<{ ok: true; emailDelivery: 'resend' | 'preview'; resetPreviewCode?: string } | ServiceError> {
+  ): Promise<{ ok: true; emailDelivery: 'resend' | 'brevo' | 'preview'; resetPreviewCode?: string } | ServiceError> {
     const email = emailInput.trim().toLowerCase();
     if (!isValidEmail(email)) {
       return {

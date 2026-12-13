@@ -5,8 +5,9 @@ import { NexusOwnerSecurityService, type SmsEnvConfig } from './ownerSecuritySer
 import { getMultiProviderReadiness, type PaymentEnvConfig } from './paymentProviders';
 import { handlePlatformApiRoute } from './platformRouter';
 import { NexusSaasService } from './saasService';
+import { createTransactionalSmsHooks, resolveClientSmsProvider } from './smsService';
 import { getWaveReadiness } from './waveService';
-import { createTransactionalEmailHooks } from '../server/emailService';
+import { createTransactionalEmailHooks, resolveEmailProvider } from '../server/emailService';
 import type {
   AgentCategory,
   AgentRulesConfig,
@@ -34,6 +35,7 @@ export interface EdgeEnv {
   SESSION_SECRET?: string;
   ADMIN_BOOTSTRAP_SECRET?: string;
   RESEND_API_KEY?: string;
+  BREVO_API_KEY?: string;
   MAIL_FROM?: string;
   ALLOWED_ORIGINS?: string;
   APP_URL?: string;
@@ -212,27 +214,67 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     }
   }
 
-  const hasResend = Boolean(env.RESEND_API_KEY?.trim());
+  const emailProviderKind = resolveEmailProvider({
+    resendApiKey: env.RESEND_API_KEY,
+    brevoApiKey: env.BREVO_API_KEY,
+  });
+  const emailConfigured = emailProviderKind !== 'none';
+  const smsReadiness = resolveClientSmsProvider({
+    TWILIO_ACCOUNT_SID: env.TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN,
+    TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
+    SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
+  });
+
   const sqlAdapter = createD1Adapter(env.DB);
   const emailHooks = createTransactionalEmailHooks({
     resendApiKey: env.RESEND_API_KEY,
+    brevoApiKey: env.BREVO_API_KEY,
     mailFrom: env.MAIL_FROM,
+  });
+  const smsHooks = createTransactionalSmsHooks({
+    TWILIO_ACCOUNT_SID: env.TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN,
+    TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
+    SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
   });
   const service = new NexusAuthService(sqlAdapter, {
     sessionSecret,
     adminBootstrapSecret: env.ADMIN_BOOTSTRAP_SECRET,
     allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
     emailHooks,
+    smsHooks,
     onCodeDelivery: async (evt) => {
+      const isSms = evt.codeType === 'registration_sms' || evt.codeType === 'resend_sms';
       await safeLogVerificationDelivery(sqlAdapter, {
         userId: evt.userId ?? null,
         codeType: evt.codeType,
-        channel: evt.delivered ? 'email' : evt.channel === 'preview' ? 'preview' : 'email',
-        recipient: evt.recipientEmail,
-        recipientKind: 'email',
-        status: evt.delivered ? 'sent' : hasResend ? 'failed' : 'provider_not_configured',
-        provider: hasResend ? 'resend' : 'none',
-        errorDetail: evt.detail ?? (evt.delivered ? 'E-mail accepté par Resend' : 'RESEND_API_KEY absent côté Worker'),
+        channel: isSms
+          ? evt.delivered
+            ? 'sms'
+            : evt.channel === 'preview'
+              ? 'preview'
+              : 'sms'
+          : evt.delivered
+            ? 'email'
+            : evt.channel === 'preview'
+              ? 'preview'
+              : 'email',
+        recipient: isSms ? evt.recipientPhone || evt.recipientEmail : evt.recipientEmail,
+        recipientKind: isSms ? 'phone' : 'email',
+        status: evt.delivered
+          ? 'sent'
+          : (isSms ? smsReadiness.configured : emailConfigured)
+            ? 'failed'
+            : 'provider_not_configured',
+        provider: evt.channel === 'preview' ? 'none' : evt.channel,
+        errorDetail:
+          evt.detail ??
+          (evt.delivered
+            ? 'Code transmis via fournisseur réel'
+            : isSms
+              ? 'Fournisseur SMS absent côté Worker'
+              : 'RESEND_API_KEY / BREVO_API_KEY absent côté Worker'),
       });
     },
   });
@@ -262,6 +304,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
     SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
     RESEND_API_KEY: env.RESEND_API_KEY,
+    BREVO_API_KEY: env.BREVO_API_KEY,
     MAIL_FROM: env.MAIL_FROM,
     ALLOW_DEV_MAIL_PREVIEW: env.ALLOW_DEV_MAIL_PREVIEW,
   };
@@ -425,6 +468,22 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
 
     const missingOptionalTables = extendedTables.filter((tableName) => !existingSet.has(tableName));
     const missingOptionalColumns: string[] = [];
+    if (existingSet.has('users')) {
+      const userColRows = await sqlAdapter.all<{ name: string }>('PRAGMA table_info(users)');
+      const userCols = new Set(userColRows.map((col) => col.name));
+      for (const col of ['phone', 'verification_channel', 'phone_verified']) {
+        if (!userCols.has(col)) {
+          missingOptionalColumns.push(`users.${col}`);
+        }
+      }
+    }
+    if (existingSet.has('api_keys')) {
+      const apiKeyColRows = await sqlAdapter.all<{ name: string }>('PRAGMA table_info(api_keys)');
+      const apiKeyCols = new Set(apiKeyColRows.map((col) => col.name));
+      if (!apiKeyCols.has('agent_id')) {
+        missingOptionalColumns.push('api_keys.agent_id');
+      }
+    }
     if (existingSet.has('payments')) {
       const paymentColRows = await sqlAdapter.all<{ name: string }>('PRAGMA table_info(payments)');
       const paymentCols = new Set(paymentColRows.map((col) => col.name));
@@ -499,7 +558,10 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       enterpriseTablesVerified,
       enterpriseTablesTotal: enterpriseTables.length,
       missingEnterpriseTables,
-      emailProvider: hasResend ? 'resend' : 'preview',
+      emailProvider: emailProviderKind === 'none' ? 'preview' : emailProviderKind,
+      emailConfigured,
+      smsProvider: smsReadiness.provider,
+      smsConfigured: smsReadiness.configured,
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -513,6 +575,8 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       {
         fullName: String(body.fullName ?? ''),
         email: String(body.email ?? ''),
+        phone: typeof body.phone === 'string' ? body.phone : '',
+        verificationChannel: body.verificationChannel === 'sms' ? 'sms' : 'email',
         organization: String(body.organization ?? ''),
         password: String(body.password ?? ''),
         confirmPassword:
@@ -526,6 +590,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     await clientAccountService.safeUpsertRegistrationProfile(res.user.id, {
       country: typeof body.country === 'string' ? body.country : '',
       sector: typeof body.sector === 'string' ? body.sector : '',
+      phone: typeof body.phone === 'string' ? body.phone : '',
       termsAccepted: Boolean(body.termsAccepted ?? true),
     });
     try {
@@ -542,7 +607,12 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       {
         user: res.user,
         requiresEmailVerification: true,
+        verificationChannel: res.verificationChannel,
+        verificationExpiresAt: res.verificationExpiresAt,
+        delivered: res.delivered,
+        deliveryDetail: res.deliveryDetail,
         emailDelivery: res.emailDelivery,
+        ...(res.smsDelivery ? { smsDelivery: res.smsDelivery } : {}),
         ...(res.verificationPreviewCode ? { verificationPreviewCode: res.verificationPreviewCode } : {}),
       },
       201
@@ -565,11 +635,19 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
 
   if (pathname === '/api/auth/resend-verification' && request.method === 'POST') {
     const body = await readJson();
-    const res = await service.resendVerificationCode(String(body.email ?? ''), { ipHint });
+    const res = await service.resendVerificationCode(String(body.email ?? ''), {
+      ipHint,
+      channel: body.channel === 'sms' ? 'sms' : body.channel === 'email' ? 'email' : undefined,
+    });
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
     return jsonResponse({
       ok: true,
+      channel: res.channel,
+      verificationExpiresAt: res.verificationExpiresAt,
+      delivered: res.delivered,
+      deliveryDetail: res.deliveryDetail,
       emailDelivery: res.emailDelivery,
+      ...(res.smsDelivery ? { smsDelivery: res.smsDelivery } : {}),
       ...(res.verificationPreviewCode ? { verificationPreviewCode: res.verificationPreviewCode } : {}),
     });
   }

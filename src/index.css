@@ -6,6 +6,10 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --nexus-bg: #070d1a;
+    --nexus-surface: #0e1729;
+    --nexus-accent-blue: #2563eb;
+    --nexus-accent-violet: #7c3aed;
   }
 
   html {

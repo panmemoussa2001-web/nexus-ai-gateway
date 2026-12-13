@@ -6,23 +6,28 @@ import {
   Bot,
   Building2,
   CheckSquare,
+  Compass,
   CreditCard,
   FileText,
   Home,
   Inbox,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Lock,
+  LogIn,
   Menu,
   MessageSquare,
   Play,
   Plug,
   Settings as SettingsIcon,
   Shield,
+  ShieldCheck,
   Sliders,
   Sparkles,
   TrendingUp,
   UserCircle2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -59,12 +64,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       label: t.nav.overviewGroup,
       items: [
         { id: 'landing', label: t.nav.landing, icon: Home },
-        { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
+        { id: 'presentation', label: t.nav.presentation, icon: Compass },
+        { id: 'features', label: t.nav.features, icon: Layers },
         { id: 'subscriptions', label: t.nav.subscriptions, icon: Sparkles },
-        { id: 'billing', label: t.nav.billing, icon: CreditCard },
-        { id: 'analytics', label: t.nav.analytics, icon: BarChart3 },
+        { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
       ],
     },
+    ...(!user
+      ? [
+          {
+            label: t.nav.authGroup,
+            items: [
+              { id: 'register' as PageId, label: t.nav.register, icon: UserPlus },
+              { id: 'login' as PageId, label: t.nav.login, icon: LogIn },
+              { id: 'verify-code' as PageId, label: t.nav.verifyCode, icon: ShieldCheck },
+              { id: 'forgot-password' as PageId, label: t.nav.forgotPassword, icon: Lock },
+            ],
+          },
+        ]
+      : []),
     {
       label: t.nav.governanceGroup,
       items: [
@@ -78,14 +96,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           badge: pendingCount > 0 ? pendingCount : undefined,
         },
         { id: 'audit', label: t.nav.audit, icon: FileText },
+        { id: 'analytics', label: t.nav.analytics, icon: BarChart3 },
       ],
     },
     {
       label: t.nav.enterpriseSpaceGroup,
       items: [
+        { id: 'api', label: t.nav.api, icon: KeyRound },
+        { id: 'billing', label: t.nav.billing, icon: CreditCard },
         { id: 'organizations', label: t.nav.organizations, icon: Users },
         { id: 'integrations', label: t.nav.integrations, icon: Plug },
-        { id: 'api', label: t.nav.api, icon: KeyRound },
         { id: 'messaging', label: t.nav.messaging, icon: MessageSquare },
       ],
     },
@@ -108,9 +128,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       label: t.nav.systemGroup,
       items: [
         { id: 'account', label: t.nav.account, icon: UserCircle2 },
-        { id: 'about', label: t.nav.about, icon: Building2 },
         { id: 'settings', label: t.nav.settings, icon: SettingsIcon },
         { id: 'documentation', label: t.nav.documentation, icon: BookOpen },
+        { id: 'about', label: t.nav.about, icon: Building2 },
       ],
     },
   ];
@@ -148,10 +168,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             >
               <button
                 type="button"
-                onClick={() => handleSelectPage('dashboard')}
+                onClick={() => handleSelectPage('landing')}
+                className="text-slate-900 dark:text-white font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                {t.nav.landing}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPage('presentation')}
                 className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                {t.nav.dashboard}
+                {t.nav.presentation}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPage('features')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                {t.nav.features}
               </button>
               <button
                 type="button"
@@ -162,24 +196,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
               <button
                 type="button"
-                onClick={() => handleSelectPage('policies')}
+                onClick={() => handleSelectPage('documentation')}
                 className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                {t.nav.policies}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectPage('about')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.nav.about}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectPage('account')}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                {user ? user.fullName : t.common.signIn}
+                {t.nav.documentation}
               </button>
             </nav>
 
@@ -187,10 +207,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => handleSelectPage('dashboard')}
-                className="rounded-md bg-blue-600 px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-blue-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
+                onClick={() => handleSelectPage(user ? 'dashboard' : 'login')}
+                className="rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
               >
-                {t.common.openDashboard}
+                {user ? t.common.openDashboard : t.nav.login}
               </button>
               <button
                 type="button"
@@ -207,33 +227,40 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {mobileMenuOpen && (
             <nav
               aria-label="Mobile Navigation"
-              className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1325] px-4 py-3 space-y-1 max-h-[80vh] overflow-y-auto"
+              className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1325] px-4 py-3 space-y-4 max-h-[80vh] overflow-y-auto"
             >
-              {navGroups.flatMap((g) => g.items).map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectPage(item.id)}
-                    className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-sm font-medium transition-colors min-h-[44px] ${
-                      currentPage === item.id
-                        ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </span>
-                    {typeof item.badge === 'number' && (
-                      <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {navGroups.map((group) => (
+                <div key={group.label} className="space-y-1">
+                  <div className="px-3 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {group.label}
+                  </div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectPage(item.id)}
+                        className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-sm font-medium transition-colors min-h-[44px] ${
+                          currentPage === item.id
+                            ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </span>
+                        {typeof item.badge === 'number' && (
+                          <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
           )}
         </header>

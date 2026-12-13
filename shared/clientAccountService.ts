@@ -146,25 +146,27 @@ export class NexusClientAccountService {
 
   async safeUpsertRegistrationProfile(
     userId: string,
-    input: { country?: string; sector?: string; termsAccepted?: boolean }
+    input: { country?: string; sector?: string; phone?: string; termsAccepted?: boolean }
   ): Promise<void> {
     try {
       const now = new Date().toISOString();
       const country = (input.country ?? '').trim().slice(0, 80);
       const sector = (input.sector ?? '').trim().slice(0, 80);
+      const phone = (input.phone ?? '').trim().slice(0, 32);
       const terms = input.termsAccepted ? 1 : 0;
       await this.db.run(
         `INSERT INTO user_profiles (
           user_id, country, sector, phone, avatar_data, terms_accepted, terms_accepted_at,
           security_notifications_enabled, deletion_reason, created_at, updated_at
-        ) VALUES (?, ?, ?, '', '', ?, ?, 1, '', ?, ?)
+        ) VALUES (?, ?, ?, ?, '', ?, ?, 1, '', ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           country = CASE WHEN excluded.country <> '' THEN excluded.country ELSE user_profiles.country END,
           sector = CASE WHEN excluded.sector <> '' THEN excluded.sector ELSE user_profiles.sector END,
+          phone = CASE WHEN excluded.phone <> '' THEN excluded.phone ELSE user_profiles.phone END,
           terms_accepted = CASE WHEN excluded.terms_accepted = 1 THEN 1 ELSE user_profiles.terms_accepted END,
           terms_accepted_at = COALESCE(user_profiles.terms_accepted_at, excluded.terms_accepted_at),
           updated_at = excluded.updated_at`,
-        [userId, country, sector, terms, terms ? now : null, now, now]
+        [userId, country, sector, phone, terms, terms ? now : null, now, now]
       );
     } catch (err) {
       if (!isMissingSchemaError(err)) {
@@ -342,7 +344,7 @@ export class NexusClientAccountService {
     | {
         ok: true;
         pendingEmail: string;
-        emailDelivery: 'resend' | 'preview';
+        emailDelivery: 'resend' | 'brevo' | 'preview';
         verificationPreviewCode?: string;
       }
     | ServiceError
@@ -407,7 +409,7 @@ export class NexusClientAccountService {
       [newEmail, codeHash, expiresAt, now, userId]
     );
 
-    let delivery: { delivered: boolean; channel: 'resend' | 'preview'; detail?: string } = {
+    let delivery: { delivered: boolean; channel: 'resend' | 'brevo' | 'preview'; detail?: string } = {
       delivered: false,
       channel: 'preview',
     };
@@ -426,7 +428,7 @@ export class NexusClientAccountService {
       channel: delivery.delivered ? 'email' : delivery.channel === 'preview' ? 'preview' : 'email',
       recipient: newEmail,
       recipientKind: 'email',
-      provider: delivery.channel === 'resend' ? 'resend' : 'none',
+      provider: delivery.channel === 'resend' || delivery.channel === 'brevo' ? delivery.channel : 'none',
       status: delivery.delivered
         ? 'sent'
         : delivery.channel === 'preview'

@@ -41,11 +41,11 @@ export const DailyActivityChart: React.FC<{
               className="group relative flex flex-1 flex-col items-center justify-end h-full"
             >
               {isHovered && (
-                <div className="absolute -top-2 z-10 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
-                  <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                <div className="absolute -top-2 z-10 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
+                  <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                     {point.dateKey} · {point.total}
                   </div>
-                  <div className="font-mono text-slate-600 dark:text-slate-400">
+                  <div className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">
                     A:{point.allow} / H:{point.approval} / B:{point.block}
                   </div>
                 </div>
@@ -152,7 +152,7 @@ export const RuleFrequencyChart: React.FC<{
             <div className="h-2 w-full overflow-hidden rounded-sm bg-slate-200 dark:bg-slate-800">
               <div
                 style={{ width: `${widthPct}%` }}
-                className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-200"
+                className="h-full bg-gradient-to-r from-[#2563EB] to-[#7C3AED] transition-all duration-200"
               />
             </div>
           </div>

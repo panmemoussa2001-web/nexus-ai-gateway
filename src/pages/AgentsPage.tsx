@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   Bot,
+  Copy,
   CreditCard,
   ExternalLink,
+  KeyRound,
   Pencil,
   Plus,
   Power,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { calculateExtraAgentQuote, formatFcfa, type ExtraAgentQuote } from '../../shared/billing';
 import { isTrustedProviderCheckoutUrl } from '../../shared/paymentProviders';
+import { apiRequest } from '../lib/apiClient';
 import { DecisionBadge } from '../components/DecisionBadge';
 import {
   formatPaymentMethodLabel,
@@ -25,6 +28,7 @@ import { useNexus } from '../state/NexusContext';
 import {
   AgentCategory,
   AgentPermissionOverride,
+  ApiKeyRecord,
   DemoAgent,
   PaymentMethodCode,
   SaasClientAgent,
@@ -42,6 +46,7 @@ export const AgentsPage: React.FC = () => {
   const {
     user,
     workspaceMode,
+    activeOrganizationId,
     billingOverview,
     publicMultiProviderReadiness,
     agents,
@@ -109,6 +114,78 @@ export const AgentsPage: React.FC = () => {
   const [editRuleNote, setEditRuleNote] = useState('');
 
   const [selectedAgent, setSelectedAgent] = useState<{ id: string; name: string } | null>(null);
+  const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(null);
+  const [keyPanelAgentId, setKeyPanelAgentId] = useState<string | null>(null);
+  const [agentApiKeys, setAgentApiKeys] = useState<ApiKeyRecord[]>([]);
+  const [agentKeysLoading, setAgentKeysLoading] = useState(false);
+  const [newAgentKeyName, setNewAgentKeyName] = useState('');
+  const [newAgentPlaintextKey, setNewAgentPlaintextKey] = useState<string | null>(null);
+  const [agentKeyFeedback, setAgentKeyFeedback] = useState<string | null>(null);
+
+  const loadAgentKeys = useCallback(
+    async (agentId: string) => {
+      setAgentKeysLoading(true);
+      const res = await apiRequest<{ apiKeys?: ApiKeyRecord[] }>(
+        `/api/api-keys?agentId=${encodeURIComponent(agentId)}`,
+        { method: 'GET', lang: settings.language }
+      );
+      setAgentKeysLoading(false);
+      if (res.ok && res.data?.apiKeys) {
+        setAgentApiKeys(res.data.apiKeys);
+      }
+    },
+    [settings.language]
+  );
+
+  const handleToggleKeyPanel = (agent: SaasClientAgent) => {
+    if (keyPanelAgentId === agent.id) {
+      setKeyPanelAgentId(null);
+      setNewAgentPlaintextKey(null);
+      setAgentKeyFeedback(null);
+      return;
+    }
+    setKeyPanelAgentId(agent.id);
+    setNewAgentKeyName(`${agent.name} — API`);
+    setNewAgentPlaintextKey(null);
+    setAgentKeyFeedback(null);
+    void loadAgentKeys(agent.id);
+  };
+
+  const handleCreateAgentKey = async (agent: SaasClientAgent) => {
+    setAgentKeyFeedback(null);
+    setNewAgentPlaintextKey(null);
+    const res = await apiRequest<{ apiKey?: ApiKeyRecord; plaintextKey?: string }>('/api/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        organizationId: activeOrganizationId,
+        agentId: agent.id,
+        name: newAgentKeyName.trim() || `${agent.name} — API`,
+        scopes: ['agents:read', 'actions:execute', 'approvals:read', 'audit:read'],
+        rateLimitPerMin: 120,
+        expiresInDays: 90,
+      }),
+      lang: settings.language,
+    });
+    if (!res.ok) {
+      setAgentKeyFeedback(res.error ?? (isFr ? 'Création impossible.' : 'Failed to create key.'));
+      return;
+    }
+    setNewAgentPlaintextKey(res.data?.plaintextKey ?? null);
+    await loadAgentKeys(agent.id);
+  };
+
+  const handleRevokeAgentKey = async (agentId: string, keyId: string) => {
+    setAgentKeyFeedback(null);
+    const res = await apiRequest(`/api/api-keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE',
+      lang: settings.language,
+    });
+    if (!res.ok) {
+      setAgentKeyFeedback(res.error ?? (isFr ? 'Révocation impossible.' : 'Failed to revoke key.'));
+      return;
+    }
+    await loadAgentKeys(agentId);
+  };
 
   const saasAgents = billingOverview?.agents ?? [];
   const activeSubscription =
@@ -678,6 +755,15 @@ export const AgentsPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleToggleKeyPanel(agent)}
+                          aria-label={`${isFr ? 'Clé API' : 'API Key'} ${agent.name}`}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+                        >
+                          <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{isFr ? 'Clé API' : 'API Key'}</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setSelectedAgent({ id: agent.id, name: agent.name })}
                           className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
@@ -686,21 +772,147 @@ export const AgentsPage: React.FC = () => {
                             {t.agents.viewActivity} ({actionCount})
                           </span>
                         </button>
-                        <button
-                          type="button"
-                          disabled={!canManageAgents}
-                          onClick={() => {
-                            void deleteSaasAgent(agent.id).then((res) => {
-                              if (!res.ok) setServerError(res.error ?? null);
-                            });
-                          }}
-                          aria-label={`${t.saas.deleteAgentBtn} ${agent.name}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-                        >
-                          <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        </button>
+                        {confirmDeleteAgentId === agent.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canManageAgents}
+                              onClick={() => {
+                                setConfirmDeleteAgentId(null);
+                                void deleteSaasAgent(agent.id).then((res) => {
+                                  if (!res.ok) setServerError(res.error ?? null);
+                                });
+                              }}
+                              className="rounded-md bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap"
+                            >
+                              {isFr ? 'Confirmer' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAgentId(null)}
+                              className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                            >
+                              {t.common.cancel}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canManageAgents}
+                            onClick={() => setConfirmDeleteAgentId(agent.id)}
+                            aria-label={`${t.saas.deleteAgentBtn} ${agent.name}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    {keyPanelAgentId === agent.id && (
+                      <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3 text-xs">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                            <KeyRound className="h-3.5 w-3.5 text-violet-500" aria-hidden="true" />
+                            <span>
+                              {isFr
+                                ? `Clés API dédiées à ${agent.name}`
+                                : `API Keys scoped to ${agent.name}`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate('api')}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline self-start sm:self-auto"
+                          >
+                            {isFr ? 'Console API avancée' : 'Advanced API Console'}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={newAgentKeyName}
+                            onChange={(e) => setNewAgentKeyName(e.target.value)}
+                            placeholder={isFr ? 'Libellé de la clé API' : 'API key label'}
+                            aria-label={isFr ? 'Libellé de la clé API' : 'API key label'}
+                            className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={agentKeysLoading}
+                            onClick={() => void handleCreateAgentKey(agent)}
+                            className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+                          >
+                            {isFr ? 'Générer une clé pour cet agent' : 'Issue Key for Agent'}
+                          </button>
+                        </div>
+
+                        {agentKeyFeedback && (
+                          <p role="alert" className="text-rose-600 dark:text-rose-400">
+                            {agentKeyFeedback}
+                          </p>
+                        )}
+
+                        {newAgentPlaintextKey && (
+                          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 space-y-1.5 text-amber-900 dark:text-amber-200">
+                            <div className="font-semibold">
+                              {isFr
+                                ? 'Clé générée (copiez-la maintenant — affichage unique) :'
+                                : 'Generated Key (copy now — shown once):'}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <code className="flex-1 font-mono bg-white/80 dark:bg-[#070D1A] px-2.5 py-1.5 rounded border border-amber-500/30 select-all">
+                                {newAgentPlaintextKey}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => void navigator.clipboard?.writeText(newAgentPlaintextKey)}
+                                className="rounded border border-amber-500/40 px-2 py-1.5 hover:bg-amber-500/20"
+                                aria-label="Copy key"
+                              >
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {agentKeysLoading ? (
+                          <p className="text-slate-500 dark:text-slate-400">...</p>
+                        ) : agentApiKeys.length === 0 ? (
+                          <p className="text-slate-500 dark:text-slate-400">
+                            {isFr
+                              ? 'Aucune clé API encore liée à cet agent.'
+                              : 'No API keys linked to this agent yet.'}
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {agentApiKeys.map((k) => (
+                              <div key={k.id} className="py-2 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="font-medium text-slate-900 dark:text-white">{k.name}</span>
+                                  <span className="ml-2 font-mono text-blue-600 dark:text-blue-400">
+                                    {k.keyPrefix}••••
+                                  </span>
+                                  <span className="ml-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                    {k.status}
+                                  </span>
+                                </div>
+                                {k.status === 'active' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRevokeAgentKey(agent.id, k.id)}
+                                    className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 whitespace-nowrap"
+                                  >
+                                    {isFr ? 'Révoquer' : 'Revoke'}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {editingAgent?.id === agent.id && (
                       <form

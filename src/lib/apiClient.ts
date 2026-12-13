@@ -41,7 +41,12 @@ export interface BackendHealthStatus {
   enterpriseTablesVerified?: number;
   enterpriseTablesTotal?: number;
   missingEnterpriseTables?: string[];
+  missingOptionalTables?: string[];
+  missingOptionalColumns?: string[];
   emailProvider?: string;
+  emailConfigured?: boolean;
+  smsProvider?: string;
+  smsConfigured?: boolean;
   waveConfigured?: boolean;
   anyPaymentProviderConfigured?: boolean;
   hasAdmin?: boolean;
@@ -164,7 +169,12 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     enterpriseTablesVerified?: number;
     enterpriseTablesTotal?: number;
     missingEnterpriseTables?: string[];
+    missingOptionalTables?: string[];
+    missingOptionalColumns?: string[];
     emailProvider?: string;
+    emailConfigured?: boolean;
+    smsProvider?: string;
+    smsConfigured?: boolean;
     waveConfigured?: boolean;
     anyPaymentProviderConfigured?: boolean;
     hasAdmin?: boolean;
@@ -190,7 +200,12 @@ export async function checkBackendHealth(lang: Language = 'fr'): Promise<Backend
     enterpriseTablesVerified: res.data.enterpriseTablesVerified,
     enterpriseTablesTotal: res.data.enterpriseTablesTotal,
     missingEnterpriseTables: res.data.missingEnterpriseTables,
+    missingOptionalTables: res.data.missingOptionalTables,
+    missingOptionalColumns: res.data.missingOptionalColumns,
     emailProvider: res.data.emailProvider,
+    emailConfigured: res.data.emailConfigured,
+    smsProvider: res.data.smsProvider,
+    smsConfigured: res.data.smsConfigured,
     waveConfigured: res.data.waveConfigured,
     anyPaymentProviderConfigured: res.data.anyPaymentProviderConfigured,
     hasAdmin: res.data.hasAdmin,

@@ -1247,3 +1247,254 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
   }
 });
 
+test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-agent scoped API keys & /api/dashboard/summary isolation', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  const originalFetch = globalThis.fetch;
+  try {
+    const baseEnv = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // 1. Register requesting SMS when SMS provider is NOT configured -> must return honest 503 SMS_PROVIDER_NOT_CONFIGURED
+    const smsUnconfigured = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Moussa Kane',
+          email: 'moussa.kane@entreprise.sn',
+          phone: '+221771112233',
+          verificationChannel: 'sms',
+          termsAccepted: true,
+          password: 'MoussaStrongPassword!2026',
+        }),
+      }),
+      baseEnv
+    );
+    assert.equal(smsUnconfigured.status, 503);
+    const smsUnconfJson = (await smsUnconfigured.json()) as { code?: string };
+    assert.equal(smsUnconfJson.code, 'SMS_PROVIDER_NOT_CONFIGURED');
+
+    // 2. Register with SMS_WEBHOOK_URL configured -> real SMS dispatch succeeds with verificationExpiresAt
+    let capturedSmsBody = '';
+    globalThis.fetch = async (_input, init) => {
+      capturedSmsBody = String(init?.body ?? '');
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const smsEnv = {
+      ...baseEnv,
+      SMS_WEBHOOK_URL: 'https://sms-gateway.example.com/send',
+    };
+    const smsOk = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Moussa Kane',
+          email: 'moussa.kane@entreprise.sn',
+          phone: '+221771112233',
+          verificationChannel: 'sms',
+          termsAccepted: true,
+          password: 'MoussaStrongPassword!2026',
+        }),
+      }),
+      smsEnv
+    );
+    assert.equal(smsOk.status, 201);
+    const smsOkJson = (await smsOk.json()) as {
+      user: { id: string; phone: string };
+      verificationChannel: string;
+      verificationExpiresAt: string;
+      smsDelivery: string;
+      verificationPreviewCode?: string;
+    };
+    assert.equal(smsOkJson.verificationChannel, 'sms');
+    assert.equal(smsOkJson.smsDelivery, 'webhook');
+    assert.ok(smsOkJson.verificationExpiresAt);
+    assert.ok(capturedSmsBody.includes('+221771112233'));
+
+    // Extract OTP from captured webhook payload and verify
+    const otpMatch = capturedSmsBody.match(/\b(\d{6})\b/);
+    assert.ok(otpMatch, 'Expected 6-digit OTP in SMS webhook payload');
+    const verRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          code: otpMatch![1],
+        }),
+      }),
+      smsEnv
+    );
+    assert.equal(verRes.status, 200);
+    const verJson = (await verRes.json()) as { sessionToken: string };
+    const authHeaders = {
+      Authorization: `Bearer ${verJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // 3. Seed active subscription + agent for User A, create agent-scoped API key, and call /api/v1/authorize without passing agentId
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 30 * 86400_000).toISOString();
+    rawDb
+      .prepare(
+        `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, created_at, updated_at)
+         VALUES ('SUB-AGT-KEY', ?, 'PRO', 'active', 1, 0, 10000, ?, ?, ?, ?)`
+      )
+      .run(smsOkJson.user.id, nowIso, expIso, nowIso, nowIso);
+    rawDb
+      .prepare(
+        `INSERT INTO agents (id, user_id, name, description, category, status, is_included_in_plan, billing_state, rules_json, created_at, updated_at)
+         VALUES ('AGT-BOUND-1', ?, 'Agent Tresorerie', 'Validation tresorerie', 'Finance', 'active', 1, 'included', '{"override":"inherit","note":""}', ?, ?)`
+      )
+      .run(smsOkJson.user.id, nowIso, nowIso);
+
+    const createKeyRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/api-keys', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          name: 'Cle Agent Tresorerie',
+          agentId: 'AGT-BOUND-1',
+          scopes: ['actions:execute', 'agents:read'],
+          rateLimitPerMin: 20,
+        }),
+      }),
+      smsEnv
+    );
+    assert.equal(createKeyRes.status, 201);
+    const createKeyJson = (await createKeyRes.json()) as {
+      apiKey: { agentId: string | null };
+      plaintextKey: string;
+    };
+    assert.equal(createKeyJson.apiKey.agentId, 'AGT-BOUND-1');
+
+    // Filter keys by agentId
+    const filteredKeysRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/api-keys?agentId=AGT-BOUND-1', { headers: authHeaders }),
+      smsEnv
+    );
+    assert.equal(filteredKeysRes.status, 200);
+    const filteredKeysJson = (await filteredKeysRes.json()) as { apiKeys: Array<{ agentId: string | null }> };
+    assert.equal(filteredKeysJson.apiKeys.length, 1);
+
+    // Call Public API v1 /api/v1/authorize WITHOUT agentId in JSON -> resolves AGT-BOUND-1 from key
+    const authzRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/v1/authorize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${createKeyJson.plaintextKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'Lire rapport tresorerie',
+          category: 'read_reporting',
+          amount: 0,
+          description: 'Export quotidien autorise via cle dediee agent',
+        }),
+      }),
+      smsEnv
+    );
+    assert.equal(authzRes.status, 200);
+    const authzJson = (await authzRes.json()) as {
+      ok: boolean;
+      decision: string;
+      action: { agentId: string };
+    };
+    assert.equal(authzJson.ok, true);
+    assert.equal(authzJson.decision, 'ALLOW');
+    assert.equal(authzJson.action.agentId, 'AGT-BOUND-1');
+
+    // Cross-agent impersonation attempt using agent-bound key must return 403 AGENT_KEY_MISMATCH
+    const mismatchRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/v1/authorize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${createKeyJson.plaintextKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          agentId: 'AGT-OTHER-99',
+          action: 'Lire rapport',
+          category: 'read_reporting',
+          amount: 0,
+          description: 'Tentative usurpation autre agent',
+        }),
+      }),
+      smsEnv
+    );
+    assert.equal(mismatchRes.status, 403);
+    const mismatchJson = (await mismatchRes.json()) as { code?: string };
+    assert.equal(mismatchJson.code, 'AGENT_KEY_MISMATCH');
+
+    // 4. Verify /api/dashboard/summary shows live totals for User A, and 0 for isolated User B
+    const sumARes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/dashboard/summary', { headers: authHeaders }),
+      smsEnv
+    );
+    assert.equal(sumARes.status, 200);
+    const sumA = (await sumARes.json()) as {
+      summary: {
+        agentsCount: number;
+        totalActions: number;
+        allowedActions: number;
+        apiKeysCount: number;
+        recentActions: Array<{ agentName: string }>;
+      };
+    };
+    assert.equal(sumA.summary.agentsCount, 1);
+    assert.equal(sumA.summary.totalActions, 1);
+    assert.equal(sumA.summary.allowedActions, 1);
+    assert.equal(sumA.summary.apiKeysCount, 1);
+    assert.equal(sumA.summary.recentActions[0]?.agentName, 'Agent Tresorerie');
+
+    // Register & verify isolated User B
+    const regB = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'User B',
+          email: 'user.b@autre.sn',
+          termsAccepted: true,
+          password: 'UserBStrongPassword!2026',
+        }),
+      }),
+      smsEnv
+    );
+    const regBJson = (await regB.json()) as { verificationPreviewCode: string };
+    const verB = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'user.b@autre.sn',
+          code: regBJson.verificationPreviewCode,
+        }),
+      }),
+      smsEnv
+    );
+    const verBJson = (await verB.json()) as { sessionToken: string };
+    const sumBRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/dashboard/summary', {
+        headers: { Authorization: `Bearer ${verBJson.sessionToken}` },
+      }),
+      smsEnv
+    );
+    const sumB = (await sumBRes.json()) as {
+      summary: { agentsCount: number; totalActions: number; apiKeysCount: number };
+    };
+    assert.equal(sumB.summary.agentsCount, 0);
+    assert.equal(sumB.summary.totalActions, 0);
+    assert.equal(sumB.summary.apiKeysCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rawDb.close();
+  }
+});
+

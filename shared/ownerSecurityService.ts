@@ -21,6 +21,7 @@ export interface SmsEnvConfig {
   TWILIO_FROM_NUMBER?: string;
   SMS_WEBHOOK_URL?: string;
   RESEND_API_KEY?: string;
+  BREVO_API_KEY?: string;
   MAIL_FROM?: string;
   ALLOW_DEV_MAIL_PREVIEW?: string;
 }
@@ -190,22 +191,48 @@ export class NexusOwnerSecurityService {
   }
 
   private async sendRealOwnerEmail(toEmail: string, subject: string, textBody: string): Promise<boolean> {
-    const apiKey = this.smsEnv.RESEND_API_KEY?.trim();
-    if (!apiKey) return false;
+    const resendKey = this.smsEnv.RESEND_API_KEY?.trim();
+    const brevoKey = this.smsEnv.BREVO_API_KEY?.trim();
     const from = this.smsEnv.MAIL_FROM?.trim() || 'NEXUS AI GATEWAY <onboarding@resend.dev>';
-    try {
-      const res = await this.fetchFn('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ to: [toEmail], from, subject, text: textBody }),
-      });
-      return res.ok;
-    } catch {
-      return false;
+    if (resendKey) {
+      try {
+        const res = await this.fetchFn('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ to: [toEmail], from, subject, text: textBody }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
     }
+    if (brevoKey) {
+      const angleMatch = from.match(/^(.*)<([^>]+)>$/);
+      const sender = angleMatch
+        ? {
+            name: angleMatch[1].trim().replace(/^["']|["']$/g, '') || 'NEXUS AI GATEWAY',
+            email: angleMatch[2].trim(),
+          }
+        : { name: 'NEXUS AI GATEWAY', email: from.includes('@') ? from : 'onboarding@resend.dev' };
+      try {
+        const res = await this.fetchFn('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': brevoKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ sender, to: [{ email: toEmail }], subject, textContent: textBody }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   async getSecuritySummary(ownerUserId: string): Promise<{ ok: true; security: OwnerSecuritySummary } | ServiceError> {

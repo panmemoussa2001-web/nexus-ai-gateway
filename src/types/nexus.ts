@@ -1,5 +1,7 @@
 export type PageId =
   | 'landing'
+  | 'presentation'
+  | 'features'
   | 'dashboard'
   | 'organizations'
   | 'subscriptions'
@@ -17,6 +19,10 @@ export type PageId =
   | 'documentation'
   | 'about'
   | 'account'
+  | 'register'
+  | 'login'
+  | 'verify-code'
+  | 'forgot-password'
   | 'owner-control'
   | 'owner-revenue'
   | 'owner-clients'
@@ -41,11 +47,14 @@ export interface AuthUser {
   id: string;
   fullName: string;
   email: string;
+  phone?: string;
   organization: string;
   role: UserRole;
   permissions: UserPermissions;
   status: UserStatus;
   emailVerified: boolean;
+  phoneVerified?: boolean;
+  verificationChannel?: 'email' | 'sms';
   createdAt: string;
   lastLoginAt?: string;
 }
@@ -662,6 +671,8 @@ export interface ApiKeyRecord {
   id: string;
   organizationId: string | null;
   userId: string;
+  agentId: string | null;
+  agentName?: string | null;
   name: string;
   keyPrefix: string;
   scopes: ApiKeyScope[];
@@ -831,6 +842,8 @@ export interface VerificationDeliveryLogRecord {
   codeType:
     | 'registration_email'
     | 'resend_email'
+    | 'registration_sms'
+    | 'resend_sms'
     | 'password_reset_email'
     | 'owner_phone_otp'
     | 'owner_test_email'

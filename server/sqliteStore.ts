@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified INTEGER NOT NULL DEFAULT 0,
   email_verification_hash TEXT,
   email_verification_expires_at TEXT,
+  phone TEXT NOT NULL DEFAULT '',
+  verification_channel TEXT NOT NULL DEFAULT 'email',
+  phone_verified INTEGER NOT NULL DEFAULT 0,
   password_reset_hash TEXT,
   password_reset_expires_at TEXT,
   created_at TEXT NOT NULL,
@@ -262,8 +265,6 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE INDEX IF NOT EXISTS idx_payments_user_created ON payments(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
 CREATE INDEX IF NOT EXISTS idx_payments_provider_session ON payments(provider_session_id);
-CREATE INDEX IF NOT EXISTS idx_payments_provider_capture ON payments(provider_capture_id);
-CREATE INDEX IF NOT EXISTS idx_payments_method_provider_status ON payments(payment_method, provider, status);
 
 CREATE TABLE IF NOT EXISTS invoices (
   id TEXT PRIMARY KEY,
@@ -547,6 +548,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   id TEXT PRIMARY KEY,
   organization_id TEXT,
   user_id TEXT NOT NULL,
+  agent_id TEXT,
   name TEXT NOT NULL,
   key_prefix TEXT NOT NULL,
   key_hash TEXT NOT NULL UNIQUE,
@@ -743,7 +745,9 @@ CREATE TABLE IF NOT EXISTS verification_delivery_logs (
   code_type TEXT NOT NULL CHECK (
     code_type IN (
       'registration_email',
+      'registration_sms',
       'resend_email',
+      'resend_sms',
       'password_reset_email',
       'owner_phone_otp',
       'owner_test_email',
@@ -960,16 +964,16 @@ export class NodeSqliteAdapter implements SqlDatabase {
     const payCols = this.db.prepare('PRAGMA table_info(payments)').all() as Array<{ name?: string }>;
     if (!payCols.some((c) => c.name === 'payment_method')) {
       this.db.exec(`ALTER TABLE payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'wave'`);
-      this.db.exec(
-        `CREATE INDEX IF NOT EXISTS idx_payments_method_provider_status ON payments(payment_method, provider, status)`
-      );
     }
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_payments_method_provider_status ON payments(payment_method, provider, status)`
+    );
     if (!payCols.some((c) => c.name === 'provider_capture_id')) {
       this.db.exec(`ALTER TABLE payments ADD COLUMN provider_capture_id TEXT`);
-      this.db.exec(
-        `CREATE INDEX IF NOT EXISTS idx_payments_provider_capture ON payments(provider_capture_id)`
-      );
     }
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_payments_provider_capture ON payments(provider_capture_id)`
+    );
     if (!payCols.some((c) => c.name === 'refund_reference')) {
       this.db.exec(`ALTER TABLE payments ADD COLUMN refund_reference TEXT`);
     }
@@ -986,6 +990,20 @@ export class NodeSqliteAdapter implements SqlDatabase {
     if (!subCols.some((c) => c.name === 'organization_id')) {
       this.db.exec(`ALTER TABLE subscriptions ADD COLUMN organization_id TEXT`);
     }
+    if (!cols.some((c) => c.name === 'phone')) {
+      this.db.exec(`ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!cols.some((c) => c.name === 'verification_channel')) {
+      this.db.exec(`ALTER TABLE users ADD COLUMN verification_channel TEXT NOT NULL DEFAULT 'email'`);
+    }
+    if (!cols.some((c) => c.name === 'phone_verified')) {
+      this.db.exec(`ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0`);
+    }
+    const apiKeyCols = this.db.prepare('PRAGMA table_info(api_keys)').all() as Array<{ name?: string }>;
+    if (apiKeyCols.length > 0 && !apiKeyCols.some((c) => c.name === 'agent_id')) {
+      this.db.exec(`ALTER TABLE api_keys ADD COLUMN agent_id TEXT`);
+    }
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_agent ON api_keys(agent_id, status)`);
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {
