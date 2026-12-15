@@ -1,4 +1,5 @@
 import type { BillingPlan, InvoiceLineItem, PlanCode } from '../src/types/nexus';
+import { getBcp47Locale, normalizeCurrency, type CurrencyCode, type Language } from './i18n';
 
 export const DEFAULT_PLAN_CATALOG: Record<PlanCode, BillingPlan> = {
   STARTER: {
@@ -194,8 +195,45 @@ export function addPeriodDaysIso(startMs: number, days = 30): string {
   return new Date(startMs + days * 86_400_000).toISOString();
 }
 
-export function formatFcfa(amount: number, lang: 'fr' | 'en' = 'fr'): string {
-  const safe = Math.round(Number.isFinite(amount) ? amount : 0);
-  const formatted = new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-US').format(safe);
-  return `${formatted} FCFA`;
+export const CONVERSION_RATES_FROM_XOF: Record<CurrencyCode, number> = {
+  XOF: 1,
+  EUR: 655.957, // Fixed BCEAO peg (1 EUR = 655.957 XOF)
+  USD: 600,     // Indicative reference rate for display
+};
+
+export function convertFromFcfa(amountFcfa: number, currency: CurrencyCode | string = 'XOF'): number {
+  const safe = Number.isFinite(amountFcfa) ? amountFcfa : 0;
+  const code = normalizeCurrency(currency, 'XOF');
+  if (code === 'XOF') return Math.round(safe);
+  const rate = CONVERSION_RATES_FROM_XOF[code];
+  return Math.round((safe / rate) * 100) / 100;
+}
+
+export function formatMoney(
+  amountFcfa: number,
+  currency: CurrencyCode | string = 'XOF',
+  lang: Language | string = 'fr'
+): string {
+  const code = normalizeCurrency(currency, 'XOF');
+  const locale = getBcp47Locale(lang);
+  if (code === 'XOF') {
+    const safe = Math.round(Number.isFinite(amountFcfa) ? amountFcfa : 0);
+    return `${new Intl.NumberFormat(locale).format(safe)} FCFA`;
+  }
+  const converted = convertFromFcfa(amountFcfa, code);
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(converted);
+  } catch {
+    const symbol = code === 'EUR' ? '€' : '$';
+    return `${symbol}${converted.toFixed(2)}`;
+  }
+}
+
+export function formatFcfa(amount: number, lang: Language | string = 'fr'): string {
+  return formatMoney(amount, 'XOF', lang);
 }

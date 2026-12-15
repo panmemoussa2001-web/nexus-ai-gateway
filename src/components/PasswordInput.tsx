@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 
+import type { Language } from '../types/nexus';
+
 export interface PasswordInputProps {
   id?: string;
   value: string;
@@ -11,7 +13,7 @@ export interface PasswordInputProps {
   disabled?: boolean;
   className?: string;
   showStrength?: boolean;
-  language?: 'fr' | 'en';
+  language?: Language | string;
   ariaLabel?: string;
   dataTestId?: string;
 }
@@ -95,7 +97,7 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
           disabled={disabled}
           aria-label={ariaLabel}
           data-testid={dataTestId}
-          className={`w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] pl-3 pr-10 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
+          className={`w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] ps-3 pe-10 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
         />
         <button
           type="button"
@@ -103,7 +105,7 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
           disabled={disabled}
           aria-label={toggleLabel}
           aria-pressed={visible}
-          className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-r-md"
+          className="absolute inset-y-0 end-0 flex items-center px-2.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-e-md"
         >
           {visible ? (
             <EyeOff className="h-4 w-4" aria-hidden="true" />

@@ -170,7 +170,7 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
               onClick={() => {
                 if (item.enabled) onSelectMethod(item.method);
               }}
-              className={`text-left rounded-md border p-3.5 transition-colors flex flex-col justify-between gap-2.5 ${
+              className={`text-start rounded-md border p-3.5 transition-colors flex flex-col justify-between gap-2.5 ${
                 item.enabled
                   ? isSelected
                     ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-600'

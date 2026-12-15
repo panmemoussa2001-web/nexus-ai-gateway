@@ -1,11 +1,19 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Check, History, Play, RotateCcw, Shield } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Building2, Check, History, Play, RotateCcw, Shield } from 'lucide-react';
+import { formatMoney } from '../../shared/billing';
+import {
+  applySectorTemplateToPolicy,
+  getSectorTemplate,
+  SECTOR_GOVERNANCE_TEMPLATES,
+  type SectorGovernanceTemplate,
+} from '../../shared/sectorTemplates';
 import { DEFAULT_POLICY } from '../data/seedData';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import {
   ActionCategory,
   AgentPermissionOverride,
+  DemoAgent,
   PolicyConfig,
   PolicyVersionRecord,
   RuleId,
@@ -33,6 +41,8 @@ export const PoliciesPage: React.FC = () => {
   const {
     user,
     agents,
+    billingOverview,
+    organizations,
     policy,
     workspaceMode,
     activeOrganizationId,
@@ -43,19 +53,61 @@ export const PoliciesPage: React.FC = () => {
     t,
   } = useNexus();
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
+  const isAccount = Boolean(user && workspaceMode === 'account');
   const canEditPolicies = canPerform('canEditPolicies');
   const [draft, setDraft] = useState<PolicyConfig>(policy);
   const [amountInput, setAmountInput] = useState<string>(String(policy.maxTransactionAmount));
   const [amountError, setAmountError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState(false);
 
+  const [selectedSectorId, setSelectedSectorId] = useState<string>('technology');
+  const [appliedTemplateBanner, setAppliedTemplateBanner] = useState<string | null>(null);
   const [versions, setVersions] = useState<PolicyVersionRecord[]>([]);
   const [versionName, setVersionName] = useState('');
   const [versionFeedback, setVersionFeedback] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<string | null>(null);
 
+  const availableAgents = useMemo<DemoAgent[]>(() => {
+    const byId = new Map<string, DemoAgent>();
+    for (const a of agents) {
+      byId.set(a.id, a);
+    }
+    if (isAccount) {
+      for (const s of billingOverview?.agents ?? []) {
+        if (s.status === 'deleted' || s.status === 'pending_payment') continue;
+        byId.set(s.id, {
+          id: s.id,
+          name: s.name,
+          purpose: s.description,
+          category: s.category,
+          status: s.status === 'active' ? 'enabled' : 'disabled',
+          createdAt: s.createdAt,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [agents, billingOverview, isAccount]);
+
+  const activeOrg = useMemo(
+    () => organizations.find((o) => o.id === activeOrganizationId) ?? null,
+    [organizations, activeOrganizationId]
+  );
+
+  useEffect(() => {
+    if (activeOrg?.sector) {
+      const matched = getSectorTemplate(activeOrg.sector);
+      if (matched) setSelectedSectorId(matched.id);
+    }
+  }, [activeOrg?.sector]);
+
+  const selectedTemplate = useMemo(
+    () => getSectorTemplate(selectedSectorId) ?? SECTOR_GOVERNANCE_TEMPLATES[0],
+    [selectedSectorId]
+  );
+
   const loadVersions = useCallback(async () => {
-    if (!user || workspaceMode !== 'account') {
+    if (!isAccount) {
       setVersions([]);
       return;
     }
@@ -67,7 +119,7 @@ export const PoliciesPage: React.FC = () => {
     if (res.ok && res.data?.versions) {
       setVersions(res.data.versions);
     }
-  }, [user, workspaceMode, activeOrganizationId, settings.language]);
+  }, [isAccount, activeOrganizationId, settings.language]);
 
   useEffect(() => {
     setDraft(policy);
@@ -75,6 +127,21 @@ export const PoliciesPage: React.FC = () => {
     setAmountError(null);
     void loadVersions();
   }, [policy, workspaceMode, loadVersions]);
+
+  const handleApplySectorTemplate = (tpl: SectorGovernanceTemplate) => {
+    if (!canEditPolicies) return;
+    const nextDraft = applySectorTemplateToPolicy(draft, tpl);
+    setDraft(nextDraft);
+    setAmountInput(String(tpl.maxTransactionAmount));
+    setAmountError(null);
+    setSavedBanner(false);
+    setVersionName(isFr ? tpl.recommendedVersionNameFr : tpl.recommendedVersionNameEn);
+    setAppliedTemplateBanner(
+      isFr
+        ? `Modèle sectoriel « ${tpl.labelFr} » appliqué au brouillon (plafond ${formatMoney(tpl.maxTransactionAmount, activeCurrency, settings.language)}). Enregistrez ou publiez la version pour l’activer.`
+        : `Sector blueprint "${tpl.labelEn}" loaded into draft (ceiling ${formatMoney(tpl.maxTransactionAmount, activeCurrency, settings.language)}). Save or publish version to activate.`
+    );
+  };
 
   const handleCategoryModeChange = (cat: ActionCategory, mode: CategoryMode) => {
     setSavedBanner(false);
@@ -134,6 +201,7 @@ export const PoliciesPage: React.FC = () => {
     });
     setAmountInput(String(DEFAULT_POLICY.maxTransactionAmount));
     setAmountError(null);
+    setAppliedTemplateBanner(null);
     setSavedBanner(true);
   };
 
@@ -170,6 +238,80 @@ export const PoliciesPage: React.FC = () => {
         </div>
       )}
 
+      {/* Multi-Sector Governance Blueprints */}
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-violet-500" aria-hidden="true" />
+              <span>
+                {isFr
+                  ? 'Modèles de gouvernance multi-secteurs'
+                  : 'Multi-Sector Governance Blueprints'}
+              </span>
+              {activeOrg && (
+                <span className="rounded border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                  {activeOrg.name}
+                </span>
+              )}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isFr
+                ? 'Chargez un socle de règles adapté à votre secteur (Banque, Santé, Commerce, Industrie, Éducation, Transport, Tech, Services, Organisations).'
+                : 'Load a domain-calibrated baseline policy tailored to your industry sector before customizing.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label={isFr ? 'Secteur d’activité' : 'Industry sector'}
+              data-testid="sector-template-select"
+              value={selectedSectorId}
+              onChange={(e) => setSelectedSectorId(e.target.value)}
+              className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white"
+            >
+              {SECTOR_GOVERNANCE_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {isFr ? tpl.labelFr : tpl.labelEn}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!canEditPolicies}
+              data-testid="apply-sector-template-btn"
+              onClick={() => handleApplySectorTemplate(selectedTemplate)}
+              className="rounded-md bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              {isFr ? 'Appliquer au brouillon' : 'Apply to Draft'}
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-4 py-3 text-xs text-slate-600 dark:text-slate-300 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {selectedTemplate.complianceFocus} :
+            </span>{' '}
+            {isFr ? selectedTemplate.summaryFr : selectedTemplate.summaryEn}
+          </div>
+          <div className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+            {isFr ? 'Plafond' : 'Ceiling'}:{' '}
+            {formatMoney(selectedTemplate.maxTransactionAmount, activeCurrency, settings.language)}
+          </div>
+        </div>
+
+        {appliedTemplateBanner && (
+          <div
+            role="status"
+            data-testid="sector-template-banner"
+            className="rounded-md border border-violet-500/40 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-800 dark:text-violet-200"
+          >
+            {appliedTemplateBanner}
+          </div>
+        )}
+      </section>
+
       <form onSubmit={handleSave} noValidate className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="lg:col-span-8 space-y-6">
           {/* Max Simulated Amount */}
@@ -178,12 +320,12 @@ export const PoliciesPage: React.FC = () => {
               htmlFor="max-transaction-amount"
               className="block font-display text-base font-semibold text-slate-900 dark:text-white"
             >
-              {t.policies.maxAmountLabel}
+              {t.policies.maxAmountLabel} (FCFA)
             </label>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {t.policies.maxAmountHelp}
             </p>
-            <div className="max-w-xs">
+            <div className="max-w-xs space-y-1.5">
               <input
                 id="max-transaction-amount"
                 type="number"
@@ -197,6 +339,11 @@ export const PoliciesPage: React.FC = () => {
                 }}
                 className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
+              {!amountError && Number.isFinite(Number(amountInput)) && amountInput.trim() !== '' && (
+                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {formatMoney(Number(amountInput), activeCurrency, settings.language)}
+                </div>
+              )}
               {amountError && (
                 <p role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
                   {amountError}
@@ -263,7 +410,7 @@ export const PoliciesPage: React.FC = () => {
             </div>
 
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {agents.map((agent) => {
+              {availableAgents.map((agent) => {
                 const currentOverride = draft.agentPermissions[agent.id] ?? 'inherit';
                 return (
                   <div
@@ -356,7 +503,7 @@ export const PoliciesPage: React.FC = () => {
       </form>
 
       {/* Enterprise Policy Versioning & Dry-Run (Account Mode) */}
-      {user && workspaceMode === 'account' && (
+      {isAccount && (
         <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
             <div className="flex items-center gap-2">
@@ -373,24 +520,24 @@ export const PoliciesPage: React.FC = () => {
               onClick={async () => {
                 setDryRunResult(null);
                 const parsed = Number(amountInput) || draft.maxTransactionAmount;
-                const res = await apiRequest<{ evaluation?: { decision: string; riskLevel: string; triggeredRule: string } }>(
-                  '/api/governance/policies/dry-run',
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      agentId: agents[0]?.id ?? 'AGT-DRYRUN',
-                      requestedAction: 'Virement fournisseur test (dry-run)',
-                      category: 'financial_transaction',
-                      amount: Math.max(parsed + 500, 2500),
-                      description: 'Test dry-run de dépassement de plafond avant activation.',
-                      draftPolicy: { ...draft, maxTransactionAmount: parsed },
-                    }),
-                    lang: settings.language,
-                  }
-                );
+                const probeAmount = Math.max(parsed + 500, 2500);
+                const res = await apiRequest<{
+                  evaluation?: { decision: string; riskLevel: string; triggeredRule: string };
+                }>('/api/governance/policies/dry-run', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    agentId: availableAgents[0]?.id ?? 'AGT-DRYRUN',
+                    requestedAction: 'Virement fournisseur test (dry-run)',
+                    category: 'financial_transaction',
+                    amount: probeAmount,
+                    description: 'Test dry-run de dépassement de plafond avant activation.',
+                    draftPolicy: { ...draft, maxTransactionAmount: parsed },
+                  }),
+                  lang: settings.language,
+                });
                 if (res.ok && res.data?.evaluation) {
                   setDryRunResult(
-                    `Dry-Run (${Math.max(parsed + 500, 2500)}) -> ${res.data.evaluation.decision} (${res.data.evaluation.triggeredRule}, risque ${res.data.evaluation.riskLevel})`
+                    `Dry-Run (${formatMoney(probeAmount, activeCurrency, settings.language)}) -> ${res.data.evaluation.decision} (${res.data.evaluation.triggeredRule}, ${isFr ? 'risque' : 'risk'} ${res.data.evaluation.riskLevel})`
                   );
                 }
               }}
@@ -418,7 +565,9 @@ export const PoliciesPage: React.FC = () => {
               type="text"
               value={versionName}
               onChange={(e) => setVersionName(e.target.value)}
-              placeholder={isFr ? 'Nom de version (ex. Politique Q4 Stricte)' : 'Version label (e.g. Strict Q4 Policy)'}
+              placeholder={
+                isFr ? 'Nom de version (ex. Politique Q4 Stricte)' : 'Version label (e.g. Strict Q4 Policy)'
+              }
               className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
             />
             <button
@@ -465,8 +614,9 @@ export const PoliciesPage: React.FC = () => {
                       v{v.versionNumber}
                     </span>{' '}
                     <span className="font-semibold text-slate-900 dark:text-white">{v.name}</span>
-                    <span className="ml-2 font-mono text-slate-500">
-                      (max ${v.maxTransactionAmount} · {v.status})
+                    <span className="ms-2 font-mono text-slate-500">
+                      ({isFr ? 'plafond' : 'max'}{' '}
+                      {formatMoney(v.maxTransactionAmount, activeCurrency, settings.language)} · {v.status})
                     </span>
                   </div>
                   {v.status !== 'active' && (

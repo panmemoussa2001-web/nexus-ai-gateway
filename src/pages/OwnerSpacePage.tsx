@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   Bell,
   Building2,
   Check,
@@ -13,7 +14,9 @@ import {
   Sliders,
   TrendingUp,
 } from 'lucide-react';
-import { formatFcfa } from '../../shared/billing';
+import { formatFcfa, formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
+import { AuthDiagnosticsSection } from '../components/owner/AuthDiagnosticsSection';
 import { ControlCenterOverviewSection } from '../components/owner/ControlCenterOverviewSection';
 import { PlansAndPayPalSection } from '../components/owner/PlansAndPayPalSection';
 import { CodesAndNotificationsSection } from '../components/owner/CodesAndNotificationsSection';
@@ -24,6 +27,7 @@ import type {
   AdminSaasOverview,
   AppSettingsHistoryRecord,
   ApprovedClientRecord,
+  AuthServicesDiagnosticsReport,
   BillingPlan,
   CentralNotificationRecord,
   ContactRequestRecord,
@@ -49,6 +53,8 @@ import type {
 export const OwnerSpacePage: React.FC = () => {
   const { currentPage, user, workspaceMode, settings, navigate, refreshPublicAppConfig } = useNexus();
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
+  const formatOwnerAmount = (fcfa: number) => formatMoney(fcfa, activeCurrency, settings.language);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -98,6 +104,29 @@ export const OwnerSpacePage: React.FC = () => {
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [planHistory, setPlanHistory] = useState<PlanChangeLogRecord[]>([]);
   const [paypalStatus, setPaypalStatus] = useState<OwnerPayPalStatus | null>(null);
+  const [authDiagnostics, setAuthDiagnostics] = useState<AuthServicesDiagnosticsReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagProbing, setDiagProbing] = useState(false);
+
+  const loadAuthDiagnostics = useCallback(
+    async (probeExternal = false) => {
+      if (!user || workspaceMode !== 'account' || user.role !== 'admin') return;
+      if (probeExternal) setDiagProbing(true);
+      else setDiagLoading(true);
+      const res = await apiRequest<{ diagnostics?: AuthServicesDiagnosticsReport }>(
+        `/api/owner/auth-diagnostics${probeExternal ? '?probe=1' : ''}`,
+        { method: 'GET', lang: settings.language }
+      );
+      setDiagLoading(false);
+      setDiagProbing(false);
+      if (res.ok && res.data?.diagnostics) {
+        setAuthDiagnostics(res.data.diagnostics);
+      } else if (!res.ok) {
+        setFeedback({ type: 'err', text: res.error ?? 'Erreur chargement diagnostic auth.' });
+      }
+    },
+    [user, workspaceMode, settings.language]
+  );
 
   const loadOwnerSection = useCallback(async () => {
     if (!user || workspaceMode !== 'account' || user.role !== 'admin') return;
@@ -247,8 +276,10 @@ export const OwnerSpacePage: React.FC = () => {
       if (ntfRes.ok && ntfRes.data?.notifications) setNotifications(ntfRes.data.notifications);
       if (vlogRes.ok && vlogRes.data?.logs) setVerificationLogs(vlogRes.data.logs);
       if (cNotifRes.ok && cNotifRes.data?.events) setCentralNotifications(cNotifRes.data.events);
+    } else if (currentPage === 'owner-auth-diagnostics') {
+      await loadAuthDiagnostics(false);
     }
-  }, [currentPage, user, workspaceMode, settings.language, contactFilter, convFilter, selectedConv?.conversation.id]);
+  }, [currentPage, user, workspaceMode, settings.language, contactFilter, convFilter, selectedConv?.conversation.id, loadAuthDiagnostics]);
 
   useEffect(() => {
     void loadOwnerSection();
@@ -285,6 +316,7 @@ export const OwnerSpacePage: React.FC = () => {
     { id: 'owner-contacts' as const, label: isFr ? 'Demandes contact' : 'Contact Queue', icon: Inbox },
     { id: 'owner-messaging' as const, label: isFr ? 'Messagerie directe' : 'Direct Inbox', icon: MessageSquare },
     { id: 'owner-security' as const, label: isFr ? 'Codes, Notifications & Sécurité' : 'Codes, Alerts & Security', icon: Lock },
+    { id: 'owner-auth-diagnostics' as const, label: isFr ? 'Diagnostic Auth & OTP' : 'Auth Diagnostics', icon: Activity },
   ];
 
   const openThread = async (convId: string) => {
@@ -303,7 +335,7 @@ export const OwnerSpacePage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           <div className="text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400">
-            NEXUS OWNER CONTROL CENTER · PRIVÉ
+            {isFr ? 'NEXUS OWNER CONTROL CENTER · PRIVÉ' : 'NEXUS OWNER CONTROL CENTER · PRIVATE'}
           </div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             {tabs.find((x) => x.id === currentPage)?.label}
@@ -359,6 +391,7 @@ export const OwnerSpacePage: React.FC = () => {
       {currentPage === 'owner-control' && (
         <ControlCenterOverviewSection
           lang={settings.language}
+          currency={activeCurrency}
           financial={financial}
           adminOverview={adminOverview}
           liveItems={liveItems}
@@ -381,18 +414,23 @@ export const OwnerSpacePage: React.FC = () => {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border border-emerald-500/40 bg-white dark:bg-[#0E1729] p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                {isFr ? 'Encaissé confirmé (FCFA)' : 'Confirmed Revenue'}
+                {isFr ? `Encaissé confirmé (${activeCurrency})` : `Confirmed Revenue (${activeCurrency})`}
               </div>
               <div className="mt-1 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                {formatFcfa(financial?.confirmedRevenueFcfa ?? 0, settings.language)}
+                {formatOwnerAmount(financial?.confirmedRevenueFcfa ?? 0)}
               </div>
+              {activeCurrency !== 'XOF' && (
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  {formatFcfa(financial?.confirmedRevenueFcfa ?? 0, settings.language)}
+                </div>
+              )}
             </div>
             <div className="rounded-lg border border-amber-500/40 bg-white dark:bg-[#0E1729] p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {isFr ? 'En attente (non compté dans encaissé)' : 'Pending Payments'}
               </div>
               <div className="mt-1 font-mono text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-                {formatFcfa(financial?.pendingRevenueFcfa ?? 0, settings.language)}
+                {formatOwnerAmount(financial?.pendingRevenueFcfa ?? 0)}
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-4">
@@ -400,7 +438,7 @@ export const OwnerSpacePage: React.FC = () => {
                 {isFr ? 'Remboursé' : 'Refunded'}
               </div>
               <div className="mt-1 font-mono text-2xl font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {formatFcfa(financial?.refundedRevenueFcfa ?? 0, settings.language)}
+                {formatOwnerAmount(financial?.refundedRevenueFcfa ?? 0)}
               </div>
             </div>
             <div className="rounded-lg border border-rose-500/30 bg-white dark:bg-[#0E1729] p-4">
@@ -422,25 +460,25 @@ export const OwnerSpacePage: React.FC = () => {
                 <div>
                   <dt className="text-slate-500">{isFr ? 'Mensuels' : 'Monthly'}</dt>
                   <dd className="mt-1 font-mono font-bold text-sm">
-                    {formatFcfa(financial.monthlyRevenueFcfa, settings.language)}
+                    {formatOwnerAmount(financial.monthlyRevenueFcfa)}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-slate-500">{isFr ? 'Annuels (-15%)' : 'Annual'}</dt>
                   <dd className="mt-1 font-mono font-bold text-sm">
-                    {formatFcfa(financial.annualRevenueFcfa, settings.language)}
+                    {formatOwnerAmount(financial.annualRevenueFcfa)}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-slate-500">{isFr ? 'Agents supplémentaires' : 'Extra Agents'}</dt>
                   <dd className="mt-1 font-mono font-bold text-sm">
-                    {formatFcfa(financial.extraAgentsRevenueFcfa, settings.language)}
+                    {formatOwnerAmount(financial.extraAgentsRevenueFcfa)}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-slate-500">{isFr ? 'Crédits & Services B2B' : 'Credits & B2B Services'}</dt>
                   <dd className="mt-1 font-mono font-bold text-sm">
-                    {formatFcfa(financial.creditsAndServicesRevenueFcfa, settings.language)}
+                    {formatOwnerAmount(financial.creditsAndServicesRevenueFcfa)}
                   </dd>
                 </div>
               </dl>
@@ -461,20 +499,20 @@ export const OwnerSpacePage: React.FC = () => {
               {isFr ? `Catalogue commercial NEXUS (${catalog.length} offres)` : `NEXUS Commercial Service Catalog (${catalog.length})`}
             </h2>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                   <tr>
-                    <th className="py-2 pr-3">Code</th>
-                    <th className="py-2 pr-3">{isFr ? 'Offre' : 'Offer'}</th>
-                    <th className="py-2 pr-3">{isFr ? 'Prix FCFA' : 'Price FCFA'}</th>
-                    <th className="py-2 text-right">{isFr ? 'Action' : 'Action'}</th>
+                    <th className="py-2 pe-3">Code</th>
+                    <th className="py-2 pe-3">{isFr ? 'Offre' : 'Offer'}</th>
+                    <th className="py-2 pe-3">{isFr ? 'Prix FCFA' : 'Price FCFA'}</th>
+                    <th className="py-2 text-end">{isFr ? 'Action' : 'Action'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {catalog.map((item) => (
                     <tr key={item.code}>
-                      <td className="py-2.5 pr-3 font-mono text-blue-600 dark:text-blue-400">{item.code}</td>
-                      <td className="py-2.5 pr-3">
+                      <td className="py-2.5 pe-3 font-mono text-blue-600 dark:text-blue-400">{item.code}</td>
+                      <td className="py-2.5 pe-3">
                         <div className="font-semibold text-slate-900 dark:text-white">
                           {isFr ? item.nameFr : item.nameEn}
                         </div>
@@ -482,7 +520,7 @@ export const OwnerSpacePage: React.FC = () => {
                           {item.revenueType} · {item.billingUnit}
                         </div>
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="py-2.5 pe-3">
                         <input
                           type="number"
                           min={0}
@@ -493,7 +531,7 @@ export const OwnerSpacePage: React.FC = () => {
                           className="w-28 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 font-mono text-xs"
                         />
                       </td>
-                      <td className="py-2.5 text-right">
+                      <td className="py-2.5 text-end">
                         <button
                           type="button"
                           onClick={async () => {
@@ -524,6 +562,7 @@ export const OwnerSpacePage: React.FC = () => {
 
           <PlansAndPayPalSection
             lang={settings.language}
+            currency={activeCurrency}
             plans={plans}
             planHistory={planHistory}
             paypalStatus={paypalStatus}
@@ -549,24 +588,24 @@ export const OwnerSpacePage: React.FC = () => {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-start text-xs">
                   <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                     <tr>
-                      <th className="py-2 pr-3">ID / Nom</th>
-                      <th className="py-2 pr-3">Secteur & Pays</th>
-                      <th className="py-2 pr-3">Membres</th>
+                      <th className="py-2 pe-3">ID / Nom</th>
+                      <th className="py-2 pe-3">Secteur & Pays</th>
+                      <th className="py-2 pe-3">Membres</th>
                       <th className="py-2">Statut</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {allOrgs.map((org) => (
                       <tr key={org.id}>
-                        <td className="py-2.5 pr-3">
+                        <td className="py-2.5 pe-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{org.name}</div>
                           <div className="font-mono text-[11px] text-slate-500">{org.id}</div>
                         </td>
-                        <td className="py-2.5 pr-3">{org.sector} · {org.country} ({org.currency})</td>
-                        <td className="py-2.5 pr-3 font-mono">{org.membersCount ?? 1}</td>
+                        <td className="py-2.5 pe-3">{org.sector} · {org.country} ({org.currency})</td>
+                        <td className="py-2.5 pe-3 font-mono">{org.membersCount ?? 1}</td>
                         <td className="py-2.5 font-mono text-emerald-600 dark:text-emerald-400">{org.status}</td>
                       </tr>
                     ))}
@@ -775,7 +814,7 @@ export const OwnerSpacePage: React.FC = () => {
                   key={conv.id}
                   type="button"
                   onClick={() => void openThread(conv.id)}
-                  className={`w-full text-left rounded-lg border p-3 text-xs ${
+                  className={`w-full text-start rounded-lg border p-3 text-xs ${
                     selectedConv?.conversation.id === conv.id
                       ? 'border-blue-500 bg-blue-500/10'
                       : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729]'
@@ -853,15 +892,25 @@ export const OwnerSpacePage: React.FC = () => {
                           m.isInternalForward
                             ? 'border border-amber-500/40 bg-amber-500/10'
                             : m.senderRole === 'owner'
-                              ? 'bg-blue-600/10 ml-6'
-                              : 'bg-slate-50 dark:bg-[#070D1A] mr-6'
+                              ? 'bg-blue-600/10 ms-6'
+                              : 'bg-slate-50 dark:bg-[#070D1A] me-6'
                         }`}
                       >
                         <div className="flex justify-between font-mono text-[10px] text-slate-500 mb-1">
                           <span>
-                            {m.senderRole.toUpperCase()} {m.isInternalForward ? '· NOTE INTERNE PRIVÉE' : ''}
+                            {m.senderRole.toUpperCase()}{' '}
+                            {m.isInternalForward
+                              ? isFr ? '· NOTE INTERNE PRIVÉE' : '· PRIVATE INTERNAL NOTE'
+                              : ''}
                           </span>
-                          <span>{m.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                          <span>
+                            {formatDateWithLocale(m.createdAt, {
+                              language: settings.language,
+                              timezone: settings.timezone,
+                              dateFormat: settings.dateFormat,
+                              includeTime: true,
+                            })}
+                          </span>
                         </div>
                         <p className="whitespace-pre-wrap">{m.body}</p>
                       </div>
@@ -1158,7 +1207,14 @@ export const OwnerSpacePage: React.FC = () => {
                       <span>
                         {n.severity.toUpperCase()} · {n.channel} · {n.deliveryStatus}
                       </span>
-                      <span>{n.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                      <span>
+                        {formatDateWithLocale(n.createdAt, {
+                          language: settings.language,
+                          timezone: settings.timezone,
+                          dateFormat: settings.dateFormat,
+                          includeTime: true,
+                        })}
+                      </span>
                     </div>
                     <div className="font-semibold text-slate-900 dark:text-white">{n.title}</div>
                     <div className="text-slate-600 dark:text-slate-300">{n.body}</div>
@@ -1178,6 +1234,16 @@ export const OwnerSpacePage: React.FC = () => {
             />
           </div>
         </div>
+      )}
+
+      {currentPage === 'owner-auth-diagnostics' && (
+        <AuthDiagnosticsSection
+          diagnostics={authDiagnostics}
+          loading={diagLoading}
+          probing={diagProbing}
+          onRefresh={loadAuthDiagnostics}
+          onFeedback={setFeedback}
+        />
       )}
     </div>
   );

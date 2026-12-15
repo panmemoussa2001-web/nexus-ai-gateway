@@ -10,6 +10,14 @@ import {
 } from '../engine/policyEngine';
 import { TRANSLATIONS, TranslationPack } from '../i18n/translations';
 import {
+  getLanguageDirection,
+  normalizeCurrency,
+  normalizeDateFormat,
+  normalizeLanguage,
+  normalizeTimezone,
+} from '../../shared/i18n';
+import type { RbacProfileKey } from '../../shared/rbac';
+import {
   apiRequest,
   BackendHealthStatus,
   checkBackendHealth,
@@ -198,7 +206,7 @@ interface NexusContextValue {
   setUserAccountStatus: (userId: string, status: UserStatus) => Promise<AuthActionResult>;
   updateUserAccess: (
     userId: string,
-    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+    input: { role?: UserRole; permissions?: Partial<UserPermissions>; rbacProfile?: RbacProfileKey }
   ) => Promise<AuthActionResult>;
   listAdminAuditLogs: () => Promise<{ ok: boolean; logs?: AdminAuditEntry[]; error?: string }>;
   plansCatalog: BillingPlan[];
@@ -297,6 +305,12 @@ interface NexusContextValue {
   approveRequest: (requestId: string) => void;
   rejectRequest: (requestId: string) => void;
   updateSettings: (nextSettings: Partial<AppSettings>) => void;
+  updateLocalePreferences: (input: {
+    language?: AppSettings['language'];
+    timezone?: string;
+    dateFormat?: AppSettings['dateFormat'];
+    currency?: AppSettings['currency'];
+  }) => Promise<void>;
   resetDemoData: () => void;
 }
 
@@ -394,41 +408,51 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const activeWorkspace: PersistedWorkspace =
     workspaceMode === 'account' && user && accountState ? accountState : demoState;
-  const activeLanguage = activeWorkspace.settings.language;
+  const activeLanguage = normalizeLanguage(activeWorkspace.settings.language, 'fr');
+  const activeLanguageRef = useRef(activeLanguage);
+  activeLanguageRef.current = activeLanguage;
 
   const refreshDashboardSummary = useCallback(async (): Promise<DashboardSummary | null> => {
     const res = await apiRequest<{ summary?: DashboardSummary }>('/api/dashboard/summary', {
       method: 'GET',
-      lang: activeLanguage,
+      lang: activeLanguageRef.current,
     });
     if (res.ok && res.data?.summary) {
       setDashboardSummary(res.data.summary);
       return res.data.summary;
     }
     return null;
-  }, [activeLanguage]);
+  }, []);
 
   const fetchAccountWorkspace = useCallback(async () => {
     const wsRes = await apiRequest<{ workspace?: PersistedWorkspace }>('/api/workspace', {
       method: 'GET',
-      lang: activeLanguage,
+      lang: activeLanguageRef.current,
     });
     if (wsRes.ok && wsRes.data?.workspace) {
       skipNextAccountSyncRef.current = true;
+      const wsSettings = wsRes.data.workspace.settings ?? DEFAULT_SETTINGS;
       setAccountState({
         agents: wsRes.data.workspace.agents ?? [],
         policy: wsRes.data.workspace.policy ?? DEFAULT_POLICY,
         approvals: wsRes.data.workspace.approvals ?? [],
         auditLogs: wsRes.data.workspace.auditLogs ?? [],
-        settings: wsRes.data.workspace.settings ?? DEFAULT_SETTINGS,
+        settings: {
+          ...DEFAULT_SETTINGS,
+          ...wsSettings,
+          language: normalizeLanguage(wsSettings.language, 'fr'),
+          timezone: normalizeTimezone(wsSettings.timezone, DEFAULT_SETTINGS.timezone),
+          dateFormat: normalizeDateFormat(wsSettings.dateFormat, DEFAULT_SETTINGS.dateFormat),
+          currency: normalizeCurrency(wsSettings.currency, DEFAULT_SETTINGS.currency),
+        },
       });
     }
-  }, [activeLanguage]);
+  }, []);
 
   const refreshOrganizations = useCallback(async (): Promise<OrganizationRecord[]> => {
     const res = await apiRequest<{ organizations?: OrganizationRecord[] }>('/api/orgs', {
       method: 'GET',
-      lang: activeLanguage,
+      lang: activeLanguageRef.current,
     });
     if (res.ok && res.data?.organizations) {
       setOrganizations(res.data.organizations);
@@ -440,13 +464,13 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return res.data.organizations;
     }
     return [];
-  }, [activeLanguage]);
+  }, []);
 
   const refreshBillingOverview = useCallback(async (): Promise<BillingOverview | null> => {
     setBillingLoading(true);
     const res = await apiRequest<{ overview?: BillingOverview }>('/api/billing/overview', {
       method: 'GET',
-      lang: activeLanguage,
+      lang: activeLanguageRef.current,
     });
     setBillingLoading(false);
     if (res.ok && res.data?.overview) {
@@ -461,27 +485,28 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return res.data.overview;
     }
     return null;
-  }, [activeLanguage]);
+  }, []);
 
   const refreshPublicAppConfig = useCallback(async (): Promise<PublicAppConfig | null> => {
     const res = await apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
       method: 'GET',
-      lang: activeLanguage,
+      lang: activeLanguageRef.current,
     });
     if (res.ok && res.data?.config) {
       setPublicAppConfig(res.data.config);
       return res.data.config;
     }
     return null;
-  }, [activeLanguage]);
+  }, []);
 
   const refreshBackendHealth = useCallback(async (): Promise<BackendHealthStatus> => {
-    const health = await checkBackendHealth(activeLanguage);
+    const lang = activeLanguageRef.current;
+    const health = await checkBackendHealth(lang);
     setBackendHealth(health);
     const [adminRes, plansRes, cfgRes] = await Promise.all([
       apiRequest<AdminStatusInfo>('/api/auth/admin-status', {
         method: 'GET',
-        lang: activeLanguage,
+        lang,
       }),
       apiRequest<{
         plans?: BillingPlan[];
@@ -489,11 +514,11 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         multiProviderReadiness?: MultiProviderReadiness;
       }>('/api/plans', {
         method: 'GET',
-        lang: activeLanguage,
+        lang,
       }),
       apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
         method: 'GET',
-        lang: activeLanguage,
+        lang,
       }),
     ]);
     if (adminRes.ok && adminRes.data) {
@@ -512,9 +537,9 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPublicAppConfig(cfgRes.data.config);
     }
     return health;
-  }, [activeLanguage]);
+  }, []);
 
-  // Bootstrap authentication state and backend connectivity on load
+  // Bootstrap authentication state and backend connectivity once on initial mount
   useEffect(() => {
     let active = true;
     (async () => {
@@ -632,7 +657,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [workspaceMode, user]
   );
 
-  // Sync theme, html lang, and document title
+  // Sync theme, html lang, html dir (RTL/LTR), and document title
   useEffect(() => {
     const root = document.documentElement;
     if (activeWorkspace.settings.theme === 'dark') {
@@ -640,9 +665,11 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       root.classList.remove('dark');
     }
-    root.lang = activeWorkspace.settings.language;
+    const normalizedLang = normalizeLanguage(activeWorkspace.settings.language, 'fr');
+    root.lang = normalizedLang;
+    root.dir = getLanguageDirection(normalizedLang);
     document.title = `${activeWorkspace.settings.appName} — ${
-      TRANSLATIONS[activeWorkspace.settings.language].tagline
+      TRANSLATIONS[normalizedLang].tagline
     }`;
   }, [
     activeWorkspace.settings.theme,
@@ -960,7 +987,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateUserAccess = async (
     userId: string,
-    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+    input: { role?: UserRole; permissions?: Partial<UserPermissions>; rbacProfile?: RbacProfileKey }
   ): Promise<AuthActionResult> => {
     const res = await apiRequest<{ user?: AuthUser }>(
       `/api/admin/users/${encodeURIComponent(userId)}/access`,
@@ -1314,8 +1341,52 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateSettings = (nextSettings: Partial<AppSettings>) => {
     setActiveWorkspace((prev) => ({
       ...prev,
-      settings: { ...prev.settings, ...nextSettings },
+      settings: {
+        ...prev.settings,
+        ...nextSettings,
+        language: normalizeLanguage(nextSettings.language ?? prev.settings.language, 'fr'),
+      },
     }));
+  };
+
+  const updateLocalePreferences = async (input: {
+    language?: AppSettings['language'];
+    timezone?: string;
+    dateFormat?: AppSettings['dateFormat'];
+    currency?: AppSettings['currency'];
+  }) => {
+    const nextLanguage = input.language
+      ? normalizeLanguage(input.language, activeLanguage)
+      : activeLanguage;
+    const nextTimezone = input.timezone
+      ? normalizeTimezone(input.timezone, activeWorkspace.settings.timezone ?? 'Africa/Dakar')
+      : activeWorkspace.settings.timezone;
+    const nextDateFormat = input.dateFormat
+      ? normalizeDateFormat(input.dateFormat, activeWorkspace.settings.dateFormat ?? 'DD/MM/YYYY')
+      : activeWorkspace.settings.dateFormat;
+    const nextCurrency = input.currency
+      ? normalizeCurrency(input.currency, activeWorkspace.settings.currency ?? 'XOF')
+      : activeWorkspace.settings.currency;
+
+    updateSettings({
+      language: nextLanguage,
+      timezone: nextTimezone,
+      dateFormat: nextDateFormat,
+      currency: nextCurrency,
+    });
+
+    if (user && workspaceMode === 'account') {
+      await apiRequest('/api/account/language', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          language: nextLanguage,
+          timezone: nextTimezone,
+          dateFormat: nextDateFormat,
+          currency: nextCurrency,
+        }),
+        lang: nextLanguage,
+      });
+    }
   };
 
   const resetDemoData = () => {
@@ -1329,7 +1400,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
-  const t = TRANSLATIONS[activeWorkspace.settings.language];
+  const t = TRANSLATIONS[activeLanguage];
 
   return (
     <NexusContext.Provider
@@ -1400,6 +1471,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         approveRequest,
         rejectRequest,
         updateSettings,
+        updateLocalePreferences,
         resetDemoData,
       }}
     >

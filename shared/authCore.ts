@@ -14,6 +14,17 @@ import type {
   UserRole,
   UserStatus,
 } from '../src/types/nexus';
+import {
+  normalizeCurrency,
+  normalizeDateFormat,
+  normalizeLanguage,
+  normalizeTimezone,
+} from './i18n';
+import {
+  isValidRbacProfile,
+  resolveRbacAccessPatch,
+  type RbacProfileKey,
+} from './rbac';
 import { isValidPhoneNumber, normalizePhoneNumber, type ClientSmsHooks } from './smsService';
 
 export interface SqlDatabase {
@@ -154,6 +165,9 @@ const DEFAULT_PERSONAL_SETTINGS: AppSettings = {
   appName: 'NEXUS AI GATEWAY',
   language: 'fr',
   theme: 'dark',
+  timezone: 'Africa/Dakar',
+  dateFormat: 'DD/MM/YYYY',
+  currency: 'XOF',
 };
 
 const PBKDF2_ITERATIONS = 100_000;
@@ -1623,12 +1637,20 @@ export class NexusAuthService {
     }
 
     const fallback = createEmptyPersonalWorkspace();
+    const rawSettings = safeJsonParse<AppSettings>(row.settings_json, fallback.settings);
     return {
       agents: safeJsonParse<DemoAgent[]>(row.agents_json, fallback.agents),
       policy: safeJsonParse<PolicyConfig>(row.policy_json, fallback.policy),
       approvals: safeJsonParse<HumanApprovalRequest[]>(row.approvals_json, fallback.approvals),
       auditLogs: safeJsonParse<AuditLogEntry[]>(row.audit_logs_json, fallback.auditLogs),
-      settings: safeJsonParse<AppSettings>(row.settings_json, fallback.settings),
+      settings: {
+        appName: rawSettings?.appName || fallback.settings.appName,
+        language: normalizeLanguage(rawSettings?.language, fallback.settings.language),
+        theme: rawSettings?.theme === 'light' ? 'light' : 'dark',
+        timezone: normalizeTimezone(rawSettings?.timezone, 'Africa/Dakar'),
+        dateFormat: normalizeDateFormat(rawSettings?.dateFormat, 'DD/MM/YYYY'),
+        currency: normalizeCurrency(rawSettings?.currency, 'XOF'),
+      },
       updatedAt: row.updated_at,
     };
   }
@@ -1969,7 +1991,11 @@ export class NexusAuthService {
   async updateUserAccessByAdmin(
     adminUserId: string,
     targetUserId: string,
-    input: { role?: UserRole; permissions?: Partial<UserPermissions> }
+    input: {
+      role?: UserRole;
+      permissions?: Partial<UserPermissions>;
+      rbacProfile?: RbacProfileKey;
+    }
   ): Promise<{ ok: true; user: AuthUser } | ServiceError> {
     const admin = await this.db.get<{ role: UserRole; status: UserStatus }>(
       'SELECT role, status FROM users WHERE id = ?',
@@ -1989,7 +2015,18 @@ export class NexusAuthService {
       return { ok: false, status: 404, code: 'USER_NOT_FOUND', error: 'Compte utilisateur introuvable.' };
     }
 
-    const nextRole = input.role ?? target.role;
+    let nextRole: UserRole = input.role ?? target.role;
+    let nextPermsInput = input.permissions;
+
+    if (input.rbacProfile !== undefined) {
+      if (!isValidRbacProfile(input.rbacProfile)) {
+        return { ok: false, status: 400, code: 'INVALID_ROLE', error: 'Profil RBAC invalide.' };
+      }
+      const resolved = resolveRbacAccessPatch(input.rbacProfile);
+      nextRole = resolved.role;
+      nextPermsInput = resolved.permissions;
+    }
+
     if (nextRole !== 'client' && nextRole !== 'admin') {
       return { ok: false, status: 400, code: 'INVALID_ROLE', error: 'Rôle invalide.' };
     }
@@ -2004,10 +2041,10 @@ export class NexusAuthService {
 
     const currentPerms = parsePermissions(target.permissions_json);
     const nextPerms: UserPermissions = {
-      canManageAgents: input.permissions?.canManageAgents ?? currentPerms.canManageAgents,
-      canEditPolicies: input.permissions?.canEditPolicies ?? currentPerms.canEditPolicies,
-      canSimulate: input.permissions?.canSimulate ?? currentPerms.canSimulate,
-      canReviewApprovals: input.permissions?.canReviewApprovals ?? currentPerms.canReviewApprovals,
+      canManageAgents: nextPermsInput?.canManageAgents ?? currentPerms.canManageAgents,
+      canEditPolicies: nextPermsInput?.canEditPolicies ?? currentPerms.canEditPolicies,
+      canSimulate: nextPermsInput?.canSimulate ?? currentPerms.canSimulate,
+      canReviewApprovals: nextPermsInput?.canReviewApprovals ?? currentPerms.canReviewApprovals,
     };
 
     await this.db.run(

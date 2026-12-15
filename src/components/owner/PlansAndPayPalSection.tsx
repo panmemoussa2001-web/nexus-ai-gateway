@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, CreditCard, ExternalLink, History, Link2, ShieldAlert, ShieldCheck, Unlink } from 'lucide-react';
-import { formatFcfa } from '../../../shared/billing';
+import { formatFcfa, formatMoney } from '../../../shared/billing';
+import { formatDateWithLocale, type CurrencyCode } from '../../../shared/i18n';
 import { apiRequest } from '../../lib/apiClient';
 import type {
   BillingPlan,
@@ -13,6 +14,7 @@ import type {
 
 interface Props {
   lang: Language;
+  currency?: CurrencyCode;
   plans: BillingPlan[];
   planHistory: PlanChangeLogRecord[];
   paypalStatus: OwnerPayPalStatus | null;
@@ -23,6 +25,7 @@ interface Props {
 
 export const PlansAndPayPalSection: React.FC<Props> = ({
   lang,
+  currency = 'XOF',
   plans,
   planHistory,
   paypalStatus,
@@ -125,7 +128,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                     {p.code}
                   </span>
                   <span className="font-mono text-blue-600 dark:text-blue-400">
-                    {formatFcfa(p.monthlyPriceFcfa, lang)} / mois
+                    {formatMoney(p.monthlyPriceFcfa, currency, lang)} / {isFr ? 'mois' : 'mo'}
                   </span>
                 </div>
 
@@ -198,7 +201,9 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             <div className="max-h-36 overflow-y-auto space-y-1">
               {planHistory.map((h) => (
                 <div key={h.id} className="text-[11px] text-slate-600 dark:text-slate-300">
-                  <span className="font-mono text-slate-500">{h.createdAt.slice(0, 16).replace('T', ' ')}</span> ·{' '}
+                  <span className="font-mono text-slate-500">
+                    {formatDateWithLocale(h.createdAt, { language: lang, includeTime: true })}
+                  </span> ·{' '}
                   {h.summary}
                 </div>
               ))}
@@ -268,7 +273,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             </div>
-            <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+            <ol className="list-decimal ps-5 space-y-1 text-slate-600 dark:text-slate-300">
               <li>
                 {isFr
                   ? 'Créez une application REST Live ou Sandbox sur developer.paypal.com avec votre compte PayPal Business vérifié.'
@@ -308,7 +313,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                   : 'Secure PayPal Business Disconnection Checklist'}
               </span>
             </div>
-            <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+            <ol className="list-decimal ps-5 space-y-1 text-slate-600 dark:text-slate-300">
               <li>
                 {isFr
                   ? 'Supprimez ou révoquez le Client Secret dans PayPal Developer → Apps & Credentials.'
@@ -371,7 +376,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                   : 'Senegal Business Eligibility & Security'}
               </span>
             </div>
-            <ul className="space-y-1 text-slate-600 dark:text-slate-300 list-disc pl-4">
+            <ul className="space-y-1 text-slate-600 dark:text-slate-300 list-disc ps-4">
               <li>
                 {isFr
                   ? 'Compte PayPal Business requis pour l’encaissement marchand : vérifiez l’éligibilité de réception commerciale au Sénégal et la devise acceptée.'
@@ -402,21 +407,24 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                   <tr>
-                    <th className="py-2 pr-3">{isFr ? 'Référence' : 'Reference'}</th>
-                    <th className="py-2 pr-3">{isFr ? 'Client' : 'Customer'}</th>
-                    <th className="py-2 pr-3">{isFr ? 'Montant' : 'Amount'}</th>
+                    <th className="py-2 pe-3">{isFr ? 'Référence' : 'Reference'}</th>
+                    <th className="py-2 pe-3">{isFr ? 'Client' : 'Customer'}</th>
+                    <th className="py-2 pe-3">{isFr ? 'Montant' : 'Amount'}</th>
                     <th className="py-2">{isFr ? 'Statut' : 'Status'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {paypalPayments.slice(0, 10).map((p) => (
                     <tr key={p.id}>
-                      <td className="py-2 pr-3 font-mono">{p.orderReference}</td>
-                      <td className="py-2 pr-3">{p.userEmail ?? p.userId}</td>
-                      <td className="py-2 pr-3 font-mono">{formatFcfa(p.amountFcfa, lang)}</td>
+                      <td className="py-2 pe-3 font-mono">{p.orderReference}</td>
+                      <td className="py-2 pe-3">{p.userEmail ?? p.userId}</td>
+                      <td className="py-2 pe-3 font-mono">
+                        {formatMoney(p.amountFcfa, currency, lang)}
+                        {currency !== 'XOF' ? ` (${formatFcfa(p.amountFcfa, lang)})` : ''}
+                      </td>
                       <td className="py-2 font-mono">{p.status}</td>
                     </tr>
                   ))}

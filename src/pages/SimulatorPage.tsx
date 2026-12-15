@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Play, ShieldCheck } from 'lucide-react';
+import { formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { ACTION_CATEGORY_LIST, validateSimulationInput } from '../engine/policyEngine';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import {
   ActionCategory,
+  DemoAgent,
   EvaluationResult,
   GatewayActionRecord,
   IntegrationRecord,
@@ -34,24 +37,24 @@ const DEMO_PRESETS: DemoPreset[] = [
     descriptionFr: 'Consulter le rapport mensuel de gouvernance opérationnelle interne.',
   },
   {
-    labelEn: 'Send a simulated email',
-    labelFr: 'Envoyer un e-mail simulé',
-    actionEn: 'Send a simulated email',
-    actionFr: 'Envoyer un e-mail simulé',
+    labelEn: 'Send an external email',
+    labelFr: 'Envoyer un e-mail externe',
+    actionEn: 'Send compliance briefing email',
+    actionFr: 'Envoyer une note de conformité par e-mail',
     category: 'external_communication',
     amount: 0,
-    descriptionEn: 'Send simulated quarterly compliance briefing to partner contacts.',
-    descriptionFr: 'Envoyer une note de conformité trimestrielle simulée aux partenaires.',
+    descriptionEn: 'Send quarterly compliance briefing to registered partner contacts.',
+    descriptionFr: 'Envoyer une note de conformité trimestrielle aux partenaires enregistrés.',
   },
   {
-    labelEn: 'Request a simulated payment',
-    labelFr: 'Demander un paiement simulé',
-    actionEn: 'Request a simulated payment',
-    actionFr: 'Demander un paiement simulé',
+    labelEn: 'Request a payment transfer',
+    labelFr: 'Demander un règlement financier',
+    actionEn: 'Request supplier invoice settlement',
+    actionFr: 'Demander un règlement facture fournisseur',
     category: 'financial_transaction',
-    amount: 1850,
-    descriptionEn: 'Simulated settlement transfer for approved software vendor invoice.',
-    descriptionFr: 'Virement de règlement simulé pour une facture fournisseur approuvée.',
+    amount: 25000,
+    descriptionEn: 'Settlement transfer for approved supplier vendor invoice.',
+    descriptionFr: 'Virement de règlement pour une facture fournisseur approuvée.',
   },
   {
     labelEn: 'Delete a restricted file',
@@ -91,6 +94,8 @@ export const SimulatorPage: React.FC = () => {
     workspaceMode,
     activeOrganizationId,
     agents,
+    billingOverview,
+    refreshDashboardSummary,
     simulateAction,
     settings,
     canPerform,
@@ -99,8 +104,31 @@ export const SimulatorPage: React.FC = () => {
   } = useNexus();
   const canSimulate = canPerform('canSimulate');
   const isFr = settings.language === 'fr';
+  const isAccount = Boolean(user && workspaceMode === 'account');
+  const activeCurrency = settings.currency ?? 'XOF';
 
-  const [agentId, setAgentId] = useState<string>(agents[0]?.id ?? '');
+  const availableAgents = useMemo<DemoAgent[]>(() => {
+    const byId = new Map<string, DemoAgent>();
+    for (const a of agents) {
+      byId.set(a.id, a);
+    }
+    if (isAccount) {
+      for (const s of billingOverview?.agents ?? []) {
+        if (s.status === 'deleted' || s.status === 'pending_payment') continue;
+        byId.set(s.id, {
+          id: s.id,
+          name: s.name,
+          purpose: s.description,
+          category: s.category,
+          status: s.status === 'active' ? 'enabled' : 'disabled',
+          createdAt: s.createdAt,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [agents, billingOverview, isAccount]);
+
+  const [agentId, setAgentId] = useState<string>(availableAgents[0]?.id ?? '');
   const [requestedAction, setRequestedAction] = useState<string>(
     isFr ? DEMO_PRESETS[0].actionFr : DEMO_PRESETS[0].actionEn
   );
@@ -110,21 +138,23 @@ export const SimulatorPage: React.FC = () => {
     isFr ? DEMO_PRESETS[0].descriptionFr : DEMO_PRESETS[0].descriptionEn
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
   const [selectedIntegrationId, setSelectedIntegrationId] = useState<string>('');
   const [serverAction, setServerAction] = useState<GatewayActionRecord | null>(null);
 
   useEffect(() => {
-    if (agents.length === 0) {
+    if (availableAgents.length === 0) {
       setAgentId('');
-    } else if (!agents.some((a) => a.id === agentId)) {
-      setAgentId(agents[0].id);
+    } else if (!availableAgents.some((a) => a.id === agentId)) {
+      setAgentId(availableAgents[0].id);
     }
-  }, [agents, agentId]);
+  }, [availableAgents, agentId]);
 
   useEffect(() => {
-    if (user && workspaceMode === 'account') {
+    if (isAccount) {
       apiRequest<{ integrations?: IntegrationRecord[] }>('/api/integrations', {
         method: 'GET',
         lang: settings.language,
@@ -136,8 +166,9 @@ export const SimulatorPage: React.FC = () => {
     } else {
       setIntegrations([]);
       setServerAction(null);
+      setServerError(null);
     }
-  }, [user, workspaceMode, settings.language]);
+  }, [isAccount, settings.language]);
 
   const applyPreset = (preset: DemoPreset) => {
     setRequestedAction(isFr ? preset.actionFr : preset.actionEn);
@@ -145,11 +176,73 @@ export const SimulatorPage: React.FC = () => {
     setAmountInput(String(preset.amount));
     setDescription(isFr ? preset.descriptionFr : preset.descriptionEn);
     setErrors({});
+    setServerError(null);
   };
 
-  const handleCheckAction = (e: React.FormEvent) => {
+  const executeServerOrDemoEvaluation = async (payload: {
+    targetAgentId: string;
+    actionName: string;
+    actionCategory: ActionCategory;
+    parsedAmount: number;
+    actionDescription: string;
+  }) => {
+    setServerError(null);
+    setServerAction(null);
+
+    if (isAccount) {
+      setSubmitting(true);
+      const res = await apiRequest<{
+        action?: GatewayActionRecord;
+        evaluation?: EvaluationResult;
+      }>('/api/governance/actions', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationId: activeOrganizationId,
+          agentId: payload.targetAgentId,
+          requestedAction: payload.actionName,
+          category: payload.actionCategory,
+          amount: payload.parsedAmount,
+          currency: activeCurrency,
+          description: payload.actionDescription,
+          integrationId: selectedIntegrationId || null,
+        }),
+        lang: settings.language,
+      });
+      setSubmitting(false);
+
+      if (!res.ok) {
+        setServerError(
+          res.error ??
+            (isFr
+              ? 'Échec de l’évaluation serveur de l’action.'
+              : 'Server action evaluation failed.')
+        );
+        return;
+      }
+
+      if (res.data?.evaluation) {
+        setResult(res.data.evaluation);
+      }
+      if (res.data?.action) {
+        setServerAction(res.data.action);
+      }
+      await refreshDashboardSummary();
+      return;
+    }
+
+    const evaluation = simulateAction({
+      agentId: payload.targetAgentId,
+      requestedAction: payload.actionName,
+      category: payload.actionCategory,
+      amount: payload.parsedAmount,
+      description: payload.actionDescription,
+    });
+    setResult(evaluation);
+  };
+
+  const handleCheckAction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSimulate) return;
+    if (!canSimulate || submitting) return;
     const parsedAmount = amountInput.trim() === '' ? NaN : Number(amountInput);
 
     const validationErrors = validateSimulationInput({
@@ -173,43 +266,18 @@ export const SimulatorPage: React.FC = () => {
     }
 
     setErrors({});
-    setServerAction(null);
-    if (user && workspaceMode === 'account') {
-      apiRequest<{ action?: GatewayActionRecord; evaluation?: EvaluationResult }>(
-        '/api/governance/actions',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            organizationId: activeOrganizationId,
-            agentId,
-            requestedAction,
-            category,
-            amount: parsedAmount,
-            description,
-            integrationId: selectedIntegrationId || null,
-          }),
-          lang: settings.language,
-        }
-      ).then((res) => {
-        if (res.ok && res.data?.evaluation) {
-          setResult(res.data.evaluation);
-          setServerAction(res.data.action ?? null);
-        }
-      });
-    }
-    const evaluation = simulateAction({
-      agentId,
-      requestedAction,
-      category,
-      amount: parsedAmount,
-      description,
+    await executeServerOrDemoEvaluation({
+      targetAgentId: agentId,
+      actionName: requestedAction,
+      actionCategory: category,
+      parsedAmount,
+      actionDescription: description,
     });
-    setResult(evaluation);
   };
 
-  const handleTestIncomplete = () => {
-    if (!canSimulate) return;
-    const selectedId = agentId || agents[0]?.id || '';
+  const handleTestIncomplete = async () => {
+    if (!canSimulate || submitting) return;
+    const selectedId = agentId || availableAgents[0]?.id || '';
     if (!selectedId) {
       setErrors({ agentId: t.simulator.errAgent });
       return;
@@ -225,15 +293,23 @@ export const SimulatorPage: React.FC = () => {
     setDescription(descText);
     setAmountInput('0');
 
-    const evaluation = simulateAction({
-      agentId: selectedId,
-      requestedAction: actionText,
-      category: 'unclassified',
-      amount: 0,
-      description: descText,
+    await executeServerOrDemoEvaluation({
+      targetAgentId: selectedId,
+      actionName: actionText,
+      actionCategory: 'unclassified',
+      parsedAmount: 0,
+      actionDescription: descText,
     });
-    setResult(evaluation);
   };
+
+  const formattedTimestamp = result
+    ? formatDateWithLocale(result.timestamp, {
+        language: settings.language,
+        timezone: settings.timezone,
+        dateFormat: settings.dateFormat,
+        includeTime: true,
+      })
+    : '';
 
   return (
     <div className="space-y-6">
@@ -246,10 +322,16 @@ export const SimulatorPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Simulation Disclaimer */}
+      {/* Mode Disclaimer */}
       <div className="flex items-start gap-2.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-xs sm:text-sm text-blue-900 dark:text-blue-200">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-        <span>{t.simulator.disclaimer}</span>
+        <span>
+          {isAccount
+            ? isFr
+              ? 'Passerelle serveur active : chaque soumission est évaluée de façon déterministe, journalisée dans votre chaîne SHA-256 et dispatchée uniquement sur ALLOW vers le connecteur sélectionné.'
+              : 'Live server gateway active: every submission is deterministically evaluated, sealed into your SHA-256 audit chain, and dispatched only on ALLOW to the chosen connector.'
+            : t.simulator.disclaimer}
+        </span>
       </div>
 
       {!canSimulate && (
@@ -261,7 +343,16 @@ export const SimulatorPage: React.FC = () => {
         </div>
       )}
 
-      {/* Quick Demo Presets */}
+      {serverError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
+        >
+          {serverError}
+        </div>
+      )}
+
+      {/* Quick Presets */}
       <section className="space-y-2">
         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
           {t.simulator.presetsTitle}
@@ -291,7 +382,9 @@ export const SimulatorPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Input Form */}
         <form
-          onSubmit={handleCheckAction}
+          onSubmit={(e) => {
+            void handleCheckAction(e);
+          }}
           noValidate
           className="lg:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-4"
         >
@@ -313,12 +406,28 @@ export const SimulatorPage: React.FC = () => {
                 className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 <option value="">{t.simulator.selectAgent}</option>
-                {agents.map((a) => (
+                {availableAgents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name} ({a.status === 'enabled' ? t.common.enabled : t.common.disabled})
                   </option>
                 ))}
               </select>
+              {availableAgents.length === 0 && !errors.agentId && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                  <span>
+                    {isFr
+                      ? 'Aucun agent enregistré.'
+                      : 'No registered agent yet.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('agents')}
+                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {isFr ? 'Enregistrer un agent' : 'Register an agent'}
+                  </button>
+                </div>
+              )}
               {errors.agentId && (
                 <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
                   {errors.agentId}
@@ -379,7 +488,7 @@ export const SimulatorPage: React.FC = () => {
                 htmlFor="sim-amount"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                {t.simulator.amountLabel}
+                {t.simulator.amountLabel} (FCFA)
               </label>
               <input
                 id="sim-amount"
@@ -426,7 +535,7 @@ export const SimulatorPage: React.FC = () => {
             )}
           </div>
 
-          {user && workspaceMode === 'account' && (
+          {isAccount && (
             <div>
               <label
                 htmlFor="sim-integration"
@@ -443,7 +552,9 @@ export const SimulatorPage: React.FC = () => {
                 className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs text-slate-900 dark:text-white"
               >
                 <option value="">
-                  {isFr ? 'Évaluation seule (aucun connecteur externe)' : 'Evaluation only (no external connector)'}
+                  {isFr
+                    ? 'Évaluation seule (aucun connecteur externe)'
+                    : 'Evaluation only (no external connector)'}
                 </option>
                 {integrations.map((intItem) => (
                   <option key={intItem.id} value={intItem.id}>
@@ -457,17 +568,22 @@ export const SimulatorPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="submit"
-              disabled={!canSimulate}
+              disabled={!canSimulate || submitting}
+              data-testid="simulator-submit-btn"
               className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap"
             >
               <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{t.simulator.checkActionBtn}</span>
+              <span>
+                {submitting ? (isFr ? 'Évaluation...' : 'Evaluating...') : t.simulator.checkActionBtn}
+              </span>
             </button>
 
             <button
               type="button"
-              disabled={!canSimulate}
-              onClick={handleTestIncomplete}
+              disabled={!canSimulate || submitting}
+              onClick={() => {
+                void handleTestIncomplete();
+              }}
               className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
               <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
@@ -479,6 +595,7 @@ export const SimulatorPage: React.FC = () => {
         {/* Evaluation Output */}
         <section
           aria-live="polite"
+          data-testid="simulator-result-panel"
           className="lg:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 flex flex-col justify-between"
         >
           <div className="space-y-4">
@@ -531,7 +648,7 @@ export const SimulatorPage: React.FC = () => {
                       {t.simulator.explanationLabel}
                     </dt>
                     <dd className="mt-1 text-slate-700 dark:text-slate-200 leading-relaxed">
-                      {settings.language === 'fr' ? result.explanationFr : result.explanationEn}
+                      {isFr ? result.explanationFr : result.explanationEn}
                     </dd>
                   </div>
 
@@ -545,7 +662,7 @@ export const SimulatorPage: React.FC = () => {
                     <div>
                       <dt className="text-slate-500 dark:text-slate-400">{t.common.amount}</dt>
                       <dd className="mt-0.5 font-mono text-slate-700 dark:text-slate-300">
-                        ${result.amount.toLocaleString('en-US')}
+                        {formatMoney(result.amount, activeCurrency, settings.language)}
                       </dd>
                     </div>
                     <div>
@@ -557,17 +674,23 @@ export const SimulatorPage: React.FC = () => {
                     <div>
                       <dt className="text-slate-500 dark:text-slate-400">{t.common.timestamp}</dt>
                       <dd className="mt-0.5 font-mono text-slate-700 dark:text-slate-300">
-                        {result.timestamp.slice(0, 19).replace('T', ' ')}
+                        {formattedTimestamp}
                       </dd>
                     </div>
                   </div>
 
                   {serverAction && (
-                    <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-2.5 text-xs space-y-1">
+                    <div
+                      data-testid="simulator-server-execution"
+                      className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-2.5 text-xs space-y-1"
+                    >
                       <div className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                        {serverAction.requestId} · risque {serverAction.riskLevel.toUpperCase()} · {serverAction.executionStatus}
+                        {serverAction.requestId} · {isFr ? 'RISQUE' : 'RISK'}{' '}
+                        {serverAction.riskLevel.toUpperCase()} · {serverAction.executionStatus}
                       </div>
-                      <div className="text-slate-600 dark:text-slate-300">{serverAction.executionDetail}</div>
+                      <div className="text-slate-600 dark:text-slate-300">
+                        {serverAction.executionDetail}
+                      </div>
                     </div>
                   )}
                 </dl>

@@ -11,7 +11,12 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { formatFcfa } from '../../shared/billing';
+import { CONVERSION_RATES_FROM_XOF, formatFcfa, formatMoney } from '../../shared/billing';
+import {
+  CURRENCY_OPTIONS,
+  formatDateWithLocale,
+  getBcp47Locale,
+} from '../../shared/i18n';
 import { isTrustedProviderCheckoutUrl } from '../../shared/paymentProviders';
 import {
   formatPaymentMethodLabel,
@@ -43,11 +48,21 @@ export const BillingPage: React.FC = () => {
     startWaveCheckout,
     verifyWavePayment,
     settings,
+    updateLocalePreferences,
     navigate,
     t,
   } = useNexus();
 
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
+  const formatPrice = (fcfa: number) => formatMoney(fcfa, activeCurrency, settings.language);
+  const formatLocaleDate = (iso: string | null | undefined, includeTime = false) =>
+    formatDateWithLocale(iso, {
+      language: settings.language,
+      timezone: settings.timezone,
+      dateFormat: settings.dateFormat,
+      includeTime,
+    });
   const multiReadiness = billingOverview?.multiProviderReadiness ?? publicMultiProviderReadiness;
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodCode>(() =>
     getDefaultSelectedMethod(multiReadiness)
@@ -252,21 +267,60 @@ export const BillingPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={billingLoading}
-          onClick={() => {
-            void refreshBillingOverview();
-            void loadUsageCredits();
-          }}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 self-start sm:self-auto"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{t.account.refreshSessionsBtn}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div
+            role="group"
+            aria-label={isFr ? 'Devise d’affichage' : 'Display currency'}
+            className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1"
+          >
+            {CURRENCY_OPTIONS.map((curr) => (
+              <button
+                key={curr.code}
+                type="button"
+                onClick={() => {
+                  void updateLocalePreferences({ currency: curr.code });
+                }}
+                data-testid={`billing-currency-switcher-${curr.code}`}
+                aria-pressed={activeCurrency === curr.code}
+                className={`rounded px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                  activeCurrency === curr.code
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {curr.code}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={billingLoading}
+            onClick={() => {
+              void refreshBillingOverview();
+              void loadUsageCredits();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.account.refreshSessionsBtn}</span>
+          </button>
+        </div>
       </div>
 
       <WaveConfigBanner readiness={readiness} multiReadiness={multiReadiness} />
+
+      {activeCurrency !== 'XOF' && (
+        <div
+          role="note"
+          data-testid="billing-currency-conversion-notice"
+          className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-900 dark:text-blue-200"
+        >
+          {isFr
+            ? `Affichage indicatif en ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Les montants officiels facturés sont libellés en FCFA (XOF).`
+            : `Indicative display in ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Official billed amounts are settled in FCFA (XOF).`}
+        </div>
+      )}
 
       <PaymentMethodSelector
         compact
@@ -424,7 +478,12 @@ export const BillingPage: React.FC = () => {
               <div>
                 <dt className="text-xs text-slate-500 dark:text-slate-400">{t.saas.monthlyRate}</dt>
                 <dd className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                  {formatFcfa(sub.monthlyPriceFcfa, settings.language)}
+                  {formatPrice(sub.monthlyPriceFcfa)}
+                  {activeCurrency !== 'XOF' && (
+                    <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                      {formatFcfa(sub.monthlyPriceFcfa, settings.language)}
+                    </span>
+                  )}
                 </dd>
               </div>
               <div>
@@ -436,7 +495,7 @@ export const BillingPage: React.FC = () => {
               <div>
                 <dt className="text-xs text-slate-500 dark:text-slate-400">{t.saas.expiryDate}</dt>
                 <dd className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
-                  {sub.currentPeriodEnd ? sub.currentPeriodEnd.slice(0, 10) : '—'}
+                  {sub.currentPeriodEnd ? formatLocaleDate(sub.currentPeriodEnd) : '—'}
                 </dd>
               </div>
               <div>
@@ -484,7 +543,8 @@ export const BillingPage: React.FC = () => {
             </h2>
           </div>
           <div className="font-mono text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-            {creditsBalance.toLocaleString('fr-FR')} {isFr ? 'crédits' : 'credits'}
+            {new Intl.NumberFormat(getBcp47Locale(settings.language)).format(creditsBalance)}{' '}
+            {isFr ? 'crédits' : 'credits'}
           </div>
         </div>
         {usageRecords.length === 0 ? (
@@ -495,14 +555,14 @@ export const BillingPage: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
+            <table className="w-full text-start text-xs sm:text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-2.5">{isFr ? 'Métrique' : 'Metric'}</th>
                   <th className="px-4 py-2.5">{isFr ? 'Crédits' : 'Credits'}</th>
                   <th className="px-4 py-2.5">{t.saas.amountFcfa}</th>
                   <th className="px-4 py-2.5">{isFr ? 'Note' : 'Note'}</th>
-                  <th className="px-4 py-2.5 text-right">{t.common.timestamp}</th>
+                  <th className="px-4 py-2.5 text-end">{t.common.timestamp}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -513,11 +573,16 @@ export const BillingPage: React.FC = () => {
                       {rec.creditsDelta >= 0 ? `+${rec.creditsDelta}` : rec.creditsDelta}
                     </td>
                     <td className="px-4 py-2.5 font-mono tabular-nums">
-                      {formatFcfa(rec.amountFcfa, settings.language)}
+                      <div>{formatPrice(rec.amountFcfa)}</div>
+                      {activeCurrency !== 'XOF' && (
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {formatFcfa(rec.amountFcfa, settings.language)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{rec.note}</td>
-                    <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-500 dark:text-slate-400">
-                      {rec.createdAt.slice(0, 16).replace('T', ' ')}
+                    <td className="px-4 py-2.5 text-end font-mono text-xs text-slate-500 dark:text-slate-400">
+                      {formatLocaleDate(rec.createdAt, true)}
                     </td>
                   </tr>
                 ))}
@@ -540,7 +605,7 @@ export const BillingPage: React.FC = () => {
           <div className="p-6 text-sm text-slate-500 dark:text-slate-400">{t.common.noResults}</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
+            <table className="w-full text-start text-xs sm:text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t.saas.orderReference}</th>
@@ -549,7 +614,7 @@ export const BillingPage: React.FC = () => {
                   <th className="px-4 py-3">{t.saas.amountFcfa}</th>
                   <th className="px-4 py-3">{t.common.status}</th>
                   <th className="px-4 py-3">{t.common.timestamp}</th>
-                  <th className="px-4 py-3 text-right">{t.common.action}</th>
+                  <th className="px-4 py-3 text-end">{t.common.action}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -569,7 +634,12 @@ export const BillingPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold tabular-nums whitespace-nowrap">
-                      {formatFcfa(pay.amountFcfa, settings.language)}
+                      <div>{formatPrice(pay.amountFcfa)}</div>
+                      {activeCurrency !== 'XOF' && (
+                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {formatFcfa(pay.amountFcfa, settings.language)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span
@@ -590,9 +660,9 @@ export const BillingPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {pay.createdAt.slice(0, 16).replace('T', ' ')}
+                      {formatLocaleDate(pay.createdAt, true)}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                    <td className="px-4 py-3 text-end whitespace-nowrap space-x-2">
                       {pay.status === 'pending' &&
                         pay.checkoutUrl &&
                         isTrustedProviderCheckoutUrl(pay.checkoutUrl) && (
@@ -640,14 +710,14 @@ export const BillingPage: React.FC = () => {
           <div className="p-6 text-sm text-slate-500 dark:text-slate-400">{t.common.noResults}</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
+            <table className="w-full text-start text-xs sm:text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t.saas.invoiceNumber}</th>
                   <th className="px-4 py-3">{t.saas.planLabel}</th>
                   <th className="px-4 py-3">{t.saas.amountFcfa}</th>
                   <th className="px-4 py-3">{t.common.status}</th>
-                  <th className="px-4 py-3 text-right">{t.common.timestamp}</th>
+                  <th className="px-4 py-3 text-end">{t.common.timestamp}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -665,13 +735,18 @@ export const BillingPage: React.FC = () => {
                       {inv.extraAgentsCount > 0 ? ` (+${inv.extraAgentsCount} agent)` : ''}
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold tabular-nums whitespace-nowrap">
-                      {formatFcfa(inv.totalFcfa, settings.language)}
+                      <div>{formatPrice(inv.totalFcfa)}</div>
+                      {activeCurrency !== 'XOF' && (
+                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {formatFcfa(inv.totalFcfa, settings.language)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap font-semibold">
                       {statusLabel(inv.status)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {inv.issuedAt.slice(0, 10)}
+                    <td className="px-4 py-3 text-end font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {formatLocaleDate(inv.issuedAt)}
                     </td>
                   </tr>
                 ))}
@@ -700,8 +775,13 @@ export const BillingPage: React.FC = () => {
                   <span>
                     {isFr ? line.labelFr : line.labelEn} × {line.quantity}
                   </span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatFcfa(line.totalFcfa, settings.language)}
+                  <span className="font-mono font-semibold tabular-nums text-end">
+                    {formatPrice(line.totalFcfa)}
+                    {activeCurrency !== 'XOF' && (
+                      <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                        {formatFcfa(line.totalFcfa, settings.language)}
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}

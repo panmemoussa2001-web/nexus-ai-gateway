@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, Info, ShieldCheck, UserCheck } from 'lucide-react';
-import { formatFcfa } from '../../shared/billing';
+import { formatMoney } from '../../shared/billing';
 import heroImage from '../assets/images/nexus_gateway_hero_1794580824725.jpg';
 import { NexusLogo } from '../components/NexusLogo';
 import { useNexus } from '../state/NexusContext';
@@ -208,7 +208,7 @@ export const LandingPage: React.FC = () => {
                     </span>
                   </div>
                   <div className="font-mono text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
-                    {formatFcfa(plan.monthlyPriceFcfa, settings.language)}{' '}
+                    {formatMoney(plan.monthlyPriceFcfa, settings.currency ?? 'XOF', settings.language)}{' '}
                     <span className="font-sans text-xs font-normal text-slate-500 dark:text-slate-400">
                       {t.saas.perMonth}
                     </span>
@@ -270,7 +270,7 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Architecture & Prototype Disclosure */}
+      {/* Architecture & Operational Compliance */}
       <section className="bg-slate-50 dark:bg-[#070D1A]">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 sm:p-8">
@@ -278,13 +278,13 @@ export const LandingPage: React.FC = () => {
               <div className="max-w-2xl space-y-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 dark:text-blue-400">
                   <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{t.landing.prototypeTitle}</span>
+                  <span>{t.landing.platformTitle}</span>
                 </div>
                 <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  {t.landing.prototypeBody}
+                  {t.landing.platformBody}
                 </p>
                 <ul className="space-y-2 pt-2">
-                  {t.landing.prototypeBullets.map((item) => (
+                  {t.landing.platformBullets.map((item) => (
                     <li
                       key={item}
                       className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300"

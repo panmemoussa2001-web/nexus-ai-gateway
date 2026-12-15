@@ -83,9 +83,11 @@ export function createNodeAuthService(options: {
           recipientKind: isSms ? 'phone' : 'email',
           status: evt.delivered
             ? 'sent'
-            : evt.detail?.includes('non configur')
-              ? 'provider_not_configured'
-              : 'preview_only',
+            : evt.channel !== 'preview'
+              ? 'failed'
+              : evt.detail?.includes('non configur')
+                ? 'provider_not_configured'
+                : 'preview_only',
           provider: evt.channel === 'preview' ? 'none' : evt.channel,
           errorDetail:
             evt.detail ?? (evt.delivered ? 'Code transmis au fournisseur' : 'Mode aperçu développement'),

@@ -117,7 +117,7 @@ export const DecisionDistributionChart: React.FC<{
             </div>
             <div className="flex items-center gap-3 font-mono tabular-nums">
               <span className="font-semibold text-slate-900 dark:text-white">{item.count}</span>
-              <span className="w-10 text-right text-xs text-slate-500 dark:text-slate-400">
+              <span className="w-10 text-end text-xs text-slate-500 dark:text-slate-400">
                 {item.pct}%
               </span>
             </div>

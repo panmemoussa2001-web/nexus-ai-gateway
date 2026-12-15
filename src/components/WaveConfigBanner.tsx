@@ -77,9 +77,9 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
                   </p>
 
                   {p.missingKeys.length > 0 && (
-                    <div className="flex items-start gap-1.5 font-mono text-[11px]">
+                    <div className="flex items-start gap-1.5 font-mono text-[11px] min-w-0">
                       <KeyRound className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span className="break-all">{p.missingKeys.join(', ')}</span>
+                      <span className="break-words min-w-0">{p.missingKeys.join(', ')}</span>
                     </div>
                   )}
 

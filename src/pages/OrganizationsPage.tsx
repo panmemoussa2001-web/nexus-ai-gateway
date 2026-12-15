@@ -9,6 +9,12 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
+import { formatDateWithLocale } from '../../shared/i18n';
+import {
+  ENTERPRISE_RBAC_LIST,
+  formatOrgRoleLabel,
+  RBAC_CAPABILITY_LABELS,
+} from '../../shared/rbac';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
@@ -297,7 +303,7 @@ export const OrganizationsPage: React.FC = () => {
                       key={org.id}
                       type="button"
                       onClick={() => setActiveOrganizationId(org.id)}
-                      className={`w-full text-left rounded-md border p-3 transition-colors ${
+                      className={`w-full text-start rounded-md border p-3 transition-colors ${
                         selected
                           ? 'border-blue-500 bg-blue-600/10'
                           : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] hover:border-slate-300 dark:hover:border-slate-700'
@@ -308,7 +314,7 @@ export const OrganizationsPage: React.FC = () => {
                           {org.name}
                         </span>
                         <span className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                          {org.myRole ?? 'member'}
+                          {formatOrgRoleLabel(org.myRole ?? 'viewer', settings.language)}
                         </span>
                       </div>
                       <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
@@ -416,6 +422,7 @@ export const OrganizationsPage: React.FC = () => {
               />
               <button
                 type="submit"
+                aria-label={isFr ? 'Accepter l’invitation' : 'Accept invitation'}
                 className="rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
@@ -448,46 +455,48 @@ export const OrganizationsPage: React.FC = () => {
             {activeOrg && (
               <>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs sm:text-sm">
+                  <table className="w-full text-start text-xs sm:text-sm">
                     <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                       <tr>
-                        <th className="py-2 pr-3">{isFr ? 'Collaborateur' : 'Member'}</th>
-                        <th className="py-2 pr-3">{isFr ? 'Rôle RBAC' : 'RBAC Role'}</th>
-                        <th className="py-2 pr-3">{isFr ? 'Statut' : 'Status'}</th>
-                        <th className="py-2 text-right">{isFr ? 'Actions' : 'Actions'}</th>
+                        <th className="py-2 pe-3">{isFr ? 'Collaborateur' : 'Member'}</th>
+                        <th className="py-2 pe-3">{isFr ? 'Rôle RBAC' : 'RBAC Role'}</th>
+                        <th className="py-2 pe-3">{isFr ? 'Statut' : 'Status'}</th>
+                        <th className="py-2 text-end">{isFr ? 'Actions' : 'Actions'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {members.map((m) => (
                         <tr key={m.id}>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             <div className="font-medium text-slate-900 dark:text-white">{m.fullName}</div>
                             <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                               {m.email}
                             </div>
                           </td>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             {m.role === 'owner' ? (
                               <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
                                 <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                                owner
+                                {formatOrgRoleLabel('owner', settings.language)}
                               </span>
                             ) : (
                               <select
+                                aria-label={`${isFr ? 'Rôle RBAC pour' : 'RBAC role for'} ${m.email}`}
                                 value={m.role}
                                 onChange={(e) =>
                                   void handleUpdateMember(m.id, { role: e.target.value as OrgRole })
                                 }
                                 className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs"
                               >
-                                <option value="admin">admin</option>
-                                <option value="security_officer">security_officer</option>
-                                <option value="operator">operator</option>
-                                <option value="viewer">viewer</option>
+                                {ENTERPRISE_RBAC_LIST.map((r) => (
+                                  <option key={r.orgRole} value={r.orgRole}>
+                                    {formatOrgRoleLabel(r.orgRole, settings.language)}
+                                  </option>
+                                ))}
                               </select>
                             )}
                           </td>
-                          <td className="py-2.5 pr-3 font-mono text-xs">
+                          <td className="py-2.5 pe-3 font-mono text-xs">
                             <span
                               className={
                                 m.status === 'active'
@@ -498,7 +507,7 @@ export const OrganizationsPage: React.FC = () => {
                               {m.status}
                             </span>
                           </td>
-                          <td className="py-2.5 text-right">
+                          <td className="py-2.5 text-end">
                             {m.role !== 'owner' && (
                               <button
                                 type="button"
@@ -540,14 +549,16 @@ export const OrganizationsPage: React.FC = () => {
                       className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
                     />
                     <select
+                      aria-label={isFr ? 'Rôle d’invitation RBAC' : 'Invitation RBAC role'}
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value as Exclude<OrgRole, 'owner'>)}
                       className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white"
                     >
-                      <option value="admin">admin</option>
-                      <option value="security_officer">security_officer</option>
-                      <option value="operator">operator</option>
-                      <option value="viewer">viewer</option>
+                      {ENTERPRISE_RBAC_LIST.map((r) => (
+                        <option key={r.orgRole} value={r.orgRole}>
+                          {formatOrgRoleLabel(r.orgRole, settings.language)}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="submit"
@@ -571,7 +582,12 @@ export const OrganizationsPage: React.FC = () => {
                         >
                           <span className="font-mono">{inv.email}</span>
                           <span className="text-slate-500 dark:text-slate-400">
-                            {inv.role} · {inv.status} · exp {inv.expiresAt.slice(0, 10)}
+                            {formatOrgRoleLabel(inv.role, settings.language)} · {inv.status} · exp{' '}
+                            {formatDateWithLocale(inv.expiresAt, {
+                              language: settings.language,
+                              timezone: settings.timezone,
+                              dateFormat: settings.dateFormat,
+                            })}
                           </span>
                         </div>
                       ))}
@@ -580,6 +596,50 @@ export const OrganizationsPage: React.FC = () => {
                 )}
               </>
             )}
+          </section>
+
+          {/* 4-Role Enterprise RBAC Reference Cards */}
+          <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-blue-500" aria-hidden="true" />
+              <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                {isFr
+                  ? 'Droits d’accès par rôle RBAC (4 niveaux entreprise)'
+                  : 'Enterprise RBAC Permissions Matrix (4 Roles)'}
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {ENTERPRISE_RBAC_LIST.map((roleDef) => (
+                <div
+                  key={roleDef.key}
+                  className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {isFr ? roleDef.labelFr : roleDef.labelEn}
+                    </span>
+                    <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                      {roleDef.orgRole}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {isFr ? roleDef.summaryFr : roleDef.summaryEn}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {roleDef.capabilities.map((cap) => (
+                      <span
+                        key={cap}
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300"
+                      >
+                        {isFr
+                          ? RBAC_CAPABILITY_LABELS[cap].fr
+                          : RBAC_CAPABILITY_LABELS[cap].en}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
         </div>
       </div>

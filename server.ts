@@ -89,6 +89,7 @@ const smsHooks = createTransactionalSmsHooks({
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,
   TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
   SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
+  SMS_WEBHOOK_AUTH_TOKEN: process.env.SMS_WEBHOOK_AUTH_TOKEN,
 });
 
 const { service, saasService, adapter } = createNodeAuthService({
@@ -114,6 +115,7 @@ const smsEnv: SmsEnvConfig = {
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN,
   TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
   SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
+  SMS_WEBHOOK_AUTH_TOKEN: process.env.SMS_WEBHOOK_AUTH_TOKEN,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   BREVO_API_KEY: process.env.BREVO_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
@@ -332,8 +334,12 @@ async function startServer() {
       enterpriseTablesTotal: 29,
       emailProvider: emailProviderKind === 'none' ? 'preview' : emailProviderKind,
       emailConfigured: hasEmailProvider,
+      mailFromConfigured: Boolean(process.env.MAIL_FROM?.trim()),
+      emailStatus: hasEmailProvider ? 'operational' : 'unconfigured',
       smsProvider: smsReadiness.provider,
       smsConfigured: smsReadiness.configured,
+      smsStatus: smsReadiness.configured ? 'operational' : 'unconfigured',
+      previewCodesEnabled: allowPreviewCodes,
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -726,6 +732,7 @@ async function startServer() {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await service.updateUserAccessByAdmin(session.user.id, req.params.userId, {
       role: typeof body.role === 'string' ? (body.role as UserRole) : undefined,
+      rbacProfile: typeof body.rbacProfile === 'string' ? (body.rbacProfile as never) : undefined,
       permissions:
         body.permissions && typeof body.permissions === 'object'
           ? (body.permissions as Partial<UserPermissions>)
@@ -739,7 +746,9 @@ async function startServer() {
       session.user.id,
       'USER_ACCESS_UPDATE',
       req.params.userId,
-      `Accès client ${result.user.email} mis à jour (rôle: ${result.user.role})`
+      `Accès client ${result.user.email} mis à jour (rôle: ${
+        typeof body.rbacProfile === 'string' ? body.rbacProfile : result.user.role
+      })`
     );
     res.json({ user: result.user });
   });

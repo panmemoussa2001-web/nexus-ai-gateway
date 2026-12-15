@@ -37,7 +37,16 @@ import type {
   UserPermissions,
   UserRole,
 } from '../types/nexus';
-import { formatFcfa } from '../../shared/billing';
+import { formatFcfa, formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
+import {
+  ENTERPRISE_RBAC_LIST,
+  getRbacProfileLabel,
+  inferRbacProfileFromAccess,
+  isValidRbacProfile,
+  RBAC_CAPABILITY_LABELS,
+  type RbacProfileKey,
+} from '../../shared/rbac';
 import { formatPaymentMethodLabel, formatProviderLabel } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
 
@@ -90,6 +99,8 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
     t,
   } = useNexus();
   const language = settings.language;
+  const activeCurrency = settings.currency ?? 'XOF';
+  const formatAmount = (amountFcfa: number) => formatMoney(amountFcfa, activeCurrency, language);
 
   const [view, setView] = useState<AuthView>(initialAuthView ?? 'login');
   const [fullName, setFullName] = useState('');
@@ -147,11 +158,31 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
   const [refundNotice, setRefundNotice] = useState<string | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientRbacFilter, setClientRbacFilter] = useState<'ALL' | RbacProfileKey | 'custom'>('ALL');
+  const [clientStatusFilter, setClientStatusFilter] = useState<'ALL' | 'active' | 'suspended'>('ALL');
 
   const metrics = useMemo(
     () => computeDashboardMetrics(auditLogs, approvals, agents),
     [auditLogs, approvals, agents]
   );
+
+  const filteredAdminUsers = useMemo(() => {
+    const query = clientSearch.trim().toLowerCase();
+    return adminUsers.filter((client) => {
+      if (clientStatusFilter !== 'ALL' && client.status !== clientStatusFilter) return false;
+      const profile = inferRbacProfileFromAccess(client.role, client.permissions);
+      if (clientRbacFilter !== 'ALL' && profile !== clientRbacFilter) return false;
+      if (query) {
+        return (
+          client.fullName.toLowerCase().includes(query) ||
+          client.email.toLowerCase().includes(query) ||
+          (client.organization || '').toLowerCase().includes(query)
+        );
+      }
+      return true;
+    });
+  }, [adminUsers, clientSearch, clientRbacFilter, clientStatusFilter]);
 
   const loadSessionsList = useCallback(async () => {
     if (!user) return;
@@ -340,6 +371,13 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
             : 'A 6-digit verification code was sent by SMS.'
           : t.account.emailSentNotice
       );
+    } else if (res.emailDelivery && res.emailDelivery !== 'preview') {
+      setErrorMsg(
+        res.deliveryDetail ??
+          (language === 'fr'
+            ? 'Le compte a été enregistré mais l’envoi de l’e-mail de vérification a échoué.'
+            : 'Account created, but verification email delivery failed.')
+      );
     } else if (res.deliveryDetail) {
       setSuccessMsg(res.deliveryDetail);
     } else {
@@ -389,13 +427,26 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
       setVerificationChannel(res.verificationChannel);
     }
     setPreviewCodeHint(res.previewCode ?? null);
-    setSuccessMsg(
-      targetChannel === 'sms'
-        ? language === 'fr'
-          ? 'Nouveau code de vérification généré et transmis par SMS.'
-          : 'New verification code sent via SMS.'
-        : t.account.emailSentNotice
-    );
+    if (res.delivered) {
+      setSuccessMsg(
+        targetChannel === 'sms'
+          ? language === 'fr'
+            ? 'Nouveau code de vérification généré et transmis par SMS.'
+            : 'New verification code sent via SMS.'
+          : t.account.emailSentNotice
+      );
+    } else if (res.emailDelivery && res.emailDelivery !== 'preview') {
+      setErrorMsg(
+        res.deliveryDetail ??
+          (language === 'fr'
+            ? 'Impossible d’envoyer le code via le fournisseur e-mail.'
+            : 'Failed to deliver verification code via email provider.')
+      );
+    } else if (res.deliveryDetail) {
+      setSuccessMsg(res.deliveryDetail);
+    } else {
+      setSuccessMsg(t.account.emailSentNotice);
+    }
   };
 
   const handleRequestResetSubmit = async (e: React.FormEvent) => {
@@ -511,6 +562,15 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
     const res = await updateUserAccess(target.id, { role: nextRole });
     if (!res.ok) {
       setAdminError(res.error ?? 'Impossible de modifier le rôle.');
+      return;
+    }
+    await loadAdminDirectory();
+  };
+
+  const handleRbacProfileChange = async (target: AdminUserSummary, profile: RbacProfileKey) => {
+    const res = await updateUserAccess(target.id, { rbacProfile: profile });
+    if (!res.ok) {
+      setAdminError(res.error ?? 'Impossible d’appliquer le profil RBAC.');
       return;
     }
     await loadAdminDirectory();
@@ -861,7 +921,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   </label>
                   <div className="relative">
                     <Phone
-                      className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+                      className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400"
                       aria-hidden="true"
                     />
                     <input
@@ -871,7 +931,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+221 77 000 00 00"
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] ps-9 pe-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
                 </div>
@@ -1285,7 +1345,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {t.account.backendBody}
             </p>
-            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300 list-disc pl-4">
+            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300 list-disc ps-4">
               {t.account.backendBullets.map((item) => (
                 <li key={item} className="leading-relaxed">
                   {item}
@@ -1449,7 +1509,11 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   {t.account.memberSinceLabel}
                 </dt>
                 <dd className="mt-1 font-mono text-xs text-slate-700 dark:text-slate-300">
-                  {user.createdAt.slice(0, 10)}
+                  {formatDateWithLocale(user.createdAt, {
+                    language,
+                    timezone: settings.timezone,
+                    dateFormat: settings.dateFormat,
+                  })}
                 </dd>
               </div>
               <div>
@@ -1501,7 +1565,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   {t.dashboard.maxCapLabel}
                 </div>
                 <div className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
-                  ${policy.maxTransactionAmount.toLocaleString('en-US')}
+                  {formatAmount(policy.maxTransactionAmount)}
                 </div>
               </div>
             </div>
@@ -1517,10 +1581,21 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                 <div className="text-slate-600 dark:text-slate-400">
                   {billingOverview?.subscription ? (
                     <>
-                      <span>{formatFcfa(billingOverview.currentMonthlyFcfa)} {t.saas.perMonth}</span>
+                      <span>{formatAmount(billingOverview.currentMonthlyFcfa)} {t.saas.perMonth}</span>
+                      {activeCurrency !== 'XOF' && (
+                        <span className="font-mono"> ({formatFcfa(billingOverview.currentMonthlyFcfa, language)})</span>
+                      )}
                       <span> · {billingOverview.activeAgentsCount} / {billingOverview.totalAllowedAgents} agents</span>
                       {billingOverview.subscription.currentPeriodEnd && (
-                        <span> · {t.saas.expiryDate} {billingOverview.subscription.currentPeriodEnd.slice(0, 10)}</span>
+                        <span>
+                          {' · '}
+                          {t.saas.expiryDate}{' '}
+                          {formatDateWithLocale(billingOverview.subscription.currentPeriodEnd, {
+                            language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                          })}
+                        </span>
                       )}
                     </>
                   ) : (
@@ -1610,7 +1685,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
                     >
                       <div className="truncate">
-                        <span className="font-mono text-slate-500 dark:text-slate-400 mr-2">
+                        <span className="font-mono text-slate-500 dark:text-slate-400 me-2">
                           {item.requestId}
                         </span>
                         <span className="font-medium text-slate-900 dark:text-white">
@@ -1707,7 +1782,13 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       )}
                     </div>
                     <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      {s.id} · {s.lastSeenAt.slice(0, 16).replace('T', ' ')}
+                      {s.id} ·{' '}
+                      {formatDateWithLocale(s.lastSeenAt, {
+                        language,
+                        timezone: settings.timezone,
+                        dateFormat: settings.dateFormat,
+                        includeTime: true,
+                      })}
                     </div>
                   </div>
                   {!s.isCurrent && (
@@ -1776,17 +1857,27 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                     {t.account.adminPanelSubtitle}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={adminLoading}
-                  onClick={() => {
-                    void loadAdminDirectory();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 self-start sm:self-auto"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.account.refreshSessionsBtn}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => navigate('owner-control')}
+                    className="inline-flex items-center gap-1.5 rounded border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-500/20"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{language === 'fr' ? 'NEXUS Control Center' : 'Control Center'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={adminLoading}
+                    onClick={() => {
+                      void loadAdminDirectory();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.account.refreshSessionsBtn}</span>
+                  </button>
+                </div>
               </div>
 
               {adminError && (
@@ -1850,8 +1941,13 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                     <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
                       <div className="text-[11px] text-emerald-700 dark:text-emerald-300">{t.saas.adminRevenueLabel}</div>
                       <div className="mt-1 font-mono text-base font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                        {formatFcfa(adminSaasOverview.metrics.confirmedRevenueFcfa)}
+                        {formatAmount(adminSaasOverview.metrics.confirmedRevenueFcfa)}
                       </div>
+                      {activeCurrency !== 'XOF' && (
+                        <div className="mt-0.5 text-[10px] font-mono text-emerald-700/80 dark:text-emerald-300/80 tabular-nums">
+                          {formatFcfa(adminSaasOverview.metrics.confirmedRevenueFcfa, language)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1911,126 +2007,244 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
 
               {adminTab === 'clients' && (
                 <div className="space-y-4">
+                  {/* 4-Role Enterprise RBAC Reference Matrix */}
+                  <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {language === 'fr'
+                          ? 'Matrice RBAC Entreprise (4 profils opérationnels)'
+                          : 'Enterprise RBAC Matrix (4 operational profiles)'}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {language === 'fr'
+                          ? 'Appliquez un profil prédéfini ou personnalisez les droits par compte'
+                          : 'Apply a standard role preset or customize granular account permissions'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+                      {ENTERPRISE_RBAC_LIST.map((roleDef) => (
+                        <div
+                          key={roleDef.key}
+                          className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-2.5 space-y-1.5"
+                        >
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {language === 'fr' ? roleDef.labelFr : roleDef.labelEn}
+                          </div>
+                          <p className="text-slate-500 dark:text-slate-400 leading-snug">
+                            {language === 'fr' ? roleDef.summaryFr : roleDef.summaryEn}
+                          </p>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {roleDef.capabilities.slice(0, 4).map((cap) => (
+                              <span
+                                key={cap}
+                                className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300"
+                              >
+                                {language === 'fr'
+                                  ? RBAC_CAPABILITY_LABELS[cap].fr
+                                  : RBAC_CAPABILITY_LABELS[cap].en}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Client Directory Search & Filter Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 flex-1">
+                      <input
+                        type="search"
+                        value={clientSearch}
+                        onChange={(e) => setClientSearch(e.target.value)}
+                        placeholder={
+                          language === 'fr'
+                            ? 'Filtrer par nom, e-mail ou entreprise...'
+                            : 'Filter by name, email, or organization...'
+                        }
+                        aria-label={language === 'fr' ? 'Rechercher un client' : 'Search clients'}
+                        className="w-full sm:w-64 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                      />
+                      <select
+                        value={clientRbacFilter}
+                        onChange={(e) =>
+                          setClientRbacFilter(e.target.value as 'ALL' | RbacProfileKey | 'custom')
+                        }
+                        aria-label={language === 'fr' ? 'Filtrer par rôle RBAC' : 'Filter by RBAC role'}
+                        className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="ALL">{language === 'fr' ? 'Tous les rôles RBAC' : 'All RBAC roles'}</option>
+                        {ENTERPRISE_RBAC_LIST.map((r) => (
+                          <option key={r.key} value={r.key}>
+                            {getRbacProfileLabel(r.key, language)}
+                          </option>
+                        ))}
+                        <option value="custom">{getRbacProfileLabel('custom', language)}</option>
+                      </select>
+                      <select
+                        value={clientStatusFilter}
+                        onChange={(e) =>
+                          setClientStatusFilter(e.target.value as 'ALL' | 'active' | 'suspended')
+                        }
+                        aria-label={language === 'fr' ? 'Filtrer par statut' : 'Filter by status'}
+                        className="rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="ALL">{language === 'fr' ? 'Tous les statuts' : 'All statuses'}</option>
+                        <option value="active">{t.account.statusActive}</option>
+                        <option value="suspended">{t.account.statusSuspended}</option>
+                      </select>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {filteredAdminUsers.length} / {adminUsers.length}
+                    </div>
+                  </div>
+
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full text-start text-xs">
                       <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                         <tr>
-                          <th className="py-2 pr-3">{t.account.fullNameLabel}</th>
-                          <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                          <th className="py-2 pr-3">{t.account.roleSelectLabel}</th>
-                          <th className="py-2 pr-3">{t.account.permissionsLabel}</th>
-                          <th className="py-2 pr-3">{t.common.status}</th>
-                          <th className="py-2 pr-3 text-right">{t.nav.agents}</th>
-                          <th className="py-2 pr-3 text-right">{t.account.sessionsTitle}</th>
-                          <th className="py-2 text-right">{t.common.action}</th>
+                          <th className="py-2 pe-3">{t.account.fullNameLabel}</th>
+                          <th className="py-2 pe-3">{t.account.emailLabel}</th>
+                          <th className="py-2 pe-3">{language === 'fr' ? 'Profil RBAC' : 'RBAC Role'}</th>
+                          <th className="py-2 pe-3">{t.account.permissionsLabel}</th>
+                          <th className="py-2 pe-3">{t.common.status}</th>
+                          <th className="py-2 pe-3 text-end">{t.nav.agents}</th>
+                          <th className="py-2 pe-3 text-end">{t.account.sessionsTitle}</th>
+                          <th className="py-2 text-end">{t.common.action}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                        {adminUsers.map((client) => (
-                          <tr key={client.id}>
-                            <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                              {client.fullName}
-                            </td>
-                            <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                              {client.email}
-                            </td>
-                            <td className="py-2.5 pr-3 whitespace-nowrap">
-                              {client.id === user.id ? (
-                                <span className="font-semibold text-blue-600 dark:text-blue-400">
-                                  Admin
-                                </span>
-                              ) : (
-                                <select
-                                  aria-label={`${t.account.roleSelectLabel} ${client.email}`}
-                                  value={client.role}
-                                  onChange={(e) => {
-                                    void handleRoleChange(client, e.target.value as UserRole);
-                                  }}
-                                  className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
-                                >
-                                  <option value="client">Client</option>
-                                  <option value="admin">Admin</option>
-                                </select>
-                              )}
-                            </td>
-                            <td className="py-2.5 pr-3">
-                              <div className="flex flex-wrap gap-2">
-                                {(
-                                  [
-                                    ['canManageAgents', t.account.permAgents],
-                                    ['canEditPolicies', t.account.permPolicies],
-                                    ['canSimulate', t.account.permSimulate],
-                                    ['canReviewApprovals', t.account.permApprovals],
-                                  ] as Array<[keyof UserPermissions, string]>
-                                ).map(([permKey, label]) => (
-                                  <label
-                                    key={permKey}
-                                    className="inline-flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
+                        {filteredAdminUsers.map((client) => {
+                          const inferredProfile = inferRbacProfileFromAccess(
+                            client.role,
+                            client.permissions
+                          );
+                          return (
+                            <tr key={client.id}>
+                              <td className="py-2.5 pe-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                                <div>{client.fullName}</div>
+                                {client.organization && (
+                                  <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                    {client.organization}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 pe-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {client.email}
+                              </td>
+                              <td className="py-2.5 pe-3 whitespace-nowrap">
+                                {client.id === user.id ? (
+                                  <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                    {getRbacProfileLabel('admin', language)}
+                                  </span>
+                                ) : (
+                                  <select
+                                    aria-label={`${t.account.roleSelectLabel} ${client.email}`}
+                                    value={inferredProfile}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (isValidRbacProfile(val)) {
+                                        void handleRbacProfileChange(client, val);
+                                      } else {
+                                        void handleRoleChange(client, 'client');
+                                      }
+                                    }}
+                                    className="rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs text-slate-900 dark:text-white"
                                   >
-                                    <input
-                                      type="checkbox"
-                                      disabled={client.role === 'admin'}
-                                      checked={Boolean(client.permissions?.[permKey])}
-                                      onChange={() => {
-                                        void handlePermissionToggle(client, permKey);
-                                      }}
-                                      className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
-                                    />
-                                    <span>{label}</span>
-                                  </label>
-                                ))}
-                              </div>
-                            </td>
-                            <td className="py-2.5 pr-3 whitespace-nowrap">
-                              <span
-                                className={`font-semibold ${
-                                  client.status === 'active'
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-rose-600 dark:text-rose-400'
-                                }`}
-                              >
-                                {client.status === 'active'
-                                  ? t.account.statusActive
-                                  : t.account.statusSuspended}
-                              </span>
-                            </td>
-                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                              {client.agentsCount}
-                            </td>
-                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                              {client.activeSessionsCount}
-                            </td>
-                            <td className="py-2.5 text-right whitespace-nowrap space-x-1.5">
-                              <button
-                                type="button"
-                                disabled={inspectLoading}
-                                onClick={() => {
-                                  void handleInspectClient(client.id);
-                                }}
-                                className="rounded border border-blue-500/40 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
-                              >
-                                {t.saas.adminInspectBtn}
-                              </button>
-                              {client.id !== user.id && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    void handleToggleClientStatus(client);
-                                  }}
-                                  className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                    {ENTERPRISE_RBAC_LIST.map((r) => (
+                                      <option key={r.key} value={r.key}>
+                                        {getRbacProfileLabel(r.key, language)}
+                                      </option>
+                                    ))}
+                                    {inferredProfile === 'custom' && (
+                                      <option value="custom">
+                                        {getRbacProfileLabel('custom', language)}
+                                      </option>
+                                    )}
+                                  </select>
+                                )}
+                              </td>
+                              <td className="py-2.5 pe-3">
+                                <div className="flex flex-wrap gap-2">
+                                  {(
+                                    [
+                                      ['canManageAgents', t.account.permAgents],
+                                      ['canEditPolicies', t.account.permPolicies],
+                                      ['canSimulate', t.account.permSimulate],
+                                      ['canReviewApprovals', t.account.permApprovals],
+                                    ] as Array<[keyof UserPermissions, string]>
+                                  ).map(([permKey, label]) => (
+                                    <label
+                                      key={permKey}
+                                      className="inline-flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={client.role === 'admin'}
+                                        checked={Boolean(client.permissions?.[permKey])}
+                                        onChange={() => {
+                                          void handlePermissionToggle(client, permKey);
+                                        }}
+                                        className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                                      />
+                                      <span>{label}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="py-2.5 pe-3 whitespace-nowrap">
+                                <span
+                                  className={`font-semibold ${
                                     client.status === 'active'
-                                      ? 'border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
-                                      : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-600 dark:text-rose-400'
                                   }`}
                                 >
                                   {client.status === 'active'
-                                    ? t.account.adminSuspendBtn
-                                    : t.account.adminActivateBtn}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                                    ? t.account.statusActive
+                                    : t.account.statusSuspended}
+                                </span>
+                              </td>
+                              <td className="py-2.5 pe-3 text-end font-mono tabular-nums">
+                                {client.agentsCount}
+                              </td>
+                              <td className="py-2.5 pe-3 text-end font-mono tabular-nums">
+                                {client.activeSessionsCount}
+                              </td>
+                              <td className="py-2.5 text-end whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={inspectLoading}
+                                    onClick={() => {
+                                      void handleInspectClient(client.id);
+                                    }}
+                                    className="rounded border border-blue-500/40 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
+                                  >
+                                    {t.saas.adminInspectBtn}
+                                  </button>
+                                  {client.id !== user.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void handleToggleClientStatus(client);
+                                      }}
+                                      className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                        client.status === 'active'
+                                          ? 'border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                                          : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                                      }`}
+                                    >
+                                      {client.status === 'active'
+                                        ? t.account.adminSuspendBtn
+                                        : t.account.adminActivateBtn}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2043,7 +2257,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {inspectedClient.user.fullName}
                           </span>
-                          <span className="text-slate-500 dark:text-slate-400 ml-2">
+                          <span className="text-slate-500 dark:text-slate-400 ms-2">
                             {inspectedClient.user.email}
                           </span>
                         </div>
@@ -2065,7 +2279,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                           ) : (
                             inspectedClient.subscriptions.slice(0, 3).map((sub) => (
                               <div key={sub.id} className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                                {sub.planCode} · {sub.status} · {formatFcfa(sub.monthlyPriceFcfa)}
+                                {sub.planCode} · {sub.status} · {formatAmount(sub.monthlyPriceFcfa)}
                               </div>
                             ))
                           )}
@@ -2093,7 +2307,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                           ) : (
                             inspectedClient.payments.slice(0, 4).map((p) => (
                               <div key={p.id} className="font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                                {p.orderReference} · {formatPaymentMethodLabel(p.paymentMethod)} · {formatFcfa(p.amountFcfa)} · {p.status}
+                                {p.orderReference} · {formatPaymentMethodLabel(p.paymentMethod)} · {formatAmount(p.amountFcfa)} · {p.status}
                               </div>
                             ))
                           )}
@@ -2122,18 +2336,18 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   )}
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full text-start text-xs">
                       <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                         <tr>
-                          <th className="py-2 pr-3">{t.saas.orderReference}</th>
-                          <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                          <th className="py-2 pr-3">{t.saas.planLabel}</th>
-                          <th className="py-2 pr-3">{language === 'fr' ? 'Moyen / Prestataire' : 'Method / Provider'}</th>
-                          <th className="py-2 pr-3 text-right">{t.saas.amountFcfa}</th>
-                          <th className="py-2 pr-3">{t.common.status}</th>
-                          <th className="py-2 pr-3">{language === 'fr' ? 'Erreur / Réf. remb.' : 'Failure / Refund Ref'}</th>
-                          <th className="py-2 pr-3 text-right">{t.common.timestamp}</th>
-                          <th className="py-2 text-right">{t.common.action}</th>
+                          <th className="py-2 pe-3">{t.saas.orderReference}</th>
+                          <th className="py-2 pe-3">{t.account.emailLabel}</th>
+                          <th className="py-2 pe-3">{t.saas.planLabel}</th>
+                          <th className="py-2 pe-3">{language === 'fr' ? 'Moyen / Prestataire' : 'Method / Provider'}</th>
+                          <th className="py-2 pe-3 text-end">{t.saas.amountFcfa}</th>
+                          <th className="py-2 pe-3">{t.common.status}</th>
+                          <th className="py-2 pe-3">{language === 'fr' ? 'Erreur / Réf. remb.' : 'Failure / Refund Ref'}</th>
+                          <th className="py-2 pe-3 text-end">{t.common.timestamp}</th>
+                          <th className="py-2 text-end">{t.common.action}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -2146,16 +2360,16 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                         ) : (
                           adminSaasOverview.payments.map((p) => (
                             <tr key={p.id}>
-                              <td className="py-2 pr-3 font-mono text-slate-900 dark:text-white whitespace-nowrap">
+                              <td className="py-2 pe-3 font-mono text-slate-900 dark:text-white whitespace-nowrap">
                                 {p.orderReference}
                               </td>
-                              <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              <td className="py-2 pe-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                                 {p.userEmail || p.userId}
                               </td>
-                              <td className="py-2 pr-3 whitespace-nowrap">
+                              <td className="py-2 pe-3 whitespace-nowrap">
                                 {p.planCode} ({p.paymentKind})
                               </td>
-                              <td className="py-2 pr-3 whitespace-nowrap">
+                              <td className="py-2 pe-3 whitespace-nowrap">
                                 <span className="font-medium text-slate-900 dark:text-white">
                                   {formatPaymentMethodLabel(p.paymentMethod)}
                                 </span>
@@ -2164,10 +2378,10 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                                   · {formatProviderLabel(p.provider)}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 text-right font-mono tabular-nums whitespace-nowrap">
-                                {formatFcfa(p.amountFcfa)}
+                              <td className="py-2 pe-3 text-end font-mono tabular-nums whitespace-nowrap">
+                                {formatAmount(p.amountFcfa)}
                               </td>
-                              <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                              <td className="py-2 pe-3 font-semibold whitespace-nowrap">
                                 <span
                                   className={
                                     p.status === 'succeeded'
@@ -2182,7 +2396,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                                   {p.status}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 max-w-[200px] truncate">
+                              <td className="py-2 pe-3 max-w-[200px] truncate">
                                 {p.failureReason ? (
                                   <span className="text-rose-600 dark:text-rose-400">{p.failureReason}</span>
                                 ) : p.refundReference ? (
@@ -2191,10 +2405,15 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                                   <span className="text-slate-400">—</span>
                                 )}
                               </td>
-                              <td className="py-2 pr-3 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                {(p.paidAt || p.createdAt).slice(0, 16).replace('T', ' ')}
+                              <td className="py-2 pe-3 text-end font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {formatDateWithLocale(p.paidAt || p.createdAt, {
+                                  language,
+                                  timezone: settings.timezone,
+                                  dateFormat: settings.dateFormat,
+                                  includeTime: true,
+                                })}
                               </td>
-                              <td className="py-2 text-right whitespace-nowrap">
+                              <td className="py-2 text-end whitespace-nowrap">
                                 {p.status === 'succeeded' ? (
                                   <button
                                     type="button"
@@ -2225,15 +2444,15 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
 
               {adminTab === 'invoices' && adminSaasOverview && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="w-full text-start text-xs">
                     <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                       <tr>
-                        <th className="py-2 pr-3">{t.saas.invoiceNumber}</th>
-                        <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                        <th className="py-2 pr-3">{t.saas.planLabel}</th>
-                        <th className="py-2 pr-3 text-right">{t.saas.amountFcfa}</th>
-                        <th className="py-2 pr-3">{t.common.status}</th>
-                        <th className="py-2 text-right">{t.common.timestamp}</th>
+                        <th className="py-2 pe-3">{t.saas.invoiceNumber}</th>
+                        <th className="py-2 pe-3">{t.account.emailLabel}</th>
+                        <th className="py-2 pe-3">{t.saas.planLabel}</th>
+                        <th className="py-2 pe-3 text-end">{t.saas.amountFcfa}</th>
+                        <th className="py-2 pe-3">{t.common.status}</th>
+                        <th className="py-2 text-end">{t.common.timestamp}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -2246,19 +2465,19 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       ) : (
                         adminSaasOverview.invoices.map((inv) => (
                           <tr key={inv.id}>
-                            <td className="py-2 pr-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            <td className="py-2 pe-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                               {inv.invoiceNumber}
                             </td>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            <td className="py-2 pe-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                               {inv.userEmail || inv.userId}
                             </td>
-                            <td className="py-2 pr-3 whitespace-nowrap">
+                            <td className="py-2 pe-3 whitespace-nowrap">
                               {inv.planCode} (+{inv.extraAgentsCount} extra)
                             </td>
-                            <td className="py-2 pr-3 text-right font-mono tabular-nums whitespace-nowrap">
-                              {formatFcfa(inv.totalFcfa)}
+                            <td className="py-2 pe-3 text-end font-mono tabular-nums whitespace-nowrap">
+                              {formatAmount(inv.totalFcfa)}
                             </td>
-                            <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                            <td className="py-2 pe-3 font-semibold whitespace-nowrap">
                               <span
                                 className={
                                   inv.status === 'paid'
@@ -2271,8 +2490,13 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                                 {inv.status}
                               </span>
                             </td>
-                            <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                              {inv.issuedAt.slice(0, 16).replace('T', ' ')}
+                            <td className="py-2 text-end font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {formatDateWithLocale(inv.issuedAt, {
+                                language,
+                                timezone: settings.timezone,
+                                dateFormat: settings.dateFormat,
+                                includeTime: true,
+                              })}
                             </td>
                           </tr>
                         ))
@@ -2404,33 +2628,38 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                         </p>
                       ) : (
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs">
+                          <table className="w-full text-start text-xs">
                             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                               <tr>
-                                <th className="py-2 pr-3">{language === 'fr' ? 'Administrateur' : 'Admin'}</th>
-                                <th className="py-2 pr-3">{t.common.action}</th>
-                                <th className="py-2 pr-3">{language === 'fr' ? 'Cible' : 'Target'}</th>
-                                <th className="py-2 pr-3">{language === 'fr' ? 'Résumé' : 'Summary'}</th>
-                                <th className="py-2 text-right">{t.common.timestamp}</th>
+                                <th className="py-2 pe-3">{language === 'fr' ? 'Administrateur' : 'Admin'}</th>
+                                <th className="py-2 pe-3">{t.common.action}</th>
+                                <th className="py-2 pe-3">{language === 'fr' ? 'Cible' : 'Target'}</th>
+                                <th className="py-2 pe-3">{language === 'fr' ? 'Résumé' : 'Summary'}</th>
+                                <th className="py-2 text-end">{t.common.timestamp}</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                               {adminSaasOverview.adminActivityLogs.slice(0, 20).map((act) => (
                                 <tr key={act.id}>
-                                  <td className="py-2 pr-3 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                  <td className="py-2 pe-3 text-slate-700 dark:text-slate-200 whitespace-nowrap">
                                     {act.adminEmail}
                                   </td>
-                                  <td className="py-2 pr-3 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                                  <td className="py-2 pe-3 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                                     {act.actionType}
                                   </td>
-                                  <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  <td className="py-2 pe-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
                                     {act.targetId || '—'}
                                   </td>
-                                  <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
+                                  <td className="py-2 pe-3 text-slate-600 dark:text-slate-300">
                                     {act.summary}
                                   </td>
-                                  <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                    {act.createdAt.slice(0, 16).replace('T', ' ')}
+                                  <td className="py-2 text-end font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                    {formatDateWithLocale(act.createdAt, {
+                                      language,
+                                      timezone: settings.timezone,
+                                      dateFormat: settings.dateFormat,
+                                      includeTime: true,
+                                    })}
                                   </td>
                                 </tr>
                               ))}
@@ -2458,33 +2687,33 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full text-start text-xs">
                           <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                             <tr>
-                              <th className="py-2 pr-3">{t.account.emailLabel}</th>
-                              <th className="py-2 pr-3">{t.common.requestId}</th>
-                              <th className="py-2 pr-3">{t.common.agent}</th>
-                              <th className="py-2 pr-3">{t.common.action}</th>
-                              <th className="py-2 pr-3">{t.common.decision}</th>
-                              <th className="py-2 text-right">{t.common.timestamp}</th>
+                              <th className="py-2 pe-3">{t.account.emailLabel}</th>
+                              <th className="py-2 pe-3">{t.common.requestId}</th>
+                              <th className="py-2 pe-3">{t.common.agent}</th>
+                              <th className="py-2 pe-3">{t.common.action}</th>
+                              <th className="py-2 pe-3">{t.common.decision}</th>
+                              <th className="py-2 text-end">{t.common.timestamp}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                             {adminAuditLogs.slice(0, 20).map((entry) => (
                               <tr key={`${entry.userId}-${entry.logId}-${entry.requestId}`}>
-                                <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                <td className="py-2 pe-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                                   {entry.userEmail}
                                 </td>
-                                <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                <td className="py-2 pe-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
                                   {entry.requestId}
                                 </td>
-                                <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                                <td className="py-2 pe-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
                                   {entry.agentName}
                                 </td>
-                                <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">
+                                <td className="py-2 pe-3 text-slate-600 dark:text-slate-300">
                                   {entry.requestedAction}
                                 </td>
-                                <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                                <td className="py-2 pe-3 font-mono font-semibold whitespace-nowrap">
                                   <span
                                     className={
                                       entry.decision === 'ALLOW'
@@ -2497,8 +2726,13 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                                     {entry.decision}
                                   </span>
                                 </td>
-                                <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                  {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                                <td className="py-2 text-end font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {formatDateWithLocale(entry.timestamp, {
+                                    language,
+                                    timezone: settings.timezone,
+                                    dateFormat: settings.dateFormat,
+                                    includeTime: true,
+                                  })}
                                 </td>
                               </tr>
                             ))}

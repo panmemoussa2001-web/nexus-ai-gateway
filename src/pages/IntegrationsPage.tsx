@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { apiRequest } from '../lib/apiClient';
 import { PasswordInput } from '../components/PasswordInput';
 import { useNexus } from '../state/NexusContext';
@@ -484,7 +485,7 @@ export const IntegrationsPage: React.FC = () => {
                         disabled={busyId === item.id}
                         onClick={() => void handleDelete(item.id)}
                         aria-label={`Delete ${item.name}`}
-                        className="inline-flex items-center gap-1 rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ml-auto"
+                        className="inline-flex items-center gap-1 rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ms-auto"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -508,31 +509,36 @@ export const IntegrationsPage: React.FC = () => {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-start text-xs">
                   <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                     <tr>
-                      <th className="py-2 pr-3">{isFr ? 'Type' : 'Type'}</th>
-                      <th className="py-2 pr-3">HTTP</th>
-                      <th className="py-2 pr-3">{isFr ? 'Détail' : 'Detail'}</th>
-                      <th className="py-2 text-right">{isFr ? 'Date' : 'Date'}</th>
+                      <th className="py-2 pe-3">{isFr ? 'Type' : 'Type'}</th>
+                      <th className="py-2 pe-3">HTTP</th>
+                      <th className="py-2 pe-3">{isFr ? 'Détail' : 'Detail'}</th>
+                      <th className="py-2 text-end">{isFr ? 'Date' : 'Date'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {logs.slice(0, 15).map((log) => (
                       <tr key={log.id}>
-                        <td className="py-2 pr-3 font-mono">{log.direction}</td>
+                        <td className="py-2 pe-3 font-mono">{log.direction}</td>
                         <td
-                          className={`py-2 pr-3 font-mono font-semibold ${
+                          className={`py-2 pe-3 font-mono font-semibold ${
                             log.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {log.httpStatus ?? 'ERR'} ({log.latencyMs}ms)
                         </td>
-                        <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 max-w-[240px] truncate">
+                        <td className="py-2 pe-3 text-slate-600 dark:text-slate-300 max-w-[240px] truncate">
                           {log.detail}
                         </td>
-                        <td className="py-2 text-right font-mono text-slate-500">
-                          {log.createdAt.slice(0, 16).replace('T', ' ')}
+                        <td className="py-2 text-end font-mono text-slate-500">
+                          {formatDateWithLocale(log.createdAt, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}
                         </td>
                       </tr>
                     ))}

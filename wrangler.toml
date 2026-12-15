@@ -15,3 +15,15 @@ binding = "DB"
 database_name = "nexus-auth-db"
 database_id = "2fe32a0f-8aad-4110-8523-c8617fa160e1"
 migrations_dir = "migrations"
+
+# Non-secret environment variables (never put API keys or secrets in wrangler.toml!)
+# Configure sensitive secrets securely with:
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put RESEND_API_KEY
+#   npx wrangler secret put MAIL_FROM
+#   npx wrangler secret put TWILIO_ACCOUNT_SID
+#   npx wrangler secret put TWILIO_AUTH_TOKEN
+#   npx wrangler secret put TWILIO_FROM_NUMBER
+[vars]
+ALLOW_DEV_MAIL_PREVIEW = "false"
+

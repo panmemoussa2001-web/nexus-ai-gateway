@@ -65,6 +65,7 @@ const ActivePageRouter: React.FC = () => {
     case 'owner-contacts':
     case 'owner-messaging':
     case 'owner-security':
+    case 'owner-auth-diagnostics':
       return <OwnerSpacePage />;
     case 'settings':
       return <SettingsPage />;

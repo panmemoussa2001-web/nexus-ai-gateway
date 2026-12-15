@@ -10,7 +10,7 @@ Fondé par **Adama Watt** (Fondateur & PDG).
 
 NEXUS AI GATEWAY repose sur une architecture modulaire multi-tenant :
 
-- **Frontend (Vercel / Vite + React 19 + TypeScript + Tailwind CSS v4)** : Interface bilingue Français / Anglais responsive mobile et ordinateur, 18 modules dédiés (Accueil, Présentation, Fonctionnalités, Tarifs, Inscription, Connexion, Vérification OTP, Mot de passe oublié, Tableau de bord live, Mes agents, Politiques, Simulateur, Centre d’approbation, Journaux de sécurité, Clés API, Abonnement & Facturation FCFA, Paramètres, Documentation, Assistance, Administration).
+- **Frontend (Vercel / Vite + React 19 + TypeScript + Tailwind CSS v4)** : Interface multilingue **11 langues** (`fr`, `en`, `es`, `pt`, `de`, `it`, `ar` RTL, `zh`, `ja`, `tr`, `ru`), devise multi-monnaie (`XOF` / `EUR` / `USD` avec tarification canonique FCFA), modèles de gouvernance multi-secteurs et 18+ modules dédiés (Accueil, Présentation, Fonctionnalités, Tarifs, Inscription, Connexion, Vérification OTP, Mot de passe oublié, Tableau de bord live, Organisations, Mes agents, Politiques, Simulateur, Centre d’approbation, Connecteurs, Journaux de sécurité, Analytique, Clés API, Abonnement & Facturation FCFA, Messagerie, Paramètres, Documentation, Owner Control Center).
 - **Backend Edge (Cloudflare Workers + D1)** (`worker.ts`, `shared/edgeHandler.ts`, `wrangler.toml`) : Base SQL relationnelle Cloudflare D1 `nexus-auth-db` (`binding = "DB"`), isolation stricte par utilisateur et organisation, authentification PBKDF2-SHA256 (100 000 itérations), sessions HMAC-SHA256 + cookies `HttpOnly`, limitation anti-force brute (`rate_limits`).
 - **Backend Local / Node.js** (`server.ts`, `server/sqliteStore.ts`) : Serveur Express + SQLite partageant exactement le même routeur métier que le Worker Cloudflare.
 
@@ -30,7 +30,7 @@ L'application démarre sur `http://localhost:3000`.
 
 - `npm run build` : Compile le frontend Vite dans `dist/`.
 - `npm run lint` : Vérifie le typage TypeScript (`tsc --noEmit`).
-- `npx tsx --test src/engine/policyEngine.test.ts server/authStore.test.ts server/saasBilling.test.ts shared/billing.test.ts shared/edgeHandler.test.ts shared/paymentProviders.test.ts shared/platformServices.test.ts` : Exécute la suite complète de tests unitaires.
+- `npx tsx --test src/engine/policyEngine.test.ts server/authStore.test.ts server/saasBilling.test.ts shared/billing.test.ts shared/edgeHandler.test.ts shared/paymentProviders.test.ts shared/platformServices.test.ts shared/i18n.test.ts shared/sectorTemplates.test.ts` : Exécute la suite complète de tests unitaires et d'intégration.
 
 ---
 
@@ -86,7 +86,7 @@ Voir `.env.example` pour le détail complet :
 npx wrangler d1 migrations apply nexus-auth-db --remote
 ```
 
-*(Les migrations `0001` à `0013` sont additives et préservent toutes les données existantes.)*
+*(Les migrations `0001` à `0014` sont additives et préservent toutes les données existantes.)*
 
 ### Étape 2 — Configurer les secrets & déployer le Worker
 

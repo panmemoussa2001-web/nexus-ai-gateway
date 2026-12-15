@@ -1,3 +1,6 @@
+import type { CurrencyCode, DateFormatCode, Language } from '../../shared/i18n';
+export type { CurrencyCode, DateFormatCode, Language } from '../../shared/i18n';
+
 export type PageId =
   | 'landing'
   | 'presentation'
@@ -28,7 +31,8 @@ export type PageId =
   | 'owner-clients'
   | 'owner-contacts'
   | 'owner-messaging'
-  | 'owner-security';
+  | 'owner-security'
+  | 'owner-auth-diagnostics';
 
 export type WorkspaceMode = 'demo' | 'account';
 
@@ -92,8 +96,6 @@ export interface AdminStatusInfo {
   hasAdmin: boolean;
   requiresSecret: boolean;
 }
-
-export type Language = 'en' | 'fr';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -214,6 +216,9 @@ export interface AppSettings {
   appName: string;
   language: Language;
   theme: ThemeMode;
+  timezone?: string;
+  dateFormat?: DateFormatCode;
+  currency?: CurrencyCode;
 }
 
 export type PlanCode = 'STARTER' | 'PRO';
@@ -899,7 +904,7 @@ export interface PublicAppConfig {
   appName: string;
   tagline: string;
   description: string;
-  defaultLanguage: 'fr' | 'en';
+  defaultLanguage: Language;
   maintenanceMode: boolean;
   maintenanceMessage: string;
   publicContactEnabled: boolean;
@@ -995,6 +1000,10 @@ export interface ClientProfile {
   termsAccepted: boolean;
   termsAcceptedAt: string | null;
   securityNotificationsEnabled: boolean;
+  preferredLanguage: Language;
+  timezone: string;
+  dateFormat: DateFormatCode;
+  preferredCurrency: CurrencyCode;
   pendingEmail: string | null;
   deletionRequestedAt: string | null;
   createdAt: string;
@@ -1021,5 +1030,68 @@ export interface ClientDataExportBundle {
   agentsCount: number;
   auditLogsCount: number;
   loginHistory: LoginHistoryEntry[];
+}
+
+export type AuthServiceDiagnosticStatus = 'operational' | 'unconfigured' | 'error';
+
+export interface AuthServiceDiagnosticItem {
+  id: 'cloudflare_d1' | 'auth_sessions' | 'email_resend' | 'sms_provider' | 'otp_preview_mode';
+  label: string;
+  status: AuthServiceDiagnosticStatus;
+  provider: string;
+  summary: string;
+  warning?: string;
+  missingKeys: string[];
+  checkedLive: boolean;
+  lastErrorAt?: string | null;
+  lastErrorDetail?: string | null;
+}
+
+export interface AuthDiagnosticsEnvEntry {
+  key: string;
+  category: 'core' | 'email' | 'sms';
+  requiredFor: string;
+  present: boolean;
+  secret: boolean;
+  note: string;
+}
+
+export interface AuthServicesDiagnosticsReport {
+  checkedAt: string;
+  runtime: 'cloudflare_workers' | 'node_express';
+  databaseKind: 'cloudflare-d1' | 'sqlite';
+  probedExternal: boolean;
+  overallStatus: AuthServiceDiagnosticStatus;
+  services: AuthServiceDiagnosticItem[];
+  emailReadiness: {
+    configured: boolean;
+    provider: 'resend' | 'brevo' | 'none';
+    mailFromConfigured: boolean;
+    effectiveFrom: string;
+    usingSandboxSender: boolean;
+    missingKeys: string[];
+    warning?: string;
+  };
+  smsReadiness: {
+    configured: boolean;
+    provider: 'twilio' | 'webhook' | 'none';
+    twilioPartialConfig: boolean;
+    webhookUrlValid: boolean;
+    webhookAuthTokenPresent: boolean;
+    missingKeys: string[];
+    warning?: string;
+  };
+  metrics: {
+    usersTotal: number;
+    verifiedUsersTotal: number;
+    activeSessions: number;
+    activeRateLimitBlocks: number;
+    deliverySentCount: number;
+    deliveryFailedCount: number;
+    deliveryUnconfiguredCount: number;
+  };
+  envChecklist: AuthDiagnosticsEnvEntry[];
+  recentDeliveryLogs: VerificationDeliveryLogRecord[];
+  cloudflareSecretsCommands: string[];
 }
 

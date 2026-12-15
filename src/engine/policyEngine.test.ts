@@ -12,6 +12,7 @@ import {
   computeDailyActivity,
   computeDashboardMetrics,
   computeRuleTriggerStats,
+  computeServerGovernanceAnalytics,
 } from './analytics';
 import { DEFAULT_POLICY } from '../data/seedData';
 import type { AuditLogEntry, DemoAgent, HumanApprovalRequest } from '../types/nexus';
@@ -667,4 +668,53 @@ test('analytics helpers compute consistent totals and daily buckets', () => {
 
   const ruleStats = computeRuleTriggerStats(SEED_AUDIT_LOGS);
   assert.equal(ruleStats.length, 5);
+});
+
+test('computeServerGovernanceAnalytics aggregates live actions, approvals, and execution statuses', () => {
+  const actions = [
+    {
+      decision: 'ALLOW',
+      triggeredRule: 'RULE_4',
+      executionStatus: 'executed_connector',
+      createdAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      decision: 'ALLOW',
+      triggeredRule: 'RULE_4',
+      executionStatus: 'executed_no_connector',
+      createdAt: '2026-12-10T11:00:00.000Z',
+    },
+    {
+      decision: 'BLOCK',
+      triggeredRule: 'RULE_1',
+      executionStatus: 'blocked',
+      createdAt: '2026-12-11T09:00:00.000Z',
+    },
+    {
+      decision: 'HUMAN APPROVAL REQUIRED',
+      triggeredRule: 'RULE_2',
+      executionStatus: 'awaiting_approval',
+      createdAt: '2026-12-11T14:00:00.000Z',
+    },
+  ];
+  const approvals = [
+    { status: 'pending' },
+    { status: 'approved' },
+    { status: 'rejected' },
+  ];
+
+  const summary = computeServerGovernanceAnalytics(actions, approvals, 3, 2, 7);
+  assert.equal(summary.metrics.totalRequests, 4);
+  assert.equal(summary.metrics.registeredAgents, 3);
+  assert.equal(summary.metrics.activeAgents, 2);
+  assert.equal(summary.metrics.pendingApprovals, 1);
+  assert.equal(summary.metrics.approvedActions, 3); // 2 ALLOW + 1 human approved
+  assert.equal(summary.metrics.blockedActions, 2);  // 1 BLOCK + 1 human rejected
+  assert.deepEqual(summary.decisionCounts, { allow: 2, block: 1, approval: 1 });
+  assert.deepEqual(summary.approvalBreakdown, { pending: 1, approved: 1, rejected: 1 });
+  assert.equal(summary.executionBreakdown.executedConnector, 1);
+  assert.equal(summary.executionBreakdown.executedNoConnector, 1);
+  assert.equal(summary.executionBreakdown.awaitingApproval, 1);
+  assert.equal(summary.executionBreakdown.blocked, 1);
+  assert.equal(summary.dailyActivity.length, 2);
 });

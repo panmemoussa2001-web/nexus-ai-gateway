@@ -17,7 +17,7 @@ const ENV_VARS_LIST = [
   { key: 'APP_URL / ALLOWED_ORIGINS', descFr: 'Origine HTTPS publique du frontend (ex. URL Vercel) pour CORS et liens de retour paiement.', descEn: 'Public HTTPS frontend origin (e.g., Vercel URL) for CORS and payment return URLs.' },
   { key: 'SESSION_SECRET', descFr: 'Secret serveur HMAC (>= 32 caractères) requis en production pour signer les sessions et jetons.', descEn: 'Server HMAC secret (>= 32 chars) required in production for session and token signing.' },
   { key: 'RESEND_API_KEY / BREVO_API_KEY / MAIL_FROM', descFr: 'Envoi réel des codes OTP et alertes de sécurité par e-mail (Resend ou Brevo).', descEn: 'Real transactional email delivery for OTP codes and security alerts (Resend or Brevo).' },
-  { key: 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_NUMBER / SMS_WEBHOOK_URL', descFr: 'Envoi réel des codes OTP et alertes critiques par SMS (renvoie HTTP 503 si non configuré).', descEn: 'Real SMS OTP and critical alert delivery (returns HTTP 503 if unconfigured).' },
+  { key: 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_NUMBER / SMS_WEBHOOK_URL / SMS_WEBHOOK_AUTH_TOKEN', descFr: 'Envoi réel des codes OTP et alertes critiques par SMS (renvoie HTTP 503 si non configuré).', descEn: 'Real SMS OTP and critical alert delivery (returns HTTP 503 if unconfigured).' },
   { key: 'WAVE_API_KEY / ORANGE_MONEY_* / PAYPAL_*', descFr: 'Connecteurs de paiement FCFA et international avec vérification par webhook signé.', descEn: 'FCFA and international payment connectors with signed webhook verification.' },
 ];
 
@@ -38,7 +38,7 @@ export const DocumentationPage: React.FC = () => {
 
       <div className="flex items-start gap-2.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-xs sm:text-sm text-blue-900 dark:text-blue-200">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-        <span>{t.prototypeBanner}</span>
+        <span>{t.platformBanner}</span>
       </div>
 
       {/* Core Sections */}
@@ -58,7 +58,7 @@ export const DocumentationPage: React.FC = () => {
               {section.body}
             </p>
             {section.items && (
-              <ul className="space-y-2 pt-1 text-sm text-slate-700 dark:text-slate-300 list-disc pl-5">
+              <ul className="space-y-2 pt-1 text-sm text-slate-700 dark:text-slate-300 list-disc ps-5">
                 {section.items.map((item) => (
                   <li key={item} className="leading-relaxed">
                     {item}
@@ -142,7 +142,11 @@ export const DocumentationPage: React.FC = () => {
               <pre className="overflow-x-auto font-mono text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
 {`npx wrangler d1 migrations apply nexus-auth-db --remote
 npx wrangler secret put SESSION_SECRET
-npx wrangler secret put BREVO_API_KEY
+npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put MAIL_FROM
+npx wrangler secret put TWILIO_ACCOUNT_SID
+npx wrangler secret put TWILIO_AUTH_TOKEN
+npx wrangler secret put TWILIO_FROM_NUMBER
 npx wrangler deploy`}
               </pre>
             </div>

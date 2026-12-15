@@ -18,6 +18,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   appName: 'NEXUS AI GATEWAY',
   language: 'fr',
   theme: 'dark',
+  timezone: 'Africa/Dakar',
+  dateFormat: 'DD/MM/YYYY',
+  currency: 'XOF',
 };
 
 export const SEED_AGENTS: DemoAgent[] = [];

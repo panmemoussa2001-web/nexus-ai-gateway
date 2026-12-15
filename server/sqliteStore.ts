@@ -902,6 +902,10 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   terms_accepted INTEGER NOT NULL DEFAULT 0,
   terms_accepted_at TEXT,
   security_notifications_enabled INTEGER NOT NULL DEFAULT 1,
+  preferred_language TEXT NOT NULL DEFAULT 'fr',
+  timezone TEXT NOT NULL DEFAULT 'Africa/Dakar',
+  date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY',
+  preferred_currency TEXT NOT NULL DEFAULT 'XOF',
   pending_email TEXT,
   pending_email_code_hash TEXT,
   pending_email_expires_at TEXT,
@@ -1004,6 +1008,20 @@ export class NodeSqliteAdapter implements SqlDatabase {
       this.db.exec(`ALTER TABLE api_keys ADD COLUMN agent_id TEXT`);
     }
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_agent ON api_keys(agent_id, status)`);
+    const profileCols = this.db.prepare('PRAGMA table_info(user_profiles)').all() as Array<{ name?: string }>;
+    if (profileCols.length > 0 && !profileCols.some((c) => c.name === 'preferred_language')) {
+      this.db.exec(`ALTER TABLE user_profiles ADD COLUMN preferred_language TEXT NOT NULL DEFAULT 'fr'`);
+    }
+    if (profileCols.length > 0 && !profileCols.some((c) => c.name === 'timezone')) {
+      this.db.exec(`ALTER TABLE user_profiles ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Africa/Dakar'`);
+    }
+    if (profileCols.length > 0 && !profileCols.some((c) => c.name === 'date_format')) {
+      this.db.exec(`ALTER TABLE user_profiles ADD COLUMN date_format TEXT NOT NULL DEFAULT 'DD/MM/YYYY'`);
+    }
+    if (profileCols.length > 0 && !profileCols.some((c) => c.name === 'preferred_currency')) {
+      this.db.exec(`ALTER TABLE user_profiles ADD COLUMN preferred_currency TEXT NOT NULL DEFAULT 'XOF'`);
+    }
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_user_profiles_language ON user_profiles (preferred_language)`);
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {

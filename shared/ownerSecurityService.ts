@@ -20,6 +20,7 @@ export interface SmsEnvConfig {
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
   SMS_WEBHOOK_URL?: string;
+  SMS_WEBHOOK_AUTH_TOKEN?: string;
   RESEND_API_KEY?: string;
   BREVO_API_KEY?: string;
   MAIL_FROM?: string;
@@ -158,9 +159,12 @@ export class NexusOwnerSecurityService {
             body,
           }
         );
-        return res.ok
-          ? { delivered: true, detail: `SMS Twilio envoyé (HTTP ${res.status}).` }
-          : { delivered: false, detail: `Erreur Twilio HTTP ${res.status}.` };
+        if (res.ok) {
+          return { delivered: true, detail: `SMS Twilio envoyé (HTTP ${res.status}).` };
+        }
+        const errJson = await res.json().catch(() => ({} as { message?: string; code?: number }));
+        const msgPart = errJson?.message ? ` : ${String(errJson.message).slice(0, 160)}` : '';
+        return { delivered: false, detail: `Erreur Twilio HTTP ${res.status}${msgPart}` };
       } catch (err) {
         return {
           delivered: false,
@@ -173,10 +177,14 @@ export class NexusOwnerSecurityService {
     if (!webhookCheck.ok) {
       return { delivered: false, detail: webhookCheck.error };
     }
+    const webhookToken = this.smsEnv.SMS_WEBHOOK_AUTH_TOKEN?.trim();
     try {
       const res = await this.fetchFn(webhookCheck.normalizedUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
+        },
         body: JSON.stringify({ to: toPhone, message: messageBody, source: 'nexus-owner-security' }),
       });
       return res.ok

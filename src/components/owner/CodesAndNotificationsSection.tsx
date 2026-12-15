@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Bell, Mail, Send, Smartphone } from 'lucide-react';
+import { formatDateWithLocale } from '../../../shared/i18n';
 import { apiRequest } from '../../lib/apiClient';
 import type {
   CentralNotificationRecord,
@@ -130,15 +131,15 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
         </form>
 
         <div className="overflow-x-auto max-h-64 overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
               <tr>
-                <th className="py-2 pr-3">Date</th>
-                <th className="py-2 pr-3">Type</th>
-                <th className="py-2 pr-3">Canal</th>
-                <th className="py-2 pr-3">Destinataire masqué</th>
-                <th className="py-2 pr-3">Prestataire / Statut</th>
-                <th className="py-2">Détail</th>
+                <th className="py-2 pe-3">{isFr ? 'Date' : 'Date'}</th>
+                <th className="py-2 pe-3">{isFr ? 'Type' : 'Type'}</th>
+                <th className="py-2 pe-3">{isFr ? 'Canal' : 'Channel'}</th>
+                <th className="py-2 pe-3">{isFr ? 'Destinataire masqué' : 'Masked Recipient'}</th>
+                <th className="py-2 pe-3">{isFr ? 'Prestataire / Statut' : 'Provider / Status'}</th>
+                <th className="py-2">{isFr ? 'Détail' : 'Detail'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -151,14 +152,14 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
               ) : (
                 filteredLogs.map((l) => (
                   <tr key={l.id}>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {l.createdAt.slice(0, 19).replace('T', ' ')}
+                    <td className="py-2 pe-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                      {formatDateWithLocale(l.createdAt, { language: lang, includeTime: true })}
                     </td>
-                    <td className="py-2 pr-3 font-mono">{l.codeType}</td>
-                    <td className="py-2 pr-3">{l.channel}</td>
-                    <td className="py-2 pr-3 font-mono">{l.maskedRecipient}</td>
+                    <td className="py-2 pe-3 font-mono">{l.codeType}</td>
+                    <td className="py-2 pe-3">{l.channel}</td>
+                    <td className="py-2 pe-3 font-mono">{l.maskedRecipient}</td>
                     <td
-                      className={`py-2 pr-3 font-mono font-semibold ${
+                      className={`py-2 pe-3 font-mono font-semibold ${
                         l.status === 'sent' || l.status === 'delivered'
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : l.status === 'failed'
@@ -220,7 +221,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
                   <span>
                     {ev.category} · {ev.severity.toUpperCase()} · {ev.eventType}
                   </span>
-                  <span>{ev.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                  <span>{formatDateWithLocale(ev.createdAt, { language: lang, includeTime: true })}</span>
                 </div>
                 <div className="font-semibold text-slate-900 dark:text-white">{ev.title}</div>
                 <div className="text-slate-600 dark:text-slate-300">{ev.body}</div>

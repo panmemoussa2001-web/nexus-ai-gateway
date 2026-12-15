@@ -9,6 +9,8 @@ import {
   ShieldCheck,
   ShieldAlert,
 } from 'lucide-react';
+import { formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { apiRequest, downloadAuthenticatedCsv } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
@@ -19,6 +21,7 @@ type DecisionFilter = 'ALL' | DecisionType;
 export const AuditLogsPage: React.FC = () => {
   const { user, workspaceMode, auditLogs, settings, t } = useNexus();
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
   const isAccountMode = workspaceMode === 'account' && Boolean(user);
 
   const [filter, setFilter] = useState<DecisionFilter>('ALL');
@@ -266,7 +269,7 @@ export const AuditLogsPage: React.FC = () => {
 
         <div className="relative w-full md:w-80">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+            className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
             aria-hidden="true"
           />
           <input
@@ -275,7 +278,7 @@ export const AuditLogsPage: React.FC = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t.audit.searchPlaceholder}
-            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] py-2 pl-9 pr-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] py-2 ps-9 pe-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
       </div>
@@ -297,7 +300,7 @@ export const AuditLogsPage: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-start text-sm">
                 <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="px-3 py-3 whitespace-nowrap">#Seq</th>
@@ -306,8 +309,8 @@ export const AuditLogsPage: React.FC = () => {
                     <th className="px-3 py-3 whitespace-nowrap">{t.common.action}</th>
                     <th className="px-3 py-3 whitespace-nowrap">{t.common.decision}</th>
                     <th className="px-3 py-3 whitespace-nowrap">{isFr ? 'Risque' : 'Risk'}</th>
-                    <th className="px-3 py-3 text-right whitespace-nowrap">{t.common.timestamp}</th>
-                    <th className="px-2 py-3 text-right">
+                    <th className="px-3 py-3 text-end whitespace-nowrap">{t.common.timestamp}</th>
+                    <th className="px-2 py-3 text-end">
                       <span className="sr-only">{t.audit.detailsLabel}</span>
                     </th>
                   </tr>
@@ -348,10 +351,15 @@ export const AuditLogsPage: React.FC = () => {
                           <td className="px-2.5 py-3 font-mono text-xs uppercase whitespace-nowrap text-slate-600 dark:text-slate-300">
                             {evt.riskLevel}
                           </td>
-                          <td className="px-3 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                            {evt.createdAt.slice(0, 16).replace('T', ' ')}
+                          <td className="px-3 py-3 text-end font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {formatDateWithLocale(evt.createdAt, {
+                              language: settings.language,
+                              timezone: settings.timezone,
+                              dateFormat: settings.dateFormat,
+                              includeTime: true,
+                            })}
                           </td>
-                          <td className="px-2 py-3 text-right">
+                          <td className="px-2 py-3 text-end">
                             <button
                               type="button"
                               onClick={() => setExpandedId(isExpanded ? null : evt.id)}
@@ -399,7 +407,7 @@ export const AuditLogsPage: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-start text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.requestId}</th>
@@ -407,8 +415,8 @@ export const AuditLogsPage: React.FC = () => {
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.action}</th>
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.decision}</th>
                   <th className="px-3 py-3 whitespace-nowrap">{t.common.rule}</th>
-                  <th className="px-3 py-3 text-right whitespace-nowrap">{t.common.timestamp}</th>
-                  <th className="px-2 py-3 text-right">
+                  <th className="px-3 py-3 text-end whitespace-nowrap">{t.common.timestamp}</th>
+                  <th className="px-2 py-3 text-end">
                     <span className="sr-only">{t.audit.detailsLabel}</span>
                   </th>
                 </tr>
@@ -448,10 +456,15 @@ export const AuditLogsPage: React.FC = () => {
                         >
                           {ruleText}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                          {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                        <td className="px-3 py-3 text-end font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          {formatDateWithLocale(entry.timestamp, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}
                         </td>
-                        <td className="px-2 py-3 text-right">
+                        <td className="px-2 py-3 text-end">
                           <button
                             type="button"
                             onClick={() => setExpandedId(isExpanded ? null : entry.id)}
@@ -482,7 +495,7 @@ export const AuditLogsPage: React.FC = () => {
                                   <strong className="font-sans text-slate-900 dark:text-white">
                                     {t.common.amount}:
                                   </strong>{' '}
-                                  ${entry.amount.toLocaleString('en-US')}
+                                  {formatMoney(entry.amount, activeCurrency, settings.language)}
                                 </span>
                               )}
                               <span>

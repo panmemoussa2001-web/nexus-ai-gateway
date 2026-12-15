@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Info, RefreshCw, ShieldAlert, XCircle } from 'lucide-react';
+import { formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import { ApprovalStatus, GovernanceApprovalRecord } from '../types/nexus';
@@ -13,11 +15,13 @@ export const ApprovalsPage: React.FC = () => {
     approvals,
     approveRequest,
     rejectRequest,
+    refreshDashboardSummary,
     settings,
     canPerform,
     t,
   } = useNexus();
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
   const canReviewApprovals = canPerform('canReviewApprovals');
   const [filter, setFilter] = useState<ApprovalFilter>('all');
 
@@ -84,7 +88,7 @@ export const ApprovalsPage: React.FC = () => {
         ? `Requête ${requestId} ${decision === 'approved' ? 'approuvée' : 'rejetée'} (exécution atomique unique vérifiée)${statusText}.`
         : `Request ${requestId} ${decision} (single atomic execution verified)${statusText}.`
     );
-    await loadServerApprovals();
+    await Promise.all([loadServerApprovals(), refreshDashboardSummary()]);
   };
 
   const serverCounts = useMemo(
@@ -268,7 +272,14 @@ export const ApprovalsPage: React.FC = () => {
                           {req.requestId}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>{req.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                        <span>
+                          {formatDateWithLocale(req.createdAt, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}
+                        </span>
                         <span aria-hidden="true">·</span>
                         <span>{t.categories[req.category]}</span>
                         <span aria-hidden="true">·</span>
@@ -297,7 +308,7 @@ export const ApprovalsPage: React.FC = () => {
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-                              {req.amount.toLocaleString('fr-FR')} FCFA
+                              {formatMoney(req.amount, activeCurrency, settings.language)}
                             </span>
                           </>
                         )}
@@ -389,7 +400,13 @@ export const ApprovalsPage: React.FC = () => {
                         </>
                       ) : (
                         <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                          {t.approvals.reviewedAt}: {req.reviewedAt?.slice(0, 16).replace('T', ' ')}
+                          {t.approvals.reviewedAt}:{' '}
+                          {formatDateWithLocale(req.reviewedAt, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}
                         </div>
                       )}
                     </div>
@@ -424,7 +441,14 @@ export const ApprovalsPage: React.FC = () => {
                         {req.requestId}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{req.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                      <span>
+                        {formatDateWithLocale(req.createdAt, {
+                          language: settings.language,
+                          timezone: settings.timezone,
+                          dateFormat: settings.dateFormat,
+                          includeTime: true,
+                        })}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{t.categories[req.category]}</span>
                       <span aria-hidden="true">·</span>
@@ -443,7 +467,7 @@ export const ApprovalsPage: React.FC = () => {
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-                            ${req.amount.toLocaleString('en-US')}
+                            {formatMoney(req.amount, activeCurrency, settings.language)}
                           </span>
                         </>
                       )}
@@ -505,7 +529,13 @@ export const ApprovalsPage: React.FC = () => {
                       </>
                     ) : (
                       <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                        {t.approvals.reviewedAt}: {req.reviewedAt?.slice(0, 16).replace('T', ' ')}
+                        {t.approvals.reviewedAt}:{' '}
+                        {formatDateWithLocale(req.reviewedAt, {
+                          language: settings.language,
+                          timezone: settings.timezone,
+                          dateFormat: settings.dateFormat,
+                          includeTime: true,
+                        })}
                       </div>
                     )}
                   </div>

@@ -9,7 +9,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { calculatePlanMonthlyFcfa, formatFcfa } from '../../shared/billing';
+import {
+  calculatePlanMonthlyFcfa,
+  CONVERSION_RATES_FROM_XOF,
+  formatFcfa,
+  formatMoney,
+} from '../../shared/billing';
+import { CURRENCY_OPTIONS } from '../../shared/i18n';
 import { isTrustedProviderCheckoutUrl } from '../../shared/paymentProviders';
 import {
   formatPaymentMethodLabel,
@@ -44,6 +50,7 @@ export const SubscriptionsPage: React.FC = () => {
     publicWaveReadiness,
     publicMultiProviderReadiness,
     settings,
+    updateLocalePreferences,
     startWaveCheckout,
     refreshBillingOverview,
     navigate,
@@ -51,6 +58,10 @@ export const SubscriptionsPage: React.FC = () => {
   } = useNexus();
 
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
+  const formatPrice = (fcfa: number) => formatMoney(fcfa, activeCurrency, settings.language);
+  const formatCanonicalRef = (fcfa: number) =>
+    activeCurrency !== 'XOF' ? ` (${formatFcfa(fcfa, settings.language)})` : '';
   const multiReadiness = billingOverview?.multiProviderReadiness ?? publicMultiProviderReadiness;
   const readiness = billingOverview?.waveReadiness ?? publicWaveReadiness;
 
@@ -301,6 +312,32 @@ export const SubscriptionsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {/* Display Currency Switcher (XOF / EUR / USD) */}
+          <div
+            role="group"
+            aria-label={isFr ? 'Devise d’affichage' : 'Display currency'}
+            className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1"
+          >
+            {CURRENCY_OPTIONS.map((curr) => (
+              <button
+                key={curr.code}
+                type="button"
+                onClick={() => {
+                  void updateLocalePreferences({ currency: curr.code });
+                }}
+                data-testid={`currency-switcher-${curr.code}`}
+                aria-pressed={activeCurrency === curr.code}
+                className={`rounded px-2.5 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                  activeCurrency === curr.code
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {curr.code}
+              </button>
+            ))}
+          </div>
+
           {/* Monthly vs Annual (-15%) Switch */}
           <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-1">
             <button
@@ -344,6 +381,18 @@ export const SubscriptionsPage: React.FC = () => {
 
       <WaveConfigBanner readiness={readiness} multiReadiness={multiReadiness} />
 
+      {activeCurrency !== 'XOF' && (
+        <div
+          role="note"
+          data-testid="currency-conversion-notice"
+          className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-900 dark:text-blue-200"
+        >
+          {isFr
+            ? `Affichage indicatif en ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Le règlement officiel s’effectue en FCFA (XOF).`
+            : `Indicative display in ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Official settlement is processed in FCFA (XOF).`}
+        </div>
+      )}
+
       <PaymentMethodSelector
         readiness={multiReadiness}
         selectedMethod={selectedMethod}
@@ -369,7 +418,8 @@ export const SubscriptionsPage: React.FC = () => {
               {annualOrderNotice.orderReference} · {annualOrderNotice.provider.toUpperCase()}
             </div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              {annualOrderNotice.label} — {formatFcfa(annualOrderNotice.amountFcfa, settings.language)}
+              {annualOrderNotice.label} — {formatPrice(annualOrderNotice.amountFcfa)}
+              {formatCanonicalRef(annualOrderNotice.amountFcfa)}
             </h2>
           </div>
 
@@ -414,13 +464,13 @@ export const SubscriptionsPage: React.FC = () => {
               </div>
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                 {isFr
-                  ? `Commande ${createdOrder.payment.planCode} enregistrée (${formatFcfa(createdOrder.payment.amountFcfa, 'fr')})`
-                  : `${createdOrder.payment.planCode} Order Created (${formatFcfa(createdOrder.payment.amountFcfa, 'en')})`}
+                  ? `Commande ${createdOrder.payment.planCode} enregistrée (${formatPrice(createdOrder.payment.amountFcfa)}${formatCanonicalRef(createdOrder.payment.amountFcfa)})`
+                  : `${createdOrder.payment.planCode} Order Created (${formatPrice(createdOrder.payment.amountFcfa)}${formatCanonicalRef(createdOrder.payment.amountFcfa)})`}
               </h2>
             </div>
 
             <div className="font-mono text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-              {formatFcfa(createdOrder.payment.amountFcfa, settings.language)}
+              {formatPrice(createdOrder.payment.amountFcfa)}
             </div>
           </div>
 
@@ -518,47 +568,61 @@ export const SubscriptionsPage: React.FC = () => {
                 <div className="border-y border-slate-200 dark:border-slate-800 py-4 space-y-1">
                   <div className="flex items-baseline gap-2">
                     <span className="font-mono text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
-                      {formatFcfa(plan.monthlyPriceFcfa, settings.language)}
+                      {formatPrice(plan.monthlyPriceFcfa)}
                     </span>
                     <span className="text-sm text-slate-500 dark:text-slate-400">
                       {t.saas.perMonth}
                     </span>
+                    {activeCurrency !== 'XOF' && (
+                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                        ({formatFcfa(plan.monthlyPriceFcfa, settings.language)})
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-400">
                     {plan.includedAgents > 0 ? t.saas.includedFreeAgent : t.saas.noIncludedAgents}
                     {' · '}
                     {isFr
-                      ? `+${plan.extraAgentPriceFcfa.toLocaleString('fr-FR')} FCFA / mois par agent supplémentaire`
-                      : `+${plan.extraAgentPriceFcfa.toLocaleString('en-US')} FCFA / month per additional agent`}
+                      ? `+${formatPrice(plan.extraAgentPriceFcfa)} / mois par agent supplémentaire`
+                      : `+${formatPrice(plan.extraAgentPriceFcfa)} / month per additional agent`}
                   </div>
                 </div>
 
                 <ul className="space-y-2.5 text-sm text-slate-700 dark:text-slate-200">
-                  {features.map((feat) => (
-                    <li key={feat} className="flex items-start gap-2.5">
-                      <Check
-                        className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"
-                        aria-hidden="true"
-                      />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
+                  {features.map((feat) => {
+                    const formattedFeat =
+                      activeCurrency !== 'XOF'
+                        ? feat.replace(
+                            /2[\s\u00A0\u202F,]000\s*FCFA/g,
+                            `${formatPrice(plan.extraAgentPriceFcfa)} (${formatFcfa(plan.extraAgentPriceFcfa, settings.language)})`
+                          )
+                        : feat;
+                    return (
+                      <li key={feat} className="flex items-start gap-2.5">
+                        <Check
+                          className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"
+                          aria-hidden="true"
+                        />
+                        <span>{formattedFeat}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 
               <div className="space-y-3 pt-2">
-                <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                   <span className="text-slate-600 dark:text-slate-400">
                     {billingCycle === 'annual'
                       ? isFr
-                        ? `Annuel (-15%, économie ${formatFcfa(annualQuote.savingsFcfa, 'fr')}) · ${desiredAgents} agent(s)`
-                        : `Annual (-15%, save ${formatFcfa(annualQuote.savingsFcfa, 'en')}) · ${desiredAgents} agent(s)`
+                        ? `Annuel (-15%, économie ${formatPrice(annualQuote.savingsFcfa)}) · ${desiredAgents} agent(s)`
+                        : `Annual (-15%, save ${formatPrice(annualQuote.savingsFcfa)}) · ${desiredAgents} agent(s)`
                       : isFr
                         ? `Estimation pour ${desiredAgents} agent(s) actif(s)`
                         : `Estimate for ${desiredAgents} active agent(s)`}
                   </span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                    {formatFcfa(displayOrderAmount, settings.language)}{' '}
+                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums text-end">
+                    {formatPrice(displayOrderAmount)}{' '}
                     {billingCycle === 'annual' ? (isFr ? '/ an' : '/ yr') : t.saas.perMonth}
                   </span>
                 </div>
@@ -593,7 +657,7 @@ export const SubscriptionsPage: React.FC = () => {
                           ? t.saas.currentPlanBtn
                           : isUpgradeCandidate
                             ? t.saas.upgradeToProBtn
-                            : `${t.saas.selectPlanBtn} · ${formatPaymentMethodLabel(selectedMethod)} (${formatFcfa(displayOrderAmount, settings.language)})`}
+                            : `${t.saas.selectPlanBtn} · ${formatPaymentMethodLabel(selectedMethod)} (${formatPrice(displayOrderAmount)}${formatCanonicalRef(displayOrderAmount)})`}
                   </span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
@@ -649,43 +713,47 @@ export const SubscriptionsPage: React.FC = () => {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
+          <table className="w-full text-start text-xs sm:text-sm">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <tr>
-                <th className="py-2 pr-4">{t.saas.planLabel}</th>
-                <th className="py-2 pr-4">{isFr ? 'Base mensuelle' : 'Base fee'}</th>
-                <th className="py-2 pr-4">{isFr ? 'Inclus gratuit' : 'Free included'}</th>
-                <th className="py-2 pr-4">{isFr ? 'Agents facturés (+2 000)' : 'Billable extra'}</th>
-                <th className="py-2 text-right">{t.saas.calculatorTotal}</th>
+                <th className="py-2 pe-4">{t.saas.planLabel}</th>
+                <th className="py-2 pe-4">{isFr ? 'Base mensuelle' : 'Base fee'}</th>
+                <th className="py-2 pe-4">{isFr ? 'Inclus gratuit' : 'Free included'}</th>
+                <th className="py-2 pe-4">
+                  {isFr
+                    ? `Agents facturés (+${formatPrice(starterPlan.extraAgentPriceFcfa)})`
+                    : `Billable extra (+${formatPrice(starterPlan.extraAgentPriceFcfa)})`}
+                </th>
+                <th className="py-2 text-end">{t.saas.calculatorTotal}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono tabular-nums">
               <tr>
-                <td className="py-2.5 pr-4 font-sans font-semibold text-slate-900 dark:text-white">
+                <td className="py-2.5 pe-4 font-sans font-semibold text-slate-900 dark:text-white">
                   STARTER
                 </td>
-                <td className="py-2.5 pr-4">{formatFcfa(starterCalc.baseMonthlyFcfa, settings.language)}</td>
-                <td className="py-2.5 pr-4">{starterCalc.includedAgents}</td>
-                <td className="py-2.5 pr-4">
-                  {starterCalc.billableExtraAgents} ({formatFcfa(starterCalc.extraAgentsTotalFcfa, settings.language)})
+                <td className="py-2.5 pe-4">{formatPrice(starterCalc.baseMonthlyFcfa)}</td>
+                <td className="py-2.5 pe-4">{starterCalc.includedAgents}</td>
+                <td className="py-2.5 pe-4">
+                  {starterCalc.billableExtraAgents} ({formatPrice(starterCalc.extraAgentsTotalFcfa)})
                 </td>
-                <td className="py-2.5 text-right font-bold text-slate-900 dark:text-white">
-                  {formatFcfa(starterCalc.totalMonthlyFcfa, settings.language)}
+                <td className="py-2.5 text-end font-bold text-slate-900 dark:text-white">
+                  {formatPrice(starterCalc.totalMonthlyFcfa)}
                 </td>
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 font-sans font-semibold text-blue-600 dark:text-blue-400">
+                <td className="py-2.5 pe-4 font-sans font-semibold text-blue-600 dark:text-blue-400">
                   PRO
                 </td>
-                <td className="py-2.5 pr-4">{formatFcfa(proCalc.baseMonthlyFcfa, settings.language)}</td>
-                <td className="py-2.5 pr-4 text-emerald-600 dark:text-emerald-400 font-semibold">
+                <td className="py-2.5 pe-4">{formatPrice(proCalc.baseMonthlyFcfa)}</td>
+                <td className="py-2.5 pe-4 text-emerald-600 dark:text-emerald-400 font-semibold">
                   {proCalc.includedAgents}
                 </td>
-                <td className="py-2.5 pr-4">
-                  {proCalc.billableExtraAgents} ({formatFcfa(proCalc.extraAgentsTotalFcfa, settings.language)})
+                <td className="py-2.5 pe-4">
+                  {proCalc.billableExtraAgents} ({formatPrice(proCalc.extraAgentsTotalFcfa)})
                 </td>
-                <td className="py-2.5 text-right font-bold text-blue-600 dark:text-blue-400">
-                  {formatFcfa(proCalc.totalMonthlyFcfa, settings.language)}
+                <td className="py-2.5 text-end font-bold text-blue-600 dark:text-blue-400">
+                  {formatPrice(proCalc.totalMonthlyFcfa)}
                 </td>
               </tr>
             </tbody>
@@ -729,8 +797,13 @@ export const SubscriptionsPage: React.FC = () => {
                       <span className="font-mono text-[11px] uppercase text-blue-600 dark:text-blue-400">
                         {item.revenueType}
                       </span>
-                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
-                        {formatFcfa(item.unitPriceFcfa, settings.language)}
+                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums text-end">
+                        {formatPrice(item.unitPriceFcfa)}
+                        {activeCurrency !== 'XOF' && (
+                          <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                            {formatFcfa(item.unitPriceFcfa, settings.language)}
+                          </span>
+                        )}
                       </span>
                     </div>
                     <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -776,8 +849,8 @@ export const SubscriptionsPage: React.FC = () => {
                         : isBusy
                           ? '...'
                           : isFr
-                            ? `Commander (${formatFcfa(item.unitPriceFcfa * qty, 'fr')})`
-                            : `Order (${formatFcfa(item.unitPriceFcfa * qty, 'en')})`}
+                            ? `Commander (${formatPrice(item.unitPriceFcfa * qty)}${formatCanonicalRef(item.unitPriceFcfa * qty)})`
+                            : `Order (${formatPrice(item.unitPriceFcfa * qty)}${formatCanonicalRef(item.unitPriceFcfa * qty)})`}
                     </button>
                   </div>
                 </article>

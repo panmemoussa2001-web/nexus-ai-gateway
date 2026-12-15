@@ -7,6 +7,7 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
@@ -438,7 +439,7 @@ export const MessagingClientPage: React.FC = () => {
                         key={conversation.id}
                         type="button"
                         onClick={() => setSelectedConvId(conversation.id)}
-                        className={`w-full text-left rounded border p-2.5 text-xs ${
+                        className={`w-full text-start rounded border p-2.5 text-xs ${
                           activeThread?.conversation.id === conversation.id
                             ? 'border-blue-500 bg-blue-500/10'
                             : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A]'
@@ -448,7 +449,13 @@ export const MessagingClientPage: React.FC = () => {
                           {conversation.subject}
                         </div>
                         <div className="mt-1 font-mono text-[10px] text-slate-500">
-                          {conversation.status} · {conversation.lastMessageAt.slice(0, 16).replace('T', ' ')}
+                          {conversation.status} ·{' '}
+                          {formatDateWithLocale(conversation.lastMessageAt, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}
                         </div>
                       </button>
                     ))}
@@ -457,19 +464,30 @@ export const MessagingClientPage: React.FC = () => {
                   <div className="md:col-span-7 space-y-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3">
                     {activeThread && (
                       <>
-                        <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        <div className="space-y-2 max-h-64 overflow-y-auto pe-1">
                           {activeThread.messages.map((m) => (
                             <div
                               key={m.id}
                               className={`rounded p-2.5 text-xs ${
                                 m.senderRole === 'client'
-                                  ? 'bg-blue-600/15 text-slate-900 dark:text-slate-100 ml-4'
-                                  : 'bg-white dark:bg-[#0E1729] border border-slate-200 dark:border-slate-800 mr-4'
+                                  ? 'bg-blue-600/15 text-slate-900 dark:text-slate-100 ms-4'
+                                  : 'bg-white dark:bg-[#0E1729] border border-slate-200 dark:border-slate-800 me-4'
                               }`}
                             >
                               <div className="flex justify-between gap-2 text-[10px] font-mono text-slate-500 mb-1">
-                                <span>{m.senderRole === 'owner' ? 'Direction NEXUS' : m.senderName || 'Vous'}</span>
-                                <span>{m.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                                <span>
+                                  {m.senderRole === 'owner'
+                                    ? isFr ? 'Direction NEXUS' : 'NEXUS Direction'
+                                    : m.senderName || (isFr ? 'Vous' : 'You')}
+                                </span>
+                                <span>
+                                  {formatDateWithLocale(m.createdAt, {
+                                    language: settings.language,
+                                    timezone: settings.timezone,
+                                    dateFormat: settings.dateFormat,
+                                    includeTime: true,
+                                  })}
+                                </span>
                               </div>
                               <p className="whitespace-pre-wrap">{m.body}</p>
                               {m.attachments.length > 0 && (

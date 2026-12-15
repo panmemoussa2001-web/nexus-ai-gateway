@@ -707,6 +707,7 @@ export class NexusGovernanceService {
     | {
         ok: true;
         action: GatewayActionRecord;
+        evaluation: ReturnType<typeof evaluateAction>;
         approvalRequest?: GovernanceApprovalRecord;
         auditEvent: ImmutableAuditEvent;
       }
@@ -941,6 +942,7 @@ export class NexusGovernanceService {
     return {
       ok: true,
       action: mapActionRow(actionRow!),
+      evaluation,
       ...(approvalRequest ? { approvalRequest } : {}),
       auditEvent,
     };

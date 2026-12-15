@@ -13,8 +13,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { calculateExtraAgentQuote, formatFcfa, type ExtraAgentQuote } from '../../shared/billing';
+import {
+  calculateExtraAgentQuote,
+  formatFcfa,
+  formatMoney,
+  type ExtraAgentQuote,
+} from '../../shared/billing';
 import { isTrustedProviderCheckoutUrl } from '../../shared/paymentProviders';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { apiRequest } from '../lib/apiClient';
 import { DecisionBadge } from '../components/DecisionBadge';
 import {
@@ -64,6 +70,10 @@ export const AgentsPage: React.FC = () => {
   } = useNexus();
 
   const isFr = settings.language === 'fr';
+  const activeCurrency = settings.currency ?? 'XOF';
+  const formatPrice = (fcfa: number) => formatMoney(fcfa, activeCurrency, settings.language);
+  const formatCanonicalRef = (fcfa: number) =>
+    activeCurrency !== 'XOF' ? ` (${formatFcfa(fcfa, settings.language)})` : '';
   const isAccountMode = workspaceMode === 'account' && Boolean(user);
   const canManageAgents = canPerform('canManageAgents');
   const multiReadiness = billingOverview?.multiProviderReadiness ?? publicMultiProviderReadiness;
@@ -291,8 +301,8 @@ export const AgentsPage: React.FC = () => {
       orderReference: res.payment.orderReference,
       message: hasCheckoutLink
         ? isFr
-          ? `Commande ${formatPaymentMethodLabel(res.payment.paymentMethod)} via ${formatProviderLabel(res.payment.provider)} créée (${res.payment.orderReference}) pour +${formatFcfa(res.payment.amountFcfa, 'fr')}. L’agent s’activera automatiquement après confirmation vérifiée.`
-          : `${formatPaymentMethodLabel(res.payment.paymentMethod)} order via ${formatProviderLabel(res.payment.provider)} created (${res.payment.orderReference}) for +${formatFcfa(res.payment.amountFcfa, 'en')}. Agent activates upon verified confirmation.`
+          ? `Commande ${formatPaymentMethodLabel(res.payment.paymentMethod)} via ${formatProviderLabel(res.payment.provider)} créée (${res.payment.orderReference}) pour +${formatPrice(res.payment.amountFcfa)}${formatCanonicalRef(res.payment.amountFcfa)}. L’agent s’activera automatiquement après confirmation vérifiée.`
+          : `${formatPaymentMethodLabel(res.payment.paymentMethod)} order via ${formatProviderLabel(res.payment.provider)} created (${res.payment.orderReference}) for +${formatPrice(res.payment.amountFcfa)}${formatCanonicalRef(res.payment.amountFcfa)}. Agent activates upon verified confirmation.`
         : res.configMessage || t.saas.waveConfigNeededBody,
     });
   };
@@ -445,7 +455,12 @@ export const AgentsPage: React.FC = () => {
                 {isFr ? 'Tarif actuel' : 'Current monthly rate'}
               </div>
               <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                {formatFcfa(pendingQuote.quote.currentMonthlyFcfa, settings.language)}
+                {formatPrice(pendingQuote.quote.currentMonthlyFcfa)}
+                {activeCurrency !== 'XOF' && (
+                  <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                    {formatFcfa(pendingQuote.quote.currentMonthlyFcfa, settings.language)}
+                  </span>
+                )}
               </div>
             </div>
             <div>
@@ -453,7 +468,12 @@ export const AgentsPage: React.FC = () => {
                 {isFr ? 'Supplément agent IA' : 'Extra AI agent charge'}
               </div>
               <div className="mt-0.5 font-mono font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                +{formatFcfa(pendingQuote.quote.immediateChargeFcfa, settings.language)}
+                +{formatPrice(pendingQuote.quote.immediateChargeFcfa)}
+                {activeCurrency !== 'XOF' && (
+                  <span className="block text-[10px] font-normal text-amber-600/80 dark:text-amber-300/80">
+                    +{formatFcfa(pendingQuote.quote.immediateChargeFcfa, settings.language)}
+                  </span>
+                )}
               </div>
             </div>
             <div>
@@ -461,7 +481,12 @@ export const AgentsPage: React.FC = () => {
                 {isFr ? 'Nouveau tarif mensuel' : 'New monthly total'}
               </div>
               <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                {formatFcfa(pendingQuote.quote.nextMonthlyFcfa, settings.language)}
+                {formatPrice(pendingQuote.quote.nextMonthlyFcfa)}
+                {activeCurrency !== 'XOF' && (
+                  <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                    {formatFcfa(pendingQuote.quote.nextMonthlyFcfa, settings.language)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -484,7 +509,7 @@ export const AgentsPage: React.FC = () => {
               className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSelectedMethodEnabled
-                ? `${t.saas.confirmExtraAgentBtn} · ${formatPaymentMethodLabel(selectedMethod)} (+${formatFcfa(pendingQuote.quote.immediateChargeFcfa, settings.language)})`
+                ? `${t.saas.confirmExtraAgentBtn} · ${formatPaymentMethodLabel(selectedMethod)} (+${formatPrice(pendingQuote.quote.immediateChargeFcfa)}${formatCanonicalRef(pendingQuote.quote.immediateChargeFcfa)})`
                 : isFr
                   ? 'Moyen de paiement non activé'
                   : 'Payment method disabled'}
@@ -891,10 +916,10 @@ export const AgentsPage: React.FC = () => {
                               <div key={k.id} className="py-2 flex items-center justify-between gap-2">
                                 <div className="min-w-0">
                                   <span className="font-medium text-slate-900 dark:text-white">{k.name}</span>
-                                  <span className="ml-2 font-mono text-blue-600 dark:text-blue-400">
+                                  <span className="ms-2 font-mono text-blue-600 dark:text-blue-400">
                                     {k.keyPrefix}••••
                                   </span>
-                                  <span className="ml-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  <span className="ms-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                                     {k.status}
                                   </span>
                                 </div>
@@ -1013,7 +1038,13 @@ export const AgentsPage: React.FC = () => {
                           <span>{agent.category}</span>
                           <span aria-hidden="true">·</span>
                           <span>
-                            {t.agents.created}: {agent.createdAt.slice(0, 10)}
+                            {t.agents.created}:{' '}
+                            {formatDateWithLocale(agent.createdAt, {
+                              language: settings.language,
+                              timezone: settings.timezone,
+                              dateFormat: settings.dateFormat,
+                              includeTime: false,
+                            })}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span
@@ -1102,31 +1133,36 @@ export const AgentsPage: React.FC = () => {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-start text-sm">
                 <thead className="text-xs font-medium text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    <th className="py-2 pr-4">{t.common.requestId}</th>
-                    <th className="py-2 pr-4">{t.common.action}</th>
-                    <th className="py-2 pr-4">{t.common.decision}</th>
-                    <th className="py-2 pr-4">{t.common.rule}</th>
-                    <th className="py-2 text-right">{t.common.timestamp}</th>
+                    <th className="py-2 pe-4">{t.common.requestId}</th>
+                    <th className="py-2 pe-4">{t.common.action}</th>
+                    <th className="py-2 pe-4">{t.common.decision}</th>
+                    <th className="py-2 pe-4">{t.common.rule}</th>
+                    <th className="py-2 text-end">{t.common.timestamp}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {agentLogs.map((log) => (
                     <tr key={log.id}>
-                      <td className="py-2.5 pr-4 font-mono text-xs whitespace-nowrap">
+                      <td className="py-2.5 pe-4 font-mono text-xs whitespace-nowrap">
                         {log.requestId}
                       </td>
-                      <td className="py-2.5 pr-4">{log.requestedAction}</td>
-                      <td className="py-2.5 pr-4 whitespace-nowrap">
+                      <td className="py-2.5 pe-4">{log.requestedAction}</td>
+                      <td className="py-2.5 pe-4 whitespace-nowrap">
                         <DecisionBadge decision={log.decision} compact />
                       </td>
-                      <td className="py-2.5 pr-4 text-xs text-slate-500 dark:text-slate-400">
+                      <td className="py-2.5 pe-4 text-xs text-slate-500 dark:text-slate-400">
                         {log.ruleLabel}
                       </td>
-                      <td className="py-2.5 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {log.timestamp.slice(0, 16).replace('T', ' ')}
+                      <td className="py-2.5 text-end font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {formatDateWithLocale(log.timestamp, {
+                          language: settings.language,
+                          timezone: settings.timezone,
+                          dateFormat: settings.dateFormat,
+                          includeTime: true,
+                        })}
                       </td>
                     </tr>
                   ))}

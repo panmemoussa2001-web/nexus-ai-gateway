@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, KeyRound, Plus, RefreshCw, ShieldAlert, Terminal, Trash2 } from 'lucide-react';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type { ApiKeyRecord, ApiKeyScope } from '../types/nexus';
@@ -343,7 +344,7 @@ export const ApiPlatformPage: React.FC = () => {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="font-semibold text-sm text-slate-900 dark:text-white">{k.name}</span>
-                        <span className="ml-2 font-mono text-xs text-blue-600 dark:text-blue-400">
+                        <span className="ms-2 font-mono text-xs text-blue-600 dark:text-blue-400">
                           {k.keyPrefix}••••••••
                         </span>
                       </div>
@@ -360,7 +361,14 @@ export const ApiPlatformPage: React.FC = () => {
                     <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       Scopes: {k.scopes.join(', ')} · {k.rateLimitPerMin}/min
                       {(k.agentName || k.agentId) ? ` · Agent: ${k.agentName || k.agentId}` : ''}
-                      {k.lastUsedAt ? ` · Used: ${k.lastUsedAt.slice(0, 16).replace('T', ' ')}` : ''}
+                      {k.lastUsedAt
+                        ? ` · ${isFr ? 'Utilisée' : 'Used'}: ${formatDateWithLocale(k.lastUsedAt, {
+                            language: settings.language,
+                            timezone: settings.timezone,
+                            dateFormat: settings.dateFormat,
+                            includeTime: true,
+                          })}`
+                        : ''}
                     </div>
                     {k.status === 'active' && (
                       <div className="pt-1">

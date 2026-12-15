@@ -56,6 +56,7 @@ export interface EdgeEnv {
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
   SMS_WEBHOOK_URL?: string;
+  SMS_WEBHOOK_AUTH_TOKEN?: string;
 }
 
 const SESSION_COOKIE = 'nexus_session';
@@ -237,6 +238,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN,
     TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
     SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
+    SMS_WEBHOOK_AUTH_TOKEN: env.SMS_WEBHOOK_AUTH_TOKEN,
   });
   const service = new NexusAuthService(sqlAdapter, {
     sessionSecret,
@@ -303,6 +305,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN,
     TWILIO_FROM_NUMBER: env.TWILIO_FROM_NUMBER,
     SMS_WEBHOOK_URL: env.SMS_WEBHOOK_URL,
+    SMS_WEBHOOK_AUTH_TOKEN: env.SMS_WEBHOOK_AUTH_TOKEN,
     RESEND_API_KEY: env.RESEND_API_KEY,
     BREVO_API_KEY: env.BREVO_API_KEY,
     MAIL_FROM: env.MAIL_FROM,
@@ -560,8 +563,12 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       missingEnterpriseTables,
       emailProvider: emailProviderKind === 'none' ? 'preview' : emailProviderKind,
       emailConfigured,
+      mailFromConfigured: Boolean(env.MAIL_FROM?.trim()),
+      emailStatus: emailConfigured ? 'operational' : 'unconfigured',
       smsProvider: smsReadiness.provider,
       smsConfigured: smsReadiness.configured,
+      smsStatus: smsReadiness.configured ? 'operational' : 'unconfigured',
+      previewCodesEnabled: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -834,6 +841,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     const targetUserId = decodeURIComponent(accessMatch[1]);
     const res = await service.updateUserAccessByAdmin(session.user.id, targetUserId, {
       role: typeof body.role === 'string' ? (body.role as UserRole) : undefined,
+      rbacProfile: typeof body.rbacProfile === 'string' ? (body.rbacProfile as never) : undefined,
       permissions:
         body.permissions && typeof body.permissions === 'object'
           ? (body.permissions as Partial<UserPermissions>)
@@ -844,7 +852,9 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       session.user.id,
       'USER_ACCESS_UPDATE',
       targetUserId,
-      `Accès client ${res.user.email} mis à jour (rôle: ${res.user.role})`
+      `Accès client ${res.user.email} mis à jour (rôle: ${
+        typeof body.rbacProfile === 'string' ? body.rbacProfile : res.user.role
+      })`
     );
     return jsonResponse({ user: res.user });
   }

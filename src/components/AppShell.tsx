@@ -9,6 +9,7 @@ import {
   Compass,
   CreditCard,
   FileText,
+  Globe,
   Home,
   Inbox,
   KeyRound,
@@ -31,8 +32,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SUPPORTED_LANGUAGES } from '../../shared/i18n';
 import { useNexus } from '../state/NexusContext';
-import { PageId } from '../types/nexus';
+import { Language, PageId } from '../types/nexus';
 import { NexusLogo } from './NexusLogo';
 
 interface NavItem {
@@ -52,9 +54,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     workspaceMode,
     workspaceSyncError,
     publicAppConfig,
+    updateLocalePreferences,
     t,
   } = useNexus();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const handleLanguageChange = (nextLang: string) => {
+    void updateLocalePreferences({ language: nextLang as Language });
+  };
 
   const pendingCount = approvals.filter((a) => a.status === 'pending').length;
   const isOwnerAdmin = workspaceMode === 'account' && user?.role === 'admin';
@@ -120,6 +127,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               { id: 'owner-contacts' as PageId, label: t.nav.ownerContacts, icon: Inbox },
               { id: 'owner-messaging' as PageId, label: t.nav.ownerMessaging, icon: MessageSquare },
               { id: 'owner-security' as PageId, label: t.nav.ownerSecurity, icon: Lock },
+              { id: 'owner-auth-diagnostics' as PageId, label: t.nav.ownerAuthDiagnostics, icon: Activity },
             ],
           },
         ]
@@ -153,7 +161,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               type="button"
               onClick={() => handleSelectPage('landing')}
-              className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md whitespace-nowrap shrink-0"
+              className="flex items-center gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md whitespace-nowrap shrink-0"
             >
               <NexusLogo size={26} />
               <span className="font-display text-sm sm:text-base font-semibold tracking-normal text-slate-900 dark:text-white">
@@ -203,12 +211,31 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             </nav>
 
-            {/* Zone 3: 1 primary CTA + mobile menu toggle */}
+            {/* Zone 3: Language Switcher + 1 primary CTA + mobile menu toggle */}
             <div className="flex items-center gap-2 shrink-0">
+              <label className="relative inline-flex items-center">
+                <Globe
+                  className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-400"
+                  aria-hidden="true"
+                />
+                <select
+                  aria-label={t.settings.languageLabel}
+                  data-testid="landing-language-select"
+                  value={settings.language}
+                  onChange={(e) => handleLanguageChange(e.target.value)}
+                  className="h-9 max-w-[104px] sm:max-w-[140px] rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] ps-8 pe-2 text-xs font-medium text-slate-800 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.nativeLabel}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
                 onClick={() => handleSelectPage(user ? 'dashboard' : 'login')}
-                className="rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
+                className="rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
               >
                 {user ? t.common.openDashboard : t.nav.login}
               </button>
@@ -273,12 +300,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#070D1A] dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0B1325]">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 border-e border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0B1325]">
         <div className="flex h-14 items-center gap-2.5 px-5 border-b border-slate-200 dark:border-slate-800/90">
           <button
             type="button"
             onClick={() => handleSelectPage('landing')}
-            className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
+            className="flex items-center gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
           >
             <NexusLogo size={26} />
             <span className="font-display text-sm font-semibold tracking-normal text-slate-900 dark:text-white truncate max-w-[175px]">
@@ -328,11 +355,27 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           ))}
         </nav>
 
-        <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-3 text-xs space-y-1">
+        <div className="border-t border-slate-200 dark:border-slate-800/90 px-4 py-3 text-xs space-y-2">
+          <label className="flex items-center gap-2">
+            <Globe className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+            <select
+              aria-label={t.settings.languageLabel}
+              data-testid="sidebar-language-select"
+              value={settings.language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeLabel}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             onClick={() => handleSelectPage('account')}
-            className="w-full text-left font-medium text-slate-800 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 truncate transition-colors"
+            className="w-full text-start font-medium text-slate-800 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 truncate transition-colors"
           >
             {workspaceMode === 'account' && user
               ? `${t.common.accountModeLabel}: ${user.fullName}`
@@ -345,7 +388,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:ps-64 flex flex-col min-w-0">
         {/* Top Bar (Strictly 1 row, <= 56px high for <= 15% mobile sticky cap) */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#070D1A]/95 px-4 sm:px-6 lg:px-8 backdrop-blur-sm">
           <div className="flex items-center gap-3 min-w-0">
@@ -393,7 +436,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-72 max-w-[82vw] flex-col bg-white dark:bg-[#0B1325] border-r border-slate-200 dark:border-slate-800 shadow-xl">
+            <aside className="relative z-50 flex w-72 max-w-[82vw] flex-col bg-white dark:bg-[#0B1325] border-e border-slate-200 dark:border-slate-800 shadow-xl">
               <div className="flex h-14 items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
                 <span className="flex items-center gap-2.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
                   <NexusLogo size={24} />
@@ -447,6 +490,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   </div>
                 ))}
               </nav>
+              <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3">
+                <label className="flex items-center gap-2">
+                  <Globe className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                  <select
+                    aria-label={t.settings.languageLabel}
+                    data-testid="mobile-language-select"
+                    value={settings.language}
+                    onChange={(e) => handleLanguageChange(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
+                  >
+                    {SUPPORTED_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.nativeLabel}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </aside>
           </div>
         )}
@@ -458,9 +519,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               role="status"
               className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200"
             >
-              <strong className="font-semibold">Mode maintenance actif :</strong>{' '}
+              <strong className="font-semibold">
+                {settings.language === 'fr' ? 'Mode maintenance actif :' : 'Maintenance mode active:'}
+              </strong>{' '}
               {publicAppConfig.maintenanceMessage ||
-                'Des opérations de maintenance planifiées sont en cours sur NEXUS AI GATEWAY.'}
+                (settings.language === 'fr'
+                  ? 'Des opérations de maintenance planifiées sont en cours sur NEXUS AI GATEWAY.'
+                  : 'Scheduled maintenance operations are currently underway on NEXUS AI GATEWAY.')}
             </div>
           )}
           {workspaceSyncError && workspaceMode === 'account' && (

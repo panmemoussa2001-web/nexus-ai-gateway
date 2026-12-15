@@ -1,10 +1,19 @@
 import type {
   ClientDataExportBundle,
   ClientProfile,
+  CurrencyCode,
+  DateFormatCode,
+  Language,
   LoginHistoryEntry,
   UserRole,
   UserStatus,
 } from '../src/types/nexus';
+import {
+  normalizeCurrency,
+  normalizeDateFormat,
+  normalizeLanguage,
+  normalizeTimezone,
+} from './i18n';
 import {
   generateVerificationCode,
   hashPassword,
@@ -43,6 +52,10 @@ interface UserProfileRow {
   terms_accepted: number;
   terms_accepted_at: string | null;
   security_notifications_enabled: number;
+  preferred_language?: string;
+  timezone?: string;
+  date_format?: string;
+  preferred_currency?: string;
   pending_email: string | null;
   pending_email_code_hash: string | null;
   pending_email_expires_at: string | null;
@@ -233,6 +246,10 @@ export class NexusClientAccountService {
       termsAcceptedAt: profile?.terms_accepted_at ?? null,
       securityNotificationsEnabled:
         profile ? Boolean(profile.security_notifications_enabled) : true,
+      preferredLanguage: normalizeLanguage(profile?.preferred_language, 'fr'),
+      timezone: normalizeTimezone(profile?.timezone, 'Africa/Dakar'),
+      dateFormat: normalizeDateFormat(profile?.date_format, 'DD/MM/YYYY'),
+      preferredCurrency: normalizeCurrency(profile?.preferred_currency, 'XOF'),
       pendingEmail: profile?.pending_email ?? null,
       deletionRequestedAt: profile?.deletion_requested_at ?? null,
       createdAt: user.created_at,
@@ -269,6 +286,10 @@ export class NexusClientAccountService {
       phone?: string;
       avatarData?: string;
       securityNotificationsEnabled?: boolean;
+      preferredLanguage?: Language;
+      timezone?: string;
+      dateFormat?: DateFormatCode;
+      preferredCurrency?: CurrencyCode;
     }
   ): Promise<{ ok: true; profile: ClientProfile } | ServiceError> {
     const user = await this.db.get<UserAccountRow>(
@@ -333,6 +354,83 @@ export class NexusClientAccountService {
        WHERE user_id = ?`,
       [nextCountry, nextSector, nextPhone, nextAvatar, nextSecAlerts, now, userId]
     );
+
+    if (
+      input.preferredLanguage !== undefined ||
+      input.timezone !== undefined ||
+      input.dateFormat !== undefined ||
+      input.preferredCurrency !== undefined
+    ) {
+      await this.updateLocalePreferences(userId, {
+        preferredLanguage: input.preferredLanguage,
+        timezone: input.timezone,
+        dateFormat: input.dateFormat,
+        preferredCurrency: input.preferredCurrency,
+      });
+    }
+
+    return this.getFullProfile(userId);
+  }
+
+  async updateLocalePreferences(
+    userId: string,
+    input: {
+      preferredLanguage?: string;
+      timezone?: string;
+      dateFormat?: string;
+      preferredCurrency?: string;
+    }
+  ): Promise<{ ok: true; profile: ClientProfile } | ServiceError> {
+    const existing = await this.ensureProfileRowExists(userId);
+    const nextLanguage = normalizeLanguage(
+      input.preferredLanguage,
+      normalizeLanguage(existing?.preferred_language, 'fr')
+    );
+    const nextTimezone = normalizeTimezone(
+      input.timezone,
+      normalizeTimezone(existing?.timezone, 'Africa/Dakar')
+    );
+    const nextDateFormat = normalizeDateFormat(
+      input.dateFormat,
+      normalizeDateFormat(existing?.date_format, 'DD/MM/YYYY')
+    );
+    const nextCurrency = normalizeCurrency(
+      input.preferredCurrency,
+      normalizeCurrency(existing?.preferred_currency, 'XOF')
+    );
+    const now = new Date().toISOString();
+
+    try {
+      await this.db.run(
+        `UPDATE user_profiles
+         SET preferred_language = ?, timezone = ?, date_format = ?, preferred_currency = ?, updated_at = ?
+         WHERE user_id = ?`,
+        [nextLanguage, nextTimezone, nextDateFormat, nextCurrency, now, userId]
+      );
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+
+    // Sync workspace settings_json so authenticated reloads match immediately
+    try {
+      const ws = await this.db.get<{ settings_json: string }>(
+        'SELECT settings_json FROM workspaces WHERE user_id = ?',
+        [userId]
+      );
+      if (ws) {
+        const parsed = JSON.parse(ws.settings_json || '{}') as Record<string, unknown>;
+        parsed.language = nextLanguage;
+        parsed.timezone = nextTimezone;
+        parsed.dateFormat = nextDateFormat;
+        parsed.currency = nextCurrency;
+        await this.db.run(
+          'UPDATE workspaces SET settings_json = ?, updated_at = ? WHERE user_id = ?',
+          [JSON.stringify(parsed), now, userId]
+        );
+      }
+    } catch {
+      // Ignore workspace sync issues if workspace row does not exist yet
+    }
 
     return this.getFullProfile(userId);
   }

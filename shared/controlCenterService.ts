@@ -9,9 +9,25 @@ import {
   type PaymentEnvConfig,
 } from './paymentProviders';
 import type { FetchLike } from './waveService';
-import { genId } from './cryptoHelpers';
+import { genId, validateSafeHttpsUrl } from './cryptoHelpers';
+import { normalizeLanguage } from './i18n';
+import {
+  extractEmailProviderError,
+  probeEmailProvider,
+  resolveEmailReadiness,
+} from '../server/emailService';
+import {
+  extractTwilioErrorDetail,
+  probeSmsProvider,
+  resolveSmsReadinessDetails,
+} from './smsService';
 import type {
   AppSettingsHistoryRecord,
+  AuthDiagnosticsEnvEntry,
+  AuthServiceDiagnosticItem,
+  AuthServiceDiagnosticStatus,
+  AuthServicesDiagnosticsReport,
+  Language,
   BillingPlan,
   CentralNotificationRecord,
   FeatureFlagRecord,
@@ -319,7 +335,7 @@ export async function getPublicAppConfig(db: SqlDatabase): Promise<PublicAppConf
       appName: settings.app_name || DEFAULT_PUBLIC_APP_CONFIG.appName,
       tagline: settings.tagline || DEFAULT_PUBLIC_APP_CONFIG.tagline,
       description: settings.description || DEFAULT_PUBLIC_APP_CONFIG.description,
-      defaultLanguage: settings.default_language === 'en' ? 'en' : 'fr',
+      defaultLanguage: normalizeLanguage(settings.default_language, 'fr'),
       maintenanceMode: Boolean(settings.maintenance_mode),
       maintenanceMessage: settings.maintenance_message || '',
       publicContactEnabled: Boolean(settings.public_contact_enabled),
@@ -340,6 +356,7 @@ export class NexusControlCenterService {
   private readonly fetchFn: FetchLike;
   private readonly runtimeName: 'cloudflare_workers' | 'node_express';
   private readonly sessionSecretConfigured: boolean;
+  private readonly allowPreviewCodes: boolean;
 
   constructor(
     db: SqlDatabase,
@@ -349,6 +366,7 @@ export class NexusControlCenterService {
       fetchFn?: FetchLike;
       runtimeName?: 'cloudflare_workers' | 'node_express';
       sessionSecretConfigured?: boolean;
+      allowPreviewCodes?: boolean;
     }
   ) {
     this.db = db;
@@ -357,6 +375,8 @@ export class NexusControlCenterService {
     this.fetchFn = options?.fetchFn ?? fetch;
     this.runtimeName = options?.runtimeName ?? 'node_express';
     this.sessionSecretConfigured = options?.sessionSecretConfigured ?? true;
+    this.allowPreviewCodes =
+      options?.allowPreviewCodes ?? this.smsEnv.ALLOW_DEV_MAIL_PREVIEW === 'true';
   }
 
   private async verifyOwner(ownerUserId: string): Promise<{ ok: true; email: string } | ServiceError> {
@@ -442,6 +462,14 @@ export class NexusControlCenterService {
     }
 
     if (input.channel === 'email') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_EMAIL',
+          error: 'Adresse e-mail destinataire invalide.',
+        };
+      }
       const resendKey = this.smsEnv.RESEND_API_KEY?.trim();
       const brevoKey = this.smsEnv.BREVO_API_KEY?.trim();
       const from = this.smsEnv.MAIL_FROM?.trim() || 'NEXUS AI GATEWAY <onboarding@resend.dev>';
@@ -475,9 +503,15 @@ export class NexusControlCenterService {
               text: `Test de connectivité e-mail déclenché depuis NEXUS Control Center (${new Date().toISOString()}).`,
             }),
           });
-          const raw = await res.json().catch(() => ({} as Record<string, unknown>));
+          const rawText = await res.text().catch(() => '');
+          let raw: Record<string, unknown> = {};
+          try {
+            raw = (rawText ? JSON.parse(rawText) : {}) as Record<string, unknown>;
+          } catch {
+            raw = {};
+          }
           if (!res.ok) {
-            const detail = `Échec Resend HTTP ${res.status}`;
+            const detail = extractEmailProviderError(rawText, res.status, 'resend', [resendKey]);
             await safeLogVerificationDelivery(this.db, {
               userId: ownerUserId,
               codeType: 'owner_test_email',
@@ -500,9 +534,14 @@ export class NexusControlCenterService {
             status: 'sent',
             provider: 'resend',
             providerMessageId: messageId,
-            errorDetail: 'Envoi accepté par l’API Resend',
+            errorDetail: `Envoi accepté par l’API Resend (expéditeur : ${from})`,
           });
-          return { ok: true, status: 'sent', provider: 'resend', detail: 'E-mail de test envoyé via Resend.' };
+          return {
+            ok: true,
+            status: 'sent',
+            provider: 'resend',
+            detail: `E-mail de test envoyé via Resend (${messageId ?? 'HTTP 200'}).`,
+          };
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Erreur réseau Resend';
           await safeLogVerificationDelivery(this.db, {
@@ -542,9 +581,15 @@ export class NexusControlCenterService {
             textContent: `Test de connectivité e-mail déclenché depuis NEXUS Control Center (${new Date().toISOString()}).`,
           }),
         });
-        const raw = await res.json().catch(() => ({} as Record<string, unknown>));
+        const rawText = await res.text().catch(() => '');
+        let raw: Record<string, unknown> = {};
+        try {
+          raw = (rawText ? JSON.parse(rawText) : {}) as Record<string, unknown>;
+        } catch {
+          raw = {};
+        }
         if (!res.ok) {
-          const detail = `Échec Brevo HTTP ${res.status}`;
+          const detail = extractEmailProviderError(rawText, res.status, 'brevo', [brevoKey!]);
           await safeLogVerificationDelivery(this.db, {
             userId: ownerUserId,
             codeType: 'owner_test_email',
@@ -567,7 +612,7 @@ export class NexusControlCenterService {
           status: 'sent',
           provider: 'brevo',
           providerMessageId: messageId,
-          errorDetail: 'Envoi accepté par l’API Brevo',
+          errorDetail: `Envoi accepté par l’API Brevo (expéditeur : ${sender.email})`,
         });
         return { ok: true, status: 'sent', provider: 'brevo', detail: 'E-mail de test envoyé via Brevo.' };
       } catch (err) {
@@ -601,6 +646,7 @@ export class NexusControlCenterService {
     const twilioToken = this.smsEnv.TWILIO_AUTH_TOKEN?.trim();
     const twilioFrom = this.smsEnv.TWILIO_FROM_NUMBER?.trim();
     const webhookUrl = this.smsEnv.SMS_WEBHOOK_URL?.trim();
+    const webhookToken = this.smsEnv.SMS_WEBHOOK_AUTH_TOKEN?.trim();
 
     if (twilioSid && twilioToken && twilioFrom) {
       try {
@@ -621,9 +667,15 @@ export class NexusControlCenterService {
             body: body.toString(),
           }
         );
-        const data = await res.json().catch(() => ({} as Record<string, unknown>));
+        const rawText = await res.text().catch(() => '');
+        let data: Record<string, unknown> = {};
+        try {
+          data = (rawText ? JSON.parse(rawText) : {}) as Record<string, unknown>;
+        } catch {
+          data = {};
+        }
         if (!res.ok) {
-          const detail = `Échec Twilio HTTP ${res.status}`;
+          const detail = extractTwilioErrorDetail(rawText, res.status, [twilioSid, twilioToken]);
           await safeLogVerificationDelivery(this.db, {
             userId: ownerUserId,
             codeType: 'owner_test_sms',
@@ -666,13 +718,21 @@ export class NexusControlCenterService {
     }
 
     if (webhookUrl) {
+      const safeHook = validateSafeHttpsUrl(webhookUrl);
+      if (!safeHook.ok) {
+        return { ok: false, status: 400, code: 'INVALID_SMS_WEBHOOK_URL', error: safeHook.error };
+      }
       try {
-        const res = await this.fetchFn(webhookUrl, {
+        const res = await this.fetchFn(safeHook.normalizedUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
+          },
           body: JSON.stringify({
             to: normalizedPhone,
             message: 'NEXUS AI GATEWAY — Test réel passerelle SMS propriétaire.',
+            source: 'NEXUS AI GATEWAY',
           }),
         });
         if (!res.ok) {
@@ -729,6 +789,410 @@ export class NexusControlCenterService {
       errorDetail: msg,
     });
     return { ok: false, status: 503, code: 'SMS_PROVIDER_NOT_CONFIGURED', error: msg };
+  }
+
+  // ==================== AUTH SERVICES DIAGNOSTICS ====================
+
+  async getAuthServicesDiagnostics(
+    ownerUserId: string,
+    options?: { probeExternal?: boolean }
+  ): Promise<{ ok: true; diagnostics: AuthServicesDiagnosticsReport } | ServiceError> {
+    const auth = await this.verifyOwner(ownerUserId);
+    if (!auth.ok) return auth;
+
+    const checkedAt = new Date().toISOString();
+    const probeExternal = Boolean(options?.probeExternal);
+    const databaseKind: 'cloudflare-d1' | 'sqlite' =
+      this.runtimeName === 'cloudflare_workers' ? 'cloudflare-d1' : 'sqlite';
+
+    // 1. Inspect core auth tables & DB readiness
+    let dbHealthy = true;
+    let dbErrorMsg: string | null = null;
+    const requiredAuthTables = ['users', 'sessions', 'workspaces', 'rate_limits'];
+    let existingTableSet = new Set<string>();
+    try {
+      const tableRows = await this.db.all<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table'`
+      );
+      existingTableSet = new Set(tableRows.map((r) => r.name));
+    } catch (err) {
+      dbHealthy = false;
+      dbErrorMsg = err instanceof Error ? err.message : 'Erreur lecture base SQL';
+    }
+    const missingAuthTables = requiredAuthTables.filter((t) => !existingTableSet.has(t));
+    if (missingAuthTables.length > 0) {
+      dbHealthy = false;
+      dbErrorMsg = `Tables d’authentification manquantes : ${missingAuthTables.join(', ')}`;
+    }
+
+    // 2. Collect real auth & delivery metrics (non-destructive SELECTs)
+    let usersTotal = 0;
+    let verifiedUsersTotal = 0;
+    let activeSessions = 0;
+    let activeRateLimitBlocks = 0;
+    let deliverySentCount = 0;
+    let deliveryFailedCount = 0;
+    let deliveryUnconfiguredCount = 0;
+    let recentDeliveryLogs: VerificationDeliveryLogRecord[] = [];
+
+    if (dbHealthy) {
+      try {
+        const uStat = await this.db.get<{ total: number; verified: number }>(
+          `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN email_verified = 1 THEN 1 ELSE 0 END), 0) AS verified FROM users`
+        );
+        usersTotal = Number(uStat?.total ?? 0);
+        verifiedUsersTotal = Number(uStat?.verified ?? 0);
+
+        const sStat = await this.db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM sessions WHERE revoked_at IS NULL AND expires_at > ?`,
+          [checkedAt]
+        );
+        activeSessions = Number(sStat?.cnt ?? 0);
+
+        const nowMs = Date.now();
+        const rlStat = await this.db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM rate_limits WHERE blocked_until_ms IS NOT NULL AND blocked_until_ms > ?`,
+          [nowMs]
+        );
+        activeRateLimitBlocks = Number(rlStat?.cnt ?? 0);
+      } catch (err) {
+        dbHealthy = false;
+        dbErrorMsg = err instanceof Error ? err.message : 'Erreur requête authentification';
+      }
+    }
+
+    if (existingTableSet.has('verification_delivery_logs')) {
+      try {
+        const counts = await this.db.all<{ status: string; cnt: number }>(
+          `SELECT status, COUNT(*) AS cnt FROM verification_delivery_logs GROUP BY status`
+        );
+        for (const c of counts) {
+          if (c.status === 'sent' || c.status === 'delivered') {
+            deliverySentCount += Number(c.cnt ?? 0);
+          } else if (c.status === 'failed') {
+            deliveryFailedCount += Number(c.cnt ?? 0);
+          } else if (c.status === 'provider_not_configured') {
+            deliveryUnconfiguredCount += Number(c.cnt ?? 0);
+          }
+        }
+
+        const logRows = await this.db.all<{
+          id: string;
+          user_id: string | null;
+          code_type: VerificationDeliveryLogRecord['codeType'];
+          channel: VerificationDeliveryLogRecord['channel'];
+          masked_recipient: string;
+          status: VerificationDeliveryLogRecord['status'];
+          provider: string;
+          provider_message_id: string | null;
+          error_detail: string;
+          created_at: string;
+        }>(`SELECT * FROM verification_delivery_logs ORDER BY created_at DESC LIMIT 15`);
+
+        recentDeliveryLogs = logRows.map((r) => ({
+          id: r.id,
+          userId: r.user_id,
+          codeType: r.code_type,
+          channel: r.channel,
+          maskedRecipient: r.masked_recipient,
+          status: r.status,
+          provider: r.provider,
+          providerMessageId: r.provider_message_id,
+          errorDetail: r.error_detail,
+          createdAt: r.created_at,
+        }));
+      } catch {
+        // Non-blocking if migration 0011 has restricted columns
+      }
+    }
+
+    // 3. Evaluate Email (Resend / Brevo) & SMS (Twilio / Webhook) readiness (+ optional live API probe)
+    const emailReadiness = resolveEmailReadiness({
+      resendApiKey: this.smsEnv.RESEND_API_KEY,
+      brevoApiKey: this.smsEnv.BREVO_API_KEY,
+      mailFrom: this.smsEnv.MAIL_FROM,
+    });
+    const smsReadiness = resolveSmsReadinessDetails(this.smsEnv);
+
+    const lastEmailFailure = recentDeliveryLogs.find(
+      (l) => l.channel === 'email' && l.status === 'failed'
+    );
+    const lastSmsFailure = recentDeliveryLogs.find(
+      (l) => l.channel === 'sms' && l.status === 'failed'
+    );
+
+    let emailStatus: AuthServiceDiagnosticItem['status'] = emailReadiness.configured
+      ? 'operational'
+      : 'unconfigured';
+    let emailSummary = emailReadiness.configured
+      ? `${emailReadiness.label} configuré (expéditeur : ${emailReadiness.effectiveFrom}).`
+      : 'Aucun fournisseur e-mail configuré (RESEND_API_KEY ou BREVO_API_KEY absent). Aucun e-mail réel ne peut être envoyé.';
+    let emailCheckedLive = false;
+
+    if (probeExternal && emailReadiness.configured) {
+      emailCheckedLive = true;
+      const probe = await probeEmailProvider(
+        {
+          resendApiKey: this.smsEnv.RESEND_API_KEY,
+          brevoApiKey: this.smsEnv.BREVO_API_KEY,
+          mailFrom: this.smsEnv.MAIL_FROM,
+        },
+        this.fetchFn
+      );
+      emailStatus = probe.status;
+      emailSummary = probe.detail;
+    } else if (
+      emailReadiness.configured &&
+      recentDeliveryLogs.some(
+        (l) =>
+          l.channel === 'email' &&
+          l.provider === emailReadiness.provider &&
+          l.status === 'failed' &&
+          recentDeliveryLogs[0]?.id === l.id
+      )
+    ) {
+      emailStatus = 'error';
+      emailSummary = `Le dernier envoi ${emailReadiness.label} a échoué : ${lastEmailFailure?.errorDetail || 'Erreur fournisseur'}`;
+    }
+
+    let smsStatus: AuthServiceDiagnosticItem['status'] = smsReadiness.configured
+      ? 'operational'
+      : smsReadiness.twilioPartialConfig || (smsReadiness.webhookUrlPresent && !smsReadiness.webhookUrlValid)
+        ? 'error'
+        : 'unconfigured';
+    let smsSummary = smsReadiness.configured
+      ? `${smsReadiness.label} configuré côté serveur.`
+      : smsStatus === 'error'
+        ? smsReadiness.warning || 'Configuration SMS incomplète ou invalide.'
+        : 'Aucun fournisseur SMS configuré (Twilio ou Webhook SMS HTTPS absent). Les inscriptions SMS renvoient HTTP 503 honnête.';
+    let smsCheckedLive = false;
+
+    if (probeExternal && (smsReadiness.configured || smsStatus === 'error')) {
+      smsCheckedLive = true;
+      const smsProbe = await probeSmsProvider(this.smsEnv, this.fetchFn);
+      smsStatus = smsProbe.status;
+      smsSummary = smsProbe.detail;
+    } else if (
+      smsReadiness.configured &&
+      recentDeliveryLogs.some(
+        (l) => l.channel === 'sms' && l.status === 'failed' && recentDeliveryLogs[0]?.id === l.id
+      )
+    ) {
+      smsStatus = 'error';
+      smsSummary = `Le dernier envoi SMS a échoué : ${lastSmsFailure?.errorDetail || 'Erreur fournisseur SMS'}`;
+    }
+
+    const services: AuthServiceDiagnosticItem[] = [
+      {
+        id: 'cloudflare_d1',
+        label:
+          databaseKind === 'cloudflare-d1'
+            ? 'Cloudflare D1 (nexus-auth-db)'
+            : 'Base SQL Auth (SQLite / D1)',
+        status: dbHealthy ? 'operational' : 'error',
+        provider: databaseKind,
+        summary: dbHealthy
+          ? `${usersTotal} compte(s) enregistré(s) (${verifiedUsersTotal} vérifié(s)) · Schéma Auth complet.`
+          : dbErrorMsg || 'Base de données inaccessible ou migrations en attente.',
+        missingKeys: missingAuthTables,
+        checkedLive: true,
+        lastErrorDetail: dbErrorMsg,
+      },
+      {
+        id: 'auth_sessions',
+        label: 'Authentification, PBKDF2 & Sessions HMAC',
+        status: dbHealthy && this.sessionSecretConfigured ? 'operational' : 'error',
+        provider: 'nexus-auth-core',
+        summary:
+          dbHealthy && this.sessionSecretConfigured
+            ? `${activeSessions} session(s) active(s) · ${activeRateLimitBlocks} blocage(s) anti-brute-force actif(s).`
+            : !this.sessionSecretConfigured
+              ? 'SESSION_SECRET absent ou inférieur à 16 caractères : signature des sessions impossible.'
+              : 'Service d’authentification bloqué par erreur base de données.',
+        missingKeys: this.sessionSecretConfigured ? [] : ['SESSION_SECRET'],
+        checkedLive: true,
+      },
+      {
+        id: 'email_resend',
+        label: 'E-mails transactionnels (Resend / Brevo)',
+        status: emailStatus,
+        provider: emailReadiness.provider,
+        summary: emailSummary,
+        warning: emailReadiness.warning,
+        missingKeys: emailReadiness.missingKeys,
+        checkedLive: emailCheckedLive,
+        lastErrorAt: lastEmailFailure?.createdAt ?? null,
+        lastErrorDetail: lastEmailFailure?.errorDetail ?? null,
+      },
+      {
+        id: 'sms_provider',
+        label: 'Codes de vérification SMS (Twilio / Webhook)',
+        status: smsStatus,
+        provider: smsReadiness.provider,
+        summary: smsSummary,
+        warning: smsReadiness.warning,
+        missingKeys: smsReadiness.missingKeys,
+        checkedLive: smsCheckedLive,
+        lastErrorAt: lastSmsFailure?.createdAt ?? null,
+        lastErrorDetail: lastSmsFailure?.errorDetail ?? null,
+      },
+      {
+        id: 'otp_preview_mode',
+        label: 'Politique d’exposition des codes OTP (ALLOW_DEV_MAIL_PREVIEW)',
+        status:
+          this.allowPreviewCodes && this.runtimeName === 'cloudflare_workers'
+            ? 'error'
+            : this.allowPreviewCodes
+              ? 'unconfigured'
+              : 'operational',
+        provider: this.allowPreviewCodes ? 'dev_preview_enabled' : 'strict_server_only',
+        summary: this.allowPreviewCodes
+          ? this.runtimeName === 'cloudflare_workers'
+            ? 'ALLOW_DEV_MAIL_PREVIEW=true est actif sur Cloudflare Workers : désactivez-le en production pour ne jamais exposer les codes dans la réponse API.'
+            : 'Mode aperçu développement actif localement (aucun code exposé dès que ALLOW_DEV_MAIL_PREVIEW=false).'
+          : 'Sécurisé : aucun code OTP n’est retourné dans les réponses HTTP (ALLOW_DEV_MAIL_PREVIEW=false).',
+        warning:
+          this.allowPreviewCodes && !emailReadiness.configured
+            ? 'Tant que Resend ou Brevo n’est pas configuré en production, les utilisateurs ne recevront pas leurs codes par e-mail.'
+            : undefined,
+        missingKeys: [],
+        checkedLive: true,
+      },
+    ];
+
+    const overallStatus: AuthServiceDiagnosticStatus = services.some((s) => s.status === 'error')
+      ? 'error'
+      : services.some((s) => s.id !== 'otp_preview_mode' && s.status === 'unconfigured')
+        ? 'unconfigured'
+        : 'operational';
+
+    const envChecklist: AuthDiagnosticsEnvEntry[] = [
+      {
+        key: 'SESSION_SECRET',
+        category: 'core',
+        requiredFor: 'Signature HMAC des sessions & jetons',
+        present: this.sessionSecretConfigured,
+        secret: true,
+        note: 'Requis (>= 32 caractères aléatoires) sur Cloudflare Workers.',
+      },
+      {
+        key: 'RESEND_API_KEY',
+        category: 'email',
+        requiredFor: 'Envoi réel des codes OTP et alertes par Resend',
+        present: emailReadiness.resendKeyPresent,
+        secret: true,
+        note: 'Clé API Resend (re_...) obtenue sur resend.com/api-keys.',
+      },
+      {
+        key: 'MAIL_FROM',
+        category: 'email',
+        requiredFor: 'Expéditeur vérifié Resend / Brevo',
+        present: emailReadiness.mailFromConfigured,
+        secret: false,
+        note: 'Ex. "NEXUS AI GATEWAY <security@votre-domaine.com>" avec domaine vérifié.',
+      },
+      {
+        key: 'BREVO_API_KEY',
+        category: 'email',
+        requiredFor: 'Fournisseur e-mail alternatif (Brevo v3)',
+        present: emailReadiness.brevoKeyPresent,
+        secret: true,
+        note: 'Optionnel si RESEND_API_KEY est déjà configuré.',
+      },
+      {
+        key: 'TWILIO_ACCOUNT_SID',
+        category: 'sms',
+        requiredFor: 'Envoi SMS OTP via Twilio',
+        present: smsReadiness.twilioSidPresent,
+        secret: true,
+        note: 'Identifiant AC... du compte Twilio.',
+      },
+      {
+        key: 'TWILIO_AUTH_TOKEN',
+        category: 'sms',
+        requiredFor: 'Authentification API Twilio',
+        present: smsReadiness.twilioTokenPresent,
+        secret: true,
+        note: 'Jeton secret associé à TWILIO_ACCOUNT_SID.',
+      },
+      {
+        key: 'TWILIO_FROM_NUMBER',
+        category: 'sms',
+        requiredFor: 'Numéro expéditeur SMS Twilio (E.164)',
+        present: smsReadiness.twilioFromPresent,
+        secret: false,
+        note: 'Numéro Twilio ou Sender ID autorisé (ex. +1... ou +221...).',
+      },
+      {
+        key: 'SMS_WEBHOOK_URL',
+        category: 'sms',
+        requiredFor: 'Passerelle SMS HTTPS alternative',
+        present: smsReadiness.webhookUrlPresent,
+        secret: false,
+        note: 'URL HTTPS publique (anti-SSRF actif, jamais http:// ni IP privée).',
+      },
+      {
+        key: 'SMS_WEBHOOK_AUTH_TOKEN',
+        category: 'sms',
+        requiredFor: 'Authentification Bearer du Webhook SMS',
+        present: smsReadiness.webhookAuthTokenPresent,
+        secret: true,
+        note: 'Optionnel : envoyé dans Authorization: Bearer <token> vers SMS_WEBHOOK_URL.',
+      },
+    ];
+
+    const cloudflareSecretsCommands = [
+      'npx wrangler secret put RESEND_API_KEY',
+      'npx wrangler secret put MAIL_FROM',
+      'npx wrangler secret put TWILIO_ACCOUNT_SID',
+      'npx wrangler secret put TWILIO_AUTH_TOKEN',
+      'npx wrangler secret put TWILIO_FROM_NUMBER',
+      '# Optionnel (si passerelle SMS HTTPS personnalisée au lieu de Twilio) :',
+      'npx wrangler secret put SMS_WEBHOOK_URL',
+      'npx wrangler secret put SMS_WEBHOOK_AUTH_TOKEN',
+    ];
+
+    return {
+      ok: true,
+      diagnostics: {
+        checkedAt,
+        runtime: this.runtimeName,
+        databaseKind,
+        probedExternal: probeExternal,
+        overallStatus,
+        services,
+        emailReadiness: {
+          configured: emailReadiness.configured,
+          provider: emailReadiness.provider,
+          mailFromConfigured: emailReadiness.mailFromConfigured,
+          effectiveFrom: emailReadiness.effectiveFrom,
+          usingSandboxSender: emailReadiness.usingSandboxSender,
+          missingKeys: emailReadiness.missingKeys,
+          warning: emailReadiness.warning,
+        },
+        smsReadiness: {
+          configured: smsReadiness.configured,
+          provider: smsReadiness.provider,
+          twilioPartialConfig: smsReadiness.twilioPartialConfig,
+          webhookUrlValid: smsReadiness.webhookUrlValid,
+          webhookAuthTokenPresent: smsReadiness.webhookAuthTokenPresent,
+          missingKeys: smsReadiness.missingKeys,
+          warning: smsReadiness.warning,
+        },
+        metrics: {
+          usersTotal,
+          verifiedUsersTotal,
+          activeSessions,
+          activeRateLimitBlocks,
+          deliverySentCount,
+          deliveryFailedCount,
+          deliveryUnconfiguredCount,
+        },
+        envChecklist,
+        recentDeliveryLogs,
+        cloudflareSecretsCommands,
+      },
+    };
   }
 
   // ==================== CENTRAL NOTIFICATIONS LEDGER ====================
@@ -1134,7 +1598,7 @@ export class NexusControlCenterService {
       appName?: string;
       tagline?: string;
       description?: string;
-      defaultLanguage?: 'fr' | 'en';
+      defaultLanguage?: Language;
       maintenanceMode?: boolean;
       maintenanceMessage?: string;
       publicContactEnabled?: boolean;
@@ -1161,7 +1625,7 @@ export class NexusControlCenterService {
     const nextAppName = (input.appName ?? prev.appName).trim().slice(0, 80) || prev.appName;
     const nextTagline = (input.tagline ?? prev.tagline).trim().slice(0, 140) || prev.tagline;
     const nextDescription = (input.description ?? prev.description).trim().slice(0, 500) || prev.description;
-    const nextLang = input.defaultLanguage === 'en' ? 'en' : input.defaultLanguage === 'fr' ? 'fr' : prev.defaultLanguage;
+    const nextLang = input.defaultLanguage ? normalizeLanguage(input.defaultLanguage, prev.defaultLanguage) : prev.defaultLanguage;
     const nextMaint = input.maintenanceMode !== undefined ? input.maintenanceMode : prev.maintenanceMode;
     const nextMaintMsg = (input.maintenanceMessage ?? prev.maintenanceMessage).trim().slice(0, 400);
     const nextContact = input.publicContactEnabled !== undefined ? input.publicContactEnabled : prev.publicContactEnabled;

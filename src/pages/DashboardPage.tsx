@@ -3,7 +3,8 @@ import { ArrowRight, Info, RefreshCw, UserCheck } from 'lucide-react';
 import { DailyActivityChart, DecisionDistributionChart } from '../components/Charts';
 import { DecisionBadge } from '../components/DecisionBadge';
 import { computeDailyActivity, computeDashboardMetrics } from '../engine/analytics';
-import { formatFcfa } from '../../shared/billing';
+import { formatMoney } from '../../shared/billing';
+import { formatDateWithLocale } from '../../shared/i18n';
 import { useNexus } from '../state/NexusContext';
 import type { DecisionType } from '../types/nexus';
 
@@ -335,8 +336,8 @@ export const DashboardPage: React.FC = () => {
                 : t.saas.noSubscriptionTitle}
             </span>
             {billingOverview.subscription ? (
-              <span className="ml-2">
-                · {formatFcfa(billingOverview.currentMonthlyFcfa)} {t.saas.perMonth} ·{' '}
+              <span className="ms-2">
+                · {formatMoney(billingOverview.currentMonthlyFcfa, settings.currency ?? 'XOF', settings.language)} {t.saas.perMonth} ·{' '}
                 {billingOverview.activeAgentsCount}/{billingOverview.totalAllowedAgents} agents
                 {billingOverview.subscription.status === 'expired'
                   ? ` — ${t.saas.expiredSuspendedWarning}`
@@ -345,7 +346,7 @@ export const DashboardPage: React.FC = () => {
                     : ''}
               </span>
             ) : (
-              <span className="ml-2">{t.saas.noSubscriptionBody}</span>
+              <span className="ms-2">{t.saas.noSubscriptionBody}</span>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -460,7 +461,7 @@ export const DashboardPage: React.FC = () => {
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600 dark:text-slate-400">{t.dashboard.maxCapLabel}</dt>
                 <dd className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                  ${policy.maxTransactionAmount.toLocaleString('en-US')}
+                  {formatMoney(policy.maxTransactionAmount, settings.currency ?? 'XOF', settings.language)}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
@@ -514,14 +515,14 @@ export const DashboardPage: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-start text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1325] text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-5 py-3">{t.common.requestId}</th>
                   <th className="px-5 py-3">{t.common.agent}</th>
                   <th className="px-5 py-3">{t.common.action}</th>
                   <th className="px-5 py-3">{t.common.decision}</th>
-                  <th className="px-5 py-3 text-right">{t.common.timestamp}</th>
+                  <th className="px-5 py-3 text-end">{t.common.timestamp}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -542,8 +543,13 @@ export const DashboardPage: React.FC = () => {
                     <td className="px-5 py-3 whitespace-nowrap">
                       <DecisionBadge decision={log.decision} compact />
                     </td>
-                    <td className="px-5 py-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {log.timestamp.slice(0, 16).replace('T', ' ')}
+                    <td className="px-5 py-3 text-end font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {formatDateWithLocale(log.timestamp, {
+                        language: settings.language,
+                        timezone: settings.timezone,
+                        dateFormat: settings.dateFormat,
+                        includeTime: true,
+                      })}
                     </td>
                   </tr>
                 ))}

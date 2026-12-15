@@ -17,12 +17,19 @@ import {
   computeAnnualSubscriptionQuote,
   NexusMonetizationService,
 } from './monetizationService';
+import {
+  SUPPORTED_LANGUAGE_CODES,
+  normalizeLanguage,
+} from './i18n';
 import type {
   ActionCategory,
   ApiKeyScope,
   ContactRequestStatus,
   ConversationCategory,
+  CurrencyCode,
+  DateFormatCode,
   IntegrationCategory,
+  Language,
   OrgRole,
   PaymentMethodCode,
   PaymentProviderCode,
@@ -142,6 +149,7 @@ export async function handlePlatformApiRoute(
     fetchFn: ctx.fetchFn,
     runtimeName: ctx.runtimeName ?? 'node_express',
     sessionSecretConfigured: ctx.sessionSecret.trim().length >= 16,
+    allowPreviewCodes: ctx.allowPreviewCodes,
   });
 
   const clientAccountService = new NexusClientAccountService(ctx.db, {
@@ -179,12 +187,60 @@ export async function handlePlatformApiRoute(
         typeof body.securityNotificationsEnabled === 'boolean'
           ? body.securityNotificationsEnabled
           : undefined,
+      preferredLanguage:
+        typeof body.preferredLanguage === 'string'
+          ? (normalizeLanguage(body.preferredLanguage) as Language)
+          : undefined,
+      timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+      dateFormat: typeof body.dateFormat === 'string' ? (body.dateFormat as DateFormatCode) : undefined,
+      preferredCurrency:
+        typeof body.preferredCurrency === 'string'
+          ? (body.preferredCurrency as CurrencyCode)
+          : undefined,
     });
     if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
     const updatedSession = await ctx.authService.getAuthenticatedSession(
       ctx.extractSessionToken(request)
     );
     return json({ profile: res.profile, user: updatedSession?.user ?? authRes.session.user });
+  }
+
+  if (pathname === '/api/account/language' && method === 'PATCH') {
+    const authRes = await requireSession();
+    if (!authRes.ok) return authRes.response;
+    const body = await readJson();
+    const rawLang =
+      typeof body.preferredLanguage === 'string'
+        ? body.preferredLanguage
+        : typeof body.language === 'string'
+          ? body.language
+          : undefined;
+    if (
+      rawLang !== undefined &&
+      !(SUPPORTED_LANGUAGE_CODES as readonly string[]).includes(rawLang.trim().toLowerCase().split(/[-_]/)[0])
+    ) {
+      return json(
+        {
+          error: 'Langue non supportée.',
+          code: 'UNSUPPORTED_LANGUAGE',
+          supportedLanguages: SUPPORTED_LANGUAGE_CODES,
+        },
+        400
+      );
+    }
+    const res = await clientAccountService.updateLocalePreferences(authRes.session.user.id, {
+      preferredLanguage: rawLang,
+      timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+      dateFormat: typeof body.dateFormat === 'string' ? body.dateFormat : undefined,
+      preferredCurrency:
+        typeof body.preferredCurrency === 'string'
+          ? body.preferredCurrency
+          : typeof body.currency === 'string'
+            ? body.currency
+            : undefined,
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ ok: true, profile: res.profile });
   }
 
   if (pathname === '/api/account/email-change/request' && method === 'POST') {
@@ -1073,6 +1129,25 @@ export async function handlePlatformApiRoute(
     return json(res);
   }
 
+  if (pathname === '/api/owner/auth-diagnostics' && method === 'GET') {
+    const probeParam = url.searchParams.get('probe');
+    const probeExternal = probeParam === '1' || probeParam === 'true';
+    const res = await controlCenterService.getAuthServicesDiagnostics(user.id, { probeExternal });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json({ diagnostics: res.diagnostics });
+  }
+
+  if (pathname === '/api/owner/auth-diagnostics/test' && method === 'POST') {
+    const body = await readJson();
+    const channel = body.channel === 'sms' ? 'sms' : 'email';
+    const res = await controlCenterService.testVerificationDelivery(user.id, {
+      channel,
+      recipient: String(body.recipient ?? ''),
+    });
+    if (!res.ok) return json({ error: res.error, code: res.code }, res.status);
+    return json(res);
+  }
+
   if (pathname === '/api/owner/central-notifications' && method === 'GET') {
     const res = await controlCenterService.listCentralNotifications(user.id, {
       category: url.searchParams.get('category') ?? undefined,
@@ -1095,7 +1170,9 @@ export async function handlePlatformApiRoute(
       tagline: typeof body.tagline === 'string' ? body.tagline : undefined,
       description: typeof body.description === 'string' ? body.description : undefined,
       defaultLanguage:
-        body.defaultLanguage === 'en' ? 'en' : body.defaultLanguage === 'fr' ? 'fr' : undefined,
+        typeof body.defaultLanguage === 'string'
+          ? normalizeLanguage(body.defaultLanguage)
+          : undefined,
       maintenanceMode: typeof body.maintenanceMode === 'boolean' ? body.maintenanceMode : undefined,
       maintenanceMessage:
         typeof body.maintenanceMessage === 'string' ? body.maintenanceMessage : undefined,

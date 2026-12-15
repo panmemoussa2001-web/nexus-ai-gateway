@@ -1498,3 +1498,385 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
   }
 });
 
+test('13. Internationalization /api/account/language persistence & 4-role Enterprise RBAC via /api/admin/users/:userId/access', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  try {
+    const env = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // Register & verify Admin Owner
+    const adminReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Owner Intl',
+          email: 'owner.intl@nexus.sn',
+          termsAccepted: true,
+          password: 'OwnerIntlPassword!2026',
+        }),
+      }),
+      env
+    );
+    const adminRegJson = (await adminReg.json()) as {
+      user: { id: string };
+      verificationPreviewCode: string;
+    };
+    const adminVer = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'owner.intl@nexus.sn',
+          code: adminRegJson.verificationPreviewCode,
+        }),
+      }),
+      env
+    );
+    const adminVerJson = (await adminVer.json()) as { sessionToken: string };
+    const adminHeaders = {
+      Authorization: `Bearer ${adminVerJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+    const claimRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/claim-admin', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ adminSecret: 'claim-owner-secret' }),
+      }),
+      env
+    );
+    assert.equal(claimRes.status, 200);
+
+    // Register & verify Target Member
+    const memberReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Member Intl',
+          email: 'member.intl@nexus.sn',
+          termsAccepted: true,
+          password: 'MemberIntlPassword!2026',
+        }),
+      }),
+      env
+    );
+    const memberRegJson = (await memberReg.json()) as {
+      user: { id: string };
+      verificationPreviewCode: string;
+    };
+    const memberVer = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'member.intl@nexus.sn',
+          code: memberRegJson.verificationPreviewCode,
+        }),
+      }),
+      env
+    );
+    const memberVerJson = (await memberVer.json()) as { sessionToken: string };
+    const memberHeaders = {
+      Authorization: `Bearer ${memberVerJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // 1. Reject invalid language on PATCH /api/account/language
+    const badLang = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/language', {
+        method: 'PATCH',
+        headers: memberHeaders,
+        body: JSON.stringify({ language: 'klingon' }),
+      }),
+      env
+    );
+    assert.equal(badLang.status, 400);
+    const badLangJson = (await badLang.json()) as { code?: string };
+    assert.equal(badLangJson.code, 'UNSUPPORTED_LANGUAGE');
+
+    // 2. Persist Arabic RTL + America/New_York + MM/DD/YYYY + EUR via PATCH /api/account/language
+    const okLang = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/language', {
+        method: 'PATCH',
+        headers: memberHeaders,
+        body: JSON.stringify({
+          language: 'ar',
+          timezone: 'America/New_York',
+          dateFormat: 'MM/DD/YYYY',
+          currency: 'EUR',
+        }),
+      }),
+      env
+    );
+    assert.equal(okLang.status, 200);
+    const okLangJson = (await okLang.json()) as {
+      ok: boolean;
+      profile: {
+        preferredLanguage: string;
+        timezone: string;
+        dateFormat: string;
+        preferredCurrency: string;
+      };
+    };
+    assert.equal(okLangJson.ok, true);
+    assert.equal(okLangJson.profile.preferredLanguage, 'ar');
+    assert.equal(okLangJson.profile.timezone, 'America/New_York');
+    assert.equal(okLangJson.profile.dateFormat, 'MM/DD/YYYY');
+    assert.equal(okLangJson.profile.preferredCurrency, 'EUR');
+
+    // Verify both user_profiles and workspaces.settings_json reflect persisted values
+    const profRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/account/profile', { headers: memberHeaders }),
+      env
+    );
+    assert.equal(profRes.status, 200);
+    const profJson = (await profRes.json()) as {
+      profile: {
+        preferredLanguage: string;
+        timezone: string;
+        dateFormat: string;
+        preferredCurrency: string;
+      };
+    };
+    assert.equal(profJson.profile.preferredLanguage, 'ar');
+    assert.equal(profJson.profile.timezone, 'America/New_York');
+    assert.equal(profJson.profile.dateFormat, 'MM/DD/YYYY');
+    assert.equal(profJson.profile.preferredCurrency, 'EUR');
+
+    // 3. Admin updates target member via 4-role RBAC profiles
+    const secPatch = await worker.fetch(
+      new Request(
+        `https://nexus.workers.dev/api/admin/users/${encodeURIComponent(memberRegJson.user.id)}/access`,
+        {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: JSON.stringify({ rbacProfile: 'security_officer' }),
+        }
+      ),
+      env
+    );
+    assert.equal(secPatch.status, 200);
+    const secJson = (await secPatch.json()) as {
+      user: {
+        role: string;
+        permissions: {
+          canManageAgents: boolean;
+          canEditPolicies: boolean;
+          canSimulate: boolean;
+          canReviewApprovals: boolean;
+        };
+      };
+    };
+    assert.equal(secJson.user.role, 'client');
+    assert.equal(secJson.user.permissions.canManageAgents, false);
+    assert.equal(secJson.user.permissions.canEditPolicies, true);
+    assert.equal(secJson.user.permissions.canSimulate, true);
+    assert.equal(secJson.user.permissions.canReviewApprovals, true);
+
+    const viewPatch = await worker.fetch(
+      new Request(
+        `https://nexus.workers.dev/api/admin/users/${encodeURIComponent(memberRegJson.user.id)}/access`,
+        {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: JSON.stringify({ rbacProfile: 'viewer' }),
+        }
+      ),
+      env
+    );
+    assert.equal(viewPatch.status, 200);
+    const viewJson = (await viewPatch.json()) as {
+      user: {
+        permissions: {
+          canManageAgents: boolean;
+          canEditPolicies: boolean;
+          canSimulate: boolean;
+          canReviewApprovals: boolean;
+        };
+      };
+    };
+    assert.deepEqual(viewJson.user.permissions, {
+      canManageAgents: false,
+      canEditPolicies: false,
+      canSimulate: false,
+      canReviewApprovals: false,
+    });
+
+    // Reject invalid rbacProfile
+    const badRbac = await worker.fetch(
+      new Request(
+        `https://nexus.workers.dev/api/admin/users/${encodeURIComponent(memberRegJson.user.id)}/access`,
+        {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: JSON.stringify({ rbacProfile: 'invalid_role' }),
+        }
+      ),
+      env
+    );
+    assert.equal(badRbac.status, 400);
+
+    // Prevent owner self-demotion via viewer rbacProfile
+    const selfDemote = await worker.fetch(
+      new Request(
+        `https://nexus.workers.dev/api/admin/users/${encodeURIComponent(adminRegJson.user.id)}/access`,
+        {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: JSON.stringify({ rbacProfile: 'viewer' }),
+        }
+      ),
+      env
+    );
+    assert.equal(selfDemote.status, 400);
+    const selfDemoteJson = (await selfDemote.json()) as { code?: string };
+    assert.equal(selfDemoteJson.code, 'CANNOT_DEMOTE_SELF');
+  } finally {
+    rawDb.close();
+  }
+});
+
+test('14. POST /api/governance/actions returns deterministic evaluation alongside action and auditEvent', async () => {
+  const { d1, rawDb } = createD1MemoryShim();
+  try {
+    const env = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    const regRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Sim Live',
+          email: 'sim-live@enterprise.sn',
+          termsAccepted: true,
+          password: 'StrongPassword123!',
+        }),
+      }),
+      env
+    );
+    const regJson = (await regRes.json()) as {
+      user: { id: string };
+      verificationPreviewCode: string;
+    };
+    const verRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'sim-live@enterprise.sn',
+          code: regJson.verificationPreviewCode,
+        }),
+      }),
+      env
+    );
+    const verJson = (await verRes.json()) as { sessionToken: string };
+    const headers = {
+      Authorization: `Bearer ${verJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // Create organization
+    const orgRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/orgs', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'Live Ops Org',
+          sector: 'banking_insurance',
+          country: 'SN',
+          currency: 'XOF',
+        }),
+      }),
+      env
+    );
+    assert.equal(orgRes.status, 201);
+    const orgJson = (await orgRes.json()) as { organization: { id: string } };
+
+    // Insert active subscription & active agent in D1
+    const now = new Date().toISOString();
+    const future = new Date(Date.now() + 30 * 86400_000).toISOString();
+    rawDb
+      .prepare(
+        `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at)
+         VALUES (?, ?, 'PRO', 'active', 1, 0, 10000, ?, ?, 0, ?, ?)`
+      )
+      .run('SUB-SIM-LIVE', regJson.user.id, now, future, now, now);
+    rawDb
+      .prepare(
+        `INSERT INTO agents (id, user_id, name, description, category, status, is_included_in_plan, billing_state, rules_json, created_at, updated_at)
+         VALUES (?, ?, 'Live Sim Bot', 'SaaS active agent', 'Finance', 'active', 1, 'included', '{"override":"inherit","note":""}', ?, ?)`
+      )
+      .run('AGT-SIM-1', regJson.user.id, now, now);
+
+    const allowRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/governance/actions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          organizationId: orgJson.organization.id,
+          agentId: 'AGT-SIM-1',
+          requestedAction: 'Read compliance ledger',
+          category: 'read_reporting',
+          amount: 0,
+          currency: 'XOF',
+          description: 'Periodic read-only compliance verification report.',
+        }),
+      }),
+      env
+    );
+    assert.equal(allowRes.status, 201);
+    const allowJson = (await allowRes.json()) as {
+      ok: boolean;
+      evaluation?: { decision: string; triggeredRule: string; requestId: string };
+      action?: { decision: string; executionStatus: string };
+      auditEvent?: { requestId: string };
+    };
+    assert.equal(allowJson.ok, true);
+    assert.equal(allowJson.evaluation?.decision, 'ALLOW');
+    assert.equal(allowJson.evaluation?.triggeredRule, 'RULE_4');
+    assert.equal(allowJson.action?.executionStatus, 'executed_no_connector');
+    assert.equal(allowJson.auditEvent?.requestId, allowJson.evaluation?.requestId);
+
+    const apprRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/governance/actions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          organizationId: orgJson.organization.id,
+          agentId: 'AGT-SIM-1',
+          requestedAction: 'Execute vendor transfer',
+          category: 'financial_transaction',
+          amount: 2500,
+          currency: 'XOF',
+          description: 'Quarterly settlement payout to supplier account.',
+        }),
+      }),
+      env
+    );
+    assert.equal(apprRes.status, 201);
+    const apprJson = (await apprRes.json()) as {
+      evaluation?: { decision: string; triggeredRule: string };
+      action?: { executionStatus: string };
+      approvalRequest?: { status: string };
+    };
+    assert.equal(apprJson.evaluation?.decision, 'HUMAN APPROVAL REQUIRED');
+    assert.equal(apprJson.action?.executionStatus, 'awaiting_approval');
+    assert.equal(apprJson.approvalRequest?.status, 'pending');
+  } finally {
+    rawDb.close();
+  }
+});
+
+

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Server, Sliders, Wrench } from 'lucide-react';
-import { formatFcfa } from '../../../shared/billing';
+import { formatMoney } from '../../../shared/billing';
+import { formatDateWithLocale, type CurrencyCode } from '../../../shared/i18n';
 import { apiRequest } from '../../lib/apiClient';
 import type {
   AdminSaasOverview,
@@ -16,6 +17,7 @@ import type {
 
 interface Props {
   lang: Language;
+  currency?: CurrencyCode;
   financial: FinancialBreakdown | null;
   adminOverview: AdminSaasOverview | null;
   liveItems: LiveActivityItem[];
@@ -31,6 +33,7 @@ interface Props {
 
 export const ControlCenterOverviewSection: React.FC<Props> = ({
   lang,
+  currency = 'XOF',
   financial,
   adminOverview,
   liveItems,
@@ -180,20 +183,20 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
         <div className="rounded-lg border border-emerald-500/40 bg-white dark:bg-[#0E1729] p-4">
           <div className="text-xs text-slate-500">{isFr ? 'Revenus 30j / Aujourd’hui' : '30d / Today Revenue'}</div>
           <div className="mt-1 font-mono text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {formatFcfa(financial?.periods?.monthFcfa ?? 0, lang)}
+            {formatMoney(financial?.periods?.monthFcfa ?? 0, currency, lang)}
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-500">
-            {isFr ? '24h :' : '24h:'} {formatFcfa(financial?.periods?.todayFcfa ?? 0, lang)}
+            {isFr ? '24h :' : '24h:'} {formatMoney(financial?.periods?.todayFcfa ?? 0, currency, lang)}
           </div>
         </div>
 
         <div className="rounded-lg border border-blue-500/40 bg-white dark:bg-[#0E1729] p-4">
           <div className="text-xs text-slate-500">{isFr ? '7 jours / Annuel (365j)' : '7d / Annual (365d)'}</div>
           <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-            {formatFcfa(financial?.periods?.yearFcfa ?? 0, lang)}
+            {formatMoney(financial?.periods?.yearFcfa ?? 0, currency, lang)}
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-500">
-            {isFr ? '7j :' : '7d:'} {formatFcfa(financial?.periods?.weekFcfa ?? 0, lang)}
+            {isFr ? '7j :' : '7d:'} {formatMoney(financial?.periods?.weekFcfa ?? 0, currency, lang)}
           </div>
         </div>
 
@@ -269,7 +272,12 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                   <span>
                     {item.category} · {item.priority} · {item.status} · {item.actorLabel}
                   </span>
-                  <span>{item.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                  <span>
+                    {formatDateWithLocale(item.createdAt, {
+                      language: lang,
+                      includeTime: true,
+                    })}
+                  </span>
                 </div>
                 <div className="font-semibold text-slate-900 dark:text-white">{item.title}</div>
                 <div className="text-slate-600 dark:text-slate-300">{item.detail}</div>
@@ -382,7 +390,12 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                       <span>
                         {inc.component} · {inc.severity} · {inc.status}
                       </span>
-                      <span>{inc.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                      <span>
+                        {formatDateWithLocale(inc.createdAt, {
+                          language: lang,
+                          includeTime: true,
+                        })}
+                      </span>
                     </div>
                     <div className="font-semibold text-slate-900 dark:text-white">{inc.title}</div>
                     <div className="text-slate-600 dark:text-slate-300">{inc.detail}</div>
@@ -395,7 +408,9 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                               method: 'PATCH',
                               body: JSON.stringify({
                                 status: 'resolved',
-                                resolutionNotes: 'Résolu depuis NEXUS Control Center',
+                                resolutionNotes: isFr
+                                  ? 'Résolu depuis NEXUS Control Center'
+                                  : 'Resolved from NEXUS Control Center',
                               }),
                               lang,
                             });
@@ -519,7 +534,9 @@ export const ControlCenterOverviewSection: React.FC<Props> = ({
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {configHistory.map((h) => (
                     <div key={h.id} className="text-[11px] text-slate-600 dark:text-slate-300">
-                      <span className="font-mono text-slate-500">{h.createdAt.slice(0, 16).replace('T', ' ')}</span> —{' '}
+                      <span className="font-mono text-slate-500">
+                        {formatDateWithLocale(h.createdAt, { language: lang, includeTime: true })}
+                      </span> —{' '}
                       {h.changeSummary}
                     </div>
                   ))}
