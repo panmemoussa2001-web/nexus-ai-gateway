@@ -73,8 +73,7 @@ const smsReadiness = resolveClientSmsProvider({
   TWILIO_FROM_NUMBER: process.env.TWILIO_FROM_NUMBER,
   SMS_WEBHOOK_URL: process.env.SMS_WEBHOOK_URL,
 });
-const allowPreviewCodes =
-  process.env.ALLOW_DEV_MAIL_PREVIEW === 'true' || (!IS_PROD && !hasEmailProvider);
+const allowPreviewCodes = false;
 
 const paymentEnv = readPaymentEnvFromProcess();
 
@@ -336,10 +335,11 @@ async function startServer() {
       emailConfigured: hasEmailProvider,
       mailFromConfigured: Boolean(process.env.MAIL_FROM?.trim()),
       emailStatus: hasEmailProvider ? 'operational' : 'unconfigured',
-      smsProvider: smsReadiness.provider,
-      smsConfigured: smsReadiness.configured,
-      smsStatus: smsReadiness.configured ? 'operational' : 'unconfigured',
-      previewCodesEnabled: allowPreviewCodes,
+      smsProvider: 'disabled',
+      smsConfigured: false,
+      smsDisabled: true,
+      smsStatus: 'disabled',
+      previewCodesEnabled: false,
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -354,7 +354,7 @@ async function startServer() {
         fullName: String(body.fullName ?? ''),
         email: String(body.email ?? ''),
         phone: typeof body.phone === 'string' ? body.phone : '',
-        verificationChannel: body.verificationChannel === 'sms' ? 'sms' : 'email',
+        verificationChannel: 'email',
         organization: String(body.organization ?? ''),
         password: String(body.password ?? ''),
         confirmPassword:
@@ -396,10 +396,6 @@ async function startServer() {
       delivered: result.delivered,
       deliveryDetail: result.deliveryDetail,
       emailDelivery: result.emailDelivery,
-      ...(result.smsDelivery ? { smsDelivery: result.smsDelivery } : {}),
-      ...(result.verificationPreviewCode
-        ? { verificationPreviewCode: result.verificationPreviewCode }
-        : {}),
     });
   });
 
@@ -433,7 +429,7 @@ async function startServer() {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await service.resendVerificationCode(String(body.email ?? ''), {
       ipHint: extractIpHint(req),
-      channel: body.channel === 'sms' ? 'sms' : body.channel === 'email' ? 'email' : undefined,
+      channel: 'email',
     });
 
     if (!result.ok) {
@@ -448,10 +444,6 @@ async function startServer() {
       delivered: result.delivered,
       deliveryDetail: result.deliveryDetail,
       emailDelivery: result.emailDelivery,
-      ...(result.smsDelivery ? { smsDelivery: result.smsDelivery } : {}),
-      ...(result.verificationPreviewCode
-        ? { verificationPreviewCode: result.verificationPreviewCode }
-        : {}),
     });
   });
 
@@ -528,7 +520,6 @@ async function startServer() {
     res.json({
       ok: true,
       emailDelivery: result.emailDelivery,
-      ...(result.resetPreviewCode ? { resetPreviewCode: result.resetPreviewCode } : {}),
     });
   });
 

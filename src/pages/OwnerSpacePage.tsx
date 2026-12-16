@@ -90,8 +90,6 @@ export const OwnerSpacePage: React.FC = () => {
   const [centralNotifications, setCentralNotifications] = useState<CentralNotificationRecord[]>([]);
   const [phoneInput, setPhoneInput] = useState('');
   const [reauthPassword, setReauthPassword] = useState('');
-  const [otpInput, setOtpInput] = useState('');
-  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
   const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
 
   // Control center overview, health, config, plans & paypal state
@@ -1035,60 +1033,21 @@ export const OwnerSpacePage: React.FC = () => {
 
               {security?.configured && (
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={async () => {
-                        setFeedback(null);
-                        const res = await apiRequest<{ detail?: string; previewOtp?: string }>(
-                          '/api/owner/security/otp/send',
-                          { method: 'POST', lang: settings.language }
-                        );
-                        if (!res.ok) setFeedback({ type: 'err', text: res.error ?? 'Erreur OTP.' });
-                        else {
-                          setPreviewOtp(res.data?.previewOtp ?? null);
-                          setFeedback({ type: 'ok', text: res.data?.detail ?? 'OTP traité.' });
-                        }
-                      }}
-                      className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
+                      disabled
+                      aria-disabled="true"
+                      className="rounded border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-65"
                     >
-                      {isFr ? 'Envoyer code OTP' : 'Send OTP Code'}
-                    </button>
-                    {previewOtp && (
-                      <span className="font-mono text-xs text-blue-600 dark:text-blue-400 self-center">
-                        Preview OTP: {previewOtp}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={otpInput}
-                      onChange={(e) => setOtpInput(e.target.value)}
-                      placeholder="123456"
-                      className="w-32 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-1.5 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await apiRequest<{ security?: OwnerSecuritySummary }>(
-                          '/api/owner/security/otp/verify',
-                          { method: 'POST', body: JSON.stringify({ code: otpInput }), lang: settings.language }
-                        );
-                        if (!res.ok) setFeedback({ type: 'err', text: res.error ?? 'OTP invalide.' });
-                        else {
-                          if (res.data?.security) setSecurity(res.data.security);
-                          setOtpInput('');
-                          setPreviewOtp(null);
-                          setFeedback({ type: 'ok', text: 'Téléphone vérifié par OTP.' });
-                        }
-                      }}
-                      className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
-                    >
-                      {isFr ? 'Vérifier OTP' : 'Verify OTP'}
+                      {isFr ? 'Envoyer code OTP par SMS' : 'Send SMS OTP Code'}
                     </button>
                   </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {isFr
+                      ? 'Vérification par SMS indisponible. Utilisez votre adresse email.'
+                      : 'SMS verification unavailable. Please use your email address.'}
+                  </p>
                 </div>
               )}
             </section>

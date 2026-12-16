@@ -108,13 +108,11 @@ export interface AuthActionResult {
   error?: string;
   code?: string;
   requiresEmailVerification?: boolean;
-  verificationChannel?: 'email' | 'sms';
+  verificationChannel?: 'email';
   verificationExpiresAt?: string;
   delivered?: boolean;
   deliveryDetail?: string;
-  emailDelivery?: 'resend' | 'brevo' | 'preview';
-  smsDelivery?: 'twilio' | 'webhook' | 'none';
-  previewCode?: string;
+  emailDelivery?: 'resend' | 'brevo' | 'none';
 }
 
 export interface DashboardSummary {
@@ -179,7 +177,7 @@ interface NexusContextValue {
     fullName: string;
     email: string;
     phone?: string;
-    verificationChannel?: 'email' | 'sms';
+    verificationChannel?: 'email';
     organization?: string;
     country?: string;
     sector?: string;
@@ -188,7 +186,7 @@ interface NexusContextValue {
     confirmPassword?: string;
   }) => Promise<AuthActionResult>;
   verifyEmail: (email: string, code: string) => Promise<AuthActionResult>;
-  resendVerification: (email: string, channel?: 'email' | 'sms') => Promise<AuthActionResult>;
+  resendVerification: (email: string, channel?: 'email') => Promise<AuthActionResult>;
   forgotPassword: (email: string) => Promise<AuthActionResult>;
   resetPassword: (input: {
     email: string;
@@ -728,7 +726,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     fullName: string;
     email: string;
     phone?: string;
-    verificationChannel?: 'email' | 'sms';
+    verificationChannel?: 'email';
     organization?: string;
     country?: string;
     sector?: string;
@@ -739,16 +737,14 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const res = await apiRequest<{
       user?: AuthUser;
       requiresEmailVerification?: boolean;
-      verificationChannel?: 'email' | 'sms';
+      verificationChannel?: 'email';
       verificationExpiresAt?: string;
       delivered?: boolean;
       deliveryDetail?: string;
-      emailDelivery?: 'resend' | 'brevo' | 'preview';
-      smsDelivery?: 'twilio' | 'webhook' | 'none';
-      verificationPreviewCode?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'none';
     }>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, verificationChannel: 'email' }),
       lang: activeLanguage,
     });
 
@@ -756,24 +752,21 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: res.error, code: res.code };
     }
 
-    const chosenChannel = res.data.verificationChannel ?? input.verificationChannel ?? 'email';
     setPendingVerification({
       email: input.email.trim(),
       phone: (input.phone ?? '').trim(),
-      channel: chosenChannel,
+      channel: 'email',
       expiresAt: res.data.verificationExpiresAt ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     });
 
     return {
       ok: true,
       requiresEmailVerification: Boolean(res.data.requiresEmailVerification ?? true),
-      verificationChannel: chosenChannel,
+      verificationChannel: 'email',
       verificationExpiresAt: res.data.verificationExpiresAt,
       delivered: res.data.delivered,
       deliveryDetail: res.data.deliveryDetail,
       emailDelivery: res.data.emailDelivery,
-      smsDelivery: res.data.smsDelivery,
-      previewCode: res.data.verificationPreviewCode,
     };
   };
 
@@ -808,20 +801,18 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const resendVerification = async (
     email: string,
-    channel?: 'email' | 'sms'
+    _channel?: 'email'
   ): Promise<AuthActionResult> => {
     const res = await apiRequest<{
       ok?: boolean;
-      verificationChannel?: 'email' | 'sms';
+      verificationChannel?: 'email';
       verificationExpiresAt?: string;
       delivered?: boolean;
       deliveryDetail?: string;
-      emailDelivery?: 'resend' | 'brevo' | 'preview';
-      smsDelivery?: 'twilio' | 'webhook' | 'none';
-      verificationPreviewCode?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'none';
     }>('/api/auth/resend-verification', {
       method: 'POST',
-      body: JSON.stringify({ email, ...(channel ? { channel } : {}) }),
+      body: JSON.stringify({ email, channel: 'email' }),
       lang: activeLanguage,
     });
 
@@ -829,32 +820,28 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: res.error, code: res.code };
     }
 
-    const nextChannel = res.data?.verificationChannel ?? channel ?? 'email';
     setPendingVerification((prev) => ({
       ...prev,
       email: email.trim() || prev.email,
-      channel: nextChannel,
+      channel: 'email',
       expiresAt:
         res.data?.verificationExpiresAt ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     }));
 
     return {
       ok: true,
-      verificationChannel: nextChannel,
+      verificationChannel: 'email',
       verificationExpiresAt: res.data?.verificationExpiresAt,
       delivered: res.data?.delivered,
       deliveryDetail: res.data?.deliveryDetail,
       emailDelivery: res.data?.emailDelivery,
-      smsDelivery: res.data?.smsDelivery,
-      previewCode: res.data?.verificationPreviewCode,
     };
   };
 
   const forgotPassword = async (email: string): Promise<AuthActionResult> => {
     const res = await apiRequest<{
       ok?: boolean;
-      emailDelivery?: 'resend' | 'brevo' | 'preview';
-      resetPreviewCode?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'none';
     }>('/api/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
@@ -868,7 +855,6 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return {
       ok: true,
       emailDelivery: res.data?.emailDelivery,
-      previewCode: res.data?.resetPreviewCode,
     };
   };
 

@@ -21,9 +21,6 @@ migrations_dir = "migrations"
 #   npx wrangler secret put SESSION_SECRET
 #   npx wrangler secret put RESEND_API_KEY
 #   npx wrangler secret put MAIL_FROM
-#   npx wrangler secret put TWILIO_ACCOUNT_SID
-#   npx wrangler secret put TWILIO_AUTH_TOKEN
-#   npx wrangler secret put TWILIO_FROM_NUMBER
 [vars]
 ALLOW_DEV_MAIL_PREVIEW = "false"
 

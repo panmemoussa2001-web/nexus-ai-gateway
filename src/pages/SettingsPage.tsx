@@ -139,7 +139,6 @@ export const SettingsPage: React.FC = () => {
   const [emailChangePassword, setEmailChangePassword] = useState('');
   const [emailChangeCode, setEmailChangeCode] = useState('');
   const [emailChangePending, setEmailChangePending] = useState<string | null>(null);
-  const [emailChangePreview, setEmailChangePreview] = useState<string | null>(null);
 
   // Category 4 & 5: Password & Sessions state
   const [curPassword, setCurPassword] = useState('');
@@ -376,8 +375,7 @@ export const SettingsPage: React.FC = () => {
     setBusy(true);
     const res = await apiRequest<{
       pendingEmail?: string;
-      emailDelivery?: 'resend' | 'brevo' | 'preview';
-      verificationPreviewCode?: string;
+      emailDelivery?: 'resend' | 'brevo' | 'none';
     }>('/api/account/email-change/request', {
       method: 'POST',
       body: JSON.stringify({ newEmail, currentPassword: emailChangePassword }),
@@ -389,13 +387,12 @@ export const SettingsPage: React.FC = () => {
       return;
     }
     setEmailChangePending(res.data?.pendingEmail ?? newEmail);
-    setEmailChangePreview(res.data?.verificationPreviewCode ?? null);
     setEmailChangePassword('');
     setFeedback({
       type: 'ok',
       text: isFr
-        ? `Code de vérification généré pour ${res.data?.pendingEmail}.`
-        : `Verification code generated for ${res.data?.pendingEmail}.`,
+        ? `Un code de confirmation à 6 chiffres a été envoyé à ${res.data?.pendingEmail}.`
+        : `A 6-digit confirmation code was sent to ${res.data?.pendingEmail}.`,
     });
   };
 
@@ -419,7 +416,6 @@ export const SettingsPage: React.FC = () => {
     if (res.data?.profile) setProfile(res.data.profile);
     if (res.data?.user) syncAuthenticatedUser(res.data.user);
     setEmailChangePending(null);
-    setEmailChangePreview(null);
     setEmailChangeCode('');
     setNewEmail('');
     setFeedback({
@@ -1010,11 +1006,6 @@ export const SettingsPage: React.FC = () => {
                           ? `En attente de confirmation pour : ${emailChangePending}`
                           : `Pending confirmation for: ${emailChangePending}`}
                       </p>
-                      {emailChangePreview && (
-                        <p className="font-mono text-xs font-semibold text-amber-700 dark:text-amber-300">
-                          {t.account.previewCodeNotice} {emailChangePreview}
-                        </p>
-                      )}
                       <div className="flex flex-wrap gap-2">
                         <input
                           type="text"

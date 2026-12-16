@@ -318,9 +318,16 @@ function createSaasHarness(options?: {
     return new Response(JSON.stringify({ message: 'Unhandled mock URL' }), { status: 500 });
   };
 
+  const capturedVerificationCodes: Record<string, string> = {};
   const authService = new NexusAuthService(adapter, {
     sessionSecret: 'nexus-saas-auth-test-secret-minimum-32-chars',
-    allowPreviewCodes: true,
+    allowPreviewCodes: false,
+    emailHooks: {
+      sendVerificationEmail: async ({ to, code }) => {
+        capturedVerificationCodes[to.toLowerCase()] = code;
+        return { delivered: true, channel: 'resend', detail: 'Mock Resend' };
+      },
+    },
   });
 
   const waveConfigured = options?.waveConfigured !== false;
@@ -350,6 +357,7 @@ function createSaasHarness(options?: {
   return {
     adapter,
     authService,
+    capturedVerificationCodes,
     saasService,
     waveMock,
     directMock,
@@ -370,6 +378,7 @@ function createSaasHarness(options?: {
 
 async function registerVerifiedUser(
   authService: NexusAuthService,
+  capturedVerificationCodes: Record<string, string>,
   input: { fullName: string; email: string; organization?: string; password: string }
 ) {
   const reg = await authService.registerUser(
@@ -384,7 +393,7 @@ async function registerVerifiedUser(
   }
 
   const ver = await authService.verifyEmail(
-    { email: input.email, code: reg.verificationPreviewCode! },
+    { email: input.email, code: capturedVerificationCodes[input.email.toLowerCase()] },
     { ipHint: '10.1.0.1', userAgent: 'Chrome Test' }
   );
   if (!ver.ok) {
@@ -397,7 +406,7 @@ test('SaaS Billing Scenarios 1-13: Full multi-tenant Wave lifecycle, quota, anti
   const h = createSaasHarness({ waveConfigured: true });
   try {
     // 1. Inscription d'un nouveau client (Client A) et d'un admin + Client B
-    const adminUser = await registerVerifiedUser(h.authService, {
+    const adminUser = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Adama Watt',
       email: 'admin@nexus-gateway.test',
       organization: 'NEXUS',
@@ -406,7 +415,7 @@ test('SaaS Billing Scenarios 1-13: Full multi-tenant Wave lifecycle, quota, anti
     const claim = await h.authService.claimAdminRole(adminUser.id);
     assert.equal(claim.ok, true);
 
-    const clientA = await registerVerifiedUser(h.authService, {
+    const clientA = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Client Alpha',
       email: 'alpha@enterprise.sn',
       organization: 'Dakar Fintech',
@@ -414,7 +423,7 @@ test('SaaS Billing Scenarios 1-13: Full multi-tenant Wave lifecycle, quota, anti
     });
     assert.equal(clientA.role, 'client');
 
-    const clientB = await registerVerifiedUser(h.authService, {
+    const clientB = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Client Beta',
       email: 'beta@enterprise.ci',
       organization: 'Abidjan Ops',
@@ -730,7 +739,7 @@ test('SaaS Billing Scenarios 1-13: Full multi-tenant Wave lifecycle, quota, anti
 test('Strict Disabled-Until-Configured Guard & Invalid Method Rejection: unconfigured Wave/Orange Money/PayPal return 503', async () => {
   const h = createSaasHarness({ waveConfigured: false, paymentEnv: {} });
   try {
-    const client = await registerVerifiedUser(h.authService, {
+    const client = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Unconfigured Provider Client',
       email: 'pending@enterprise.ml',
       password: 'Password2026!',
@@ -794,7 +803,7 @@ test('Direct Official Providers: Orange Money SN WebPay, PayPal REST v2 + Admin 
   });
 
   try {
-    const adminUser = await registerVerifiedUser(h.authService, {
+    const adminUser = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Adama Watt',
       email: 'admin@nexus-sa.sn',
       password: 'Password2026!',
@@ -802,12 +811,12 @@ test('Direct Official Providers: Orange Money SN WebPay, PayPal REST v2 + Admin 
     const claim = await h.authService.claimAdminRole(adminUser.id);
     assert.equal(claim.ok, true);
 
-    const clientOm = await registerVerifiedUser(h.authService, {
+    const clientOm = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Awa Diop',
       email: 'awa@dakar.sn',
       password: 'Password2026!',
     });
-    const clientPaypal = await registerVerifiedUser(h.authService, {
+    const clientPaypal = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
       fullName: 'Moussa Ndiaye',
       email: 'moussa@thies.sn',
       password: 'Password2026!',

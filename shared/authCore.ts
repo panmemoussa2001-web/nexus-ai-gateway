@@ -583,13 +583,11 @@ export class NexusAuthService {
     | {
         ok: true;
         user: AuthUser;
-        verificationChannel: 'email' | 'sms';
+        verificationChannel: 'email';
         verificationExpiresAt: string;
         delivered: boolean;
         deliveryDetail?: string;
         emailDelivery: 'resend' | 'brevo' | 'preview';
-        smsDelivery?: 'twilio' | 'webhook' | 'none';
-        verificationPreviewCode?: string;
       }
     | ServiceError
   > {
@@ -597,8 +595,7 @@ export class NexusAuthService {
     const email = input.email.trim().toLowerCase();
     const rawPhone = (input.phone ?? '').trim();
     const phone = rawPhone ? normalizePhoneNumber(rawPhone) : '';
-    const verificationChannel: 'email' | 'sms' =
-      input.verificationChannel === 'sms' ? 'sms' : 'email';
+    const verificationChannel: 'email' = 'email';
     const organization = (input.organization ?? '').trim().slice(0, 120);
     const password = input.password;
 
@@ -637,22 +634,12 @@ export class NexusAuthService {
       };
     }
 
-    if ((verificationChannel === 'sms' || phone.length > 0) && !isValidPhoneNumber(phone)) {
+    if (phone.length > 0 && !isValidPhoneNumber(phone)) {
       return {
         ok: false,
         status: 400,
         code: 'INVALID_PHONE',
         error: 'Veuillez saisir un numéro de téléphone international valide (ex. +221770000000).',
-      };
-    }
-
-    if (verificationChannel === 'sms' && !this.options.smsHooks?.isConfigured()) {
-      return {
-        ok: false,
-        status: 503,
-        code: 'SMS_PROVIDER_NOT_CONFIGURED',
-        error:
-          'Aucun fournisseur SMS réel (Twilio ou Webhook SMS HTTPS) n’est configuré sur ce serveur. Choisissez la vérification par e-mail ou configurez Twilio.',
       };
     }
 
@@ -754,70 +741,26 @@ export class NexusAuthService {
     await this.syncNormalizedGovernanceTables(userId, emptyWs);
 
     let delivery: MailDeliveryResult = { delivered: false, channel: 'preview' };
-    let smsDeliveryProvider: 'twilio' | 'webhook' | 'none' | undefined;
     let deliveryDetail: string | undefined;
 
-    if (verificationChannel === 'sms') {
-      if (this.options.smsHooks?.isConfigured()) {
-        const smsRes = await this.options.smsHooks.sendVerificationSms({
-          to: phone,
-          fullName,
-          code,
-          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-        });
-        smsDeliveryProvider = smsRes.provider;
-        deliveryDetail = smsRes.detail;
-        delivery = {
-          delivered: smsRes.delivered,
-          channel: 'preview',
-          detail: smsRes.detail,
-        };
-        if (this.options.onCodeDelivery) {
-          await this.options.onCodeDelivery({
-            userId,
-            codeType: 'registration_sms',
-            recipientEmail: email,
-            recipientPhone: phone,
-            delivered: smsRes.delivered,
-            channel: smsRes.provider === 'none' ? 'preview' : smsRes.provider,
-            detail: smsRes.detail,
-          });
-        }
-      } else {
-        smsDeliveryProvider = 'none';
-        deliveryDetail = 'Fournisseur SMS non configuré — code généré en mode aperçu développement.';
-        if (this.options.onCodeDelivery) {
-          await this.options.onCodeDelivery({
-            userId,
-            codeType: 'registration_sms',
-            recipientEmail: email,
-            recipientPhone: phone,
-            delivered: false,
-            channel: 'preview',
-            detail: deliveryDetail,
-          });
-        }
-      }
-    } else {
-      if (this.options.emailHooks?.sendVerificationEmail) {
-        delivery = await this.options.emailHooks.sendVerificationEmail({
-          to: email,
-          fullName,
-          code,
-          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-        });
-        deliveryDetail = delivery.detail;
-      }
-      if (this.options.onCodeDelivery) {
-        await this.options.onCodeDelivery({
-          userId,
-          codeType: 'registration_email',
-          recipientEmail: email,
-          delivered: delivery.delivered,
-          channel: delivery.channel,
-          detail: delivery.detail,
-        });
-      }
+    if (this.options.emailHooks?.sendVerificationEmail) {
+      delivery = await this.options.emailHooks.sendVerificationEmail({
+        to: email,
+        fullName,
+        code,
+        expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+      });
+      deliveryDetail = delivery.detail;
+    }
+    if (this.options.onCodeDelivery) {
+      await this.options.onCodeDelivery({
+        userId,
+        codeType: 'registration_email',
+        recipientEmail: email,
+        delivered: delivery.delivered,
+        channel: delivery.channel,
+        detail: delivery.detail,
+      });
     }
 
     const createdRow = await this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
@@ -835,17 +778,13 @@ export class NexusAuthService {
       user: toPublicUser({
         ...createdRow,
         phone: createdRow.phone ?? phone,
-        verification_channel: createdRow.verification_channel ?? verificationChannel,
+        verification_channel: 'email',
       }),
-      verificationChannel,
+      verificationChannel: 'email',
       verificationExpiresAt: expiresAt,
       delivered: delivery.delivered,
       deliveryDetail,
       emailDelivery: delivery.channel,
-      ...(smsDeliveryProvider ? { smsDelivery: smsDeliveryProvider } : {}),
-      ...(!delivery.delivered && this.options.allowPreviewCodes
-        ? { verificationPreviewCode: code }
-        : {}),
     };
   }
 
@@ -926,24 +865,13 @@ export class NexusAuthService {
     }
 
     const nowIso = new Date().toISOString();
-    const extCols = await this.getUserExtendedColumnSupport();
-    if (extCols.hasPhoneVerified && user.verification_channel === 'sms') {
-      await this.db.run(
-        `UPDATE users
-         SET email_verified = 1, phone_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
-             updated_at = ?, last_login_at = ?
-         WHERE id = ?`,
-        [nowIso, nowIso, user.id]
-      );
-    } else {
-      await this.db.run(
-        `UPDATE users
-         SET email_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
-             updated_at = ?, last_login_at = ?
-         WHERE id = ?`,
-        [nowIso, nowIso, user.id]
-      );
-    }
+    await this.db.run(
+      `UPDATE users
+       SET email_verified = 1, email_verification_hash = NULL, email_verification_expires_at = NULL,
+           updated_at = ?, last_login_at = ?
+       WHERE id = ?`,
+      [nowIso, nowIso, user.id]
+    );
     await this.clearRateLimit(`verify:${email}:${meta.ipHint || 'unknown'}`);
 
     const session = await this.createSessionForUser(user.id, meta);
@@ -962,13 +890,11 @@ export class NexusAuthService {
   ): Promise<
     | {
         ok: true;
-        channel: 'email' | 'sms';
+        channel: 'email';
         verificationExpiresAt: string;
         delivered: boolean;
         deliveryDetail?: string;
         emailDelivery: 'resend' | 'brevo' | 'preview';
-        smsDelivery?: 'twilio' | 'webhook' | 'none';
-        verificationPreviewCode?: string;
       }
     | ServiceError
   > {
@@ -995,41 +921,14 @@ export class NexusAuthService {
     if (!user || user.email_verified || user.status === 'suspended') {
       return {
         ok: true,
-        channel: meta.channel === 'sms' ? 'sms' : 'email',
+        channel: 'email',
         verificationExpiresAt: expiresAt,
         delivered: false,
         emailDelivery: 'resend',
       };
     }
 
-    const targetChannel: 'email' | 'sms' =
-      meta.channel === 'sms' || meta.channel === 'email'
-        ? meta.channel
-        : user.verification_channel === 'sms'
-          ? 'sms'
-          : 'email';
-
-    if (targetChannel === 'sms') {
-      const targetPhone = (user.phone ?? '').trim();
-      if (!targetPhone || !isValidPhoneNumber(targetPhone)) {
-        return {
-          ok: false,
-          status: 400,
-          code: 'PHONE_REQUIRED',
-          error: 'Aucun numéro de téléphone valide n’est associé à ce compte pour l’envoi par SMS.',
-        };
-      }
-      if (!this.options.smsHooks?.isConfigured()) {
-        return {
-          ok: false,
-          status: 503,
-          code: 'SMS_PROVIDER_NOT_CONFIGURED',
-          error:
-            'Aucun fournisseur SMS réel (Twilio ou Webhook SMS HTTPS) n’est configuré sur ce serveur.',
-        };
-      }
-    }
-
+    const targetChannel: 'email' = 'email';
     const code = generateVerificationCode();
     const codeHash = await sha256Hex(`${email}:${code}`);
     const extCols = await this.getUserExtendedColumnSupport();
@@ -1047,67 +946,26 @@ export class NexusAuthService {
     }
 
     let delivery: MailDeliveryResult = { delivered: false, channel: 'preview' };
-    let smsDeliveryProvider: 'twilio' | 'webhook' | 'none' | undefined;
     let deliveryDetail: string | undefined;
 
-    if (targetChannel === 'sms') {
-      const phone = user.phone!.trim();
-      if (this.options.smsHooks?.isConfigured()) {
-        const smsRes = await this.options.smsHooks.sendVerificationSms({
-          to: phone,
-          fullName: user.full_name,
-          code,
-          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-        });
-        smsDeliveryProvider = smsRes.provider;
-        deliveryDetail = smsRes.detail;
-        delivery = { delivered: smsRes.delivered, channel: 'preview', detail: smsRes.detail };
-        if (this.options.onCodeDelivery) {
-          await this.options.onCodeDelivery({
-            userId: user.id,
-            codeType: 'resend_sms',
-            recipientEmail: email,
-            recipientPhone: phone,
-            delivered: smsRes.delivered,
-            channel: smsRes.provider === 'none' ? 'preview' : smsRes.provider,
-            detail: smsRes.detail,
-          });
-        }
-      } else {
-        smsDeliveryProvider = 'none';
-        deliveryDetail = 'Fournisseur SMS non configuré — code généré en mode aperçu développement.';
-        if (this.options.onCodeDelivery) {
-          await this.options.onCodeDelivery({
-            userId: user.id,
-            codeType: 'resend_sms',
-            recipientEmail: email,
-            recipientPhone: phone,
-            delivered: false,
-            channel: 'preview',
-            detail: deliveryDetail,
-          });
-        }
-      }
-    } else {
-      if (this.options.emailHooks?.sendVerificationEmail) {
-        delivery = await this.options.emailHooks.sendVerificationEmail({
-          to: email,
-          fullName: user.full_name,
-          code,
-          expiresMinutes: VERIFY_CODE_TTL_MINUTES,
-        });
-        deliveryDetail = delivery.detail;
-      }
-      if (this.options.onCodeDelivery) {
-        await this.options.onCodeDelivery({
-          userId: user.id,
-          codeType: 'resend_email',
-          recipientEmail: email,
-          delivered: delivery.delivered,
-          channel: delivery.channel,
-          detail: delivery.detail,
-        });
-      }
+    if (this.options.emailHooks?.sendVerificationEmail) {
+      delivery = await this.options.emailHooks.sendVerificationEmail({
+        to: email,
+        fullName: user.full_name,
+        code,
+        expiresMinutes: VERIFY_CODE_TTL_MINUTES,
+      });
+      deliveryDetail = delivery.detail;
+    }
+    if (this.options.onCodeDelivery) {
+      await this.options.onCodeDelivery({
+        userId: user.id,
+        codeType: 'resend_email',
+        recipientEmail: email,
+        delivered: delivery.delivered,
+        channel: delivery.channel,
+        detail: delivery.detail,
+      });
     }
 
     return {
@@ -1117,10 +975,6 @@ export class NexusAuthService {
       delivered: delivery.delivered,
       deliveryDetail,
       emailDelivery: delivery.channel,
-      ...(smsDeliveryProvider ? { smsDelivery: smsDeliveryProvider } : {}),
-      ...(!delivery.delivered && this.options.allowPreviewCodes
-        ? { verificationPreviewCode: code }
-        : {}),
     };
   }
 
@@ -1325,7 +1179,7 @@ export class NexusAuthService {
   async requestPasswordReset(
     emailInput: string,
     meta: { ipHint?: string } = {}
-  ): Promise<{ ok: true; emailDelivery: 'resend' | 'brevo' | 'preview'; resetPreviewCode?: string } | ServiceError> {
+  ): Promise<{ ok: true; emailDelivery: 'resend' | 'brevo' | 'preview' } | ServiceError> {
     const email = emailInput.trim().toLowerCase();
     if (!isValidEmail(email)) {
       return {
@@ -1381,9 +1235,6 @@ export class NexusAuthService {
     return {
       ok: true,
       emailDelivery: delivery.channel,
-      ...(delivery.channel === 'preview' && this.options.allowPreviewCodes
-        ? { resetPreviewCode: code }
-        : {}),
     };
   }
 

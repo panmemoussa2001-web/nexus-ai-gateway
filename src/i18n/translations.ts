@@ -678,7 +678,7 @@ const EN_PACK: TranslationPack = {
       'Client accounts run on Express / Cloudflare Workers authentication (PBKDF2-SHA256 hashing + HMAC-signed HttpOnly session cookies) backed by SQLite / Cloudflare D1 with strict multi-tenant isolation and per-agent SDK keys.',
     platformBullets: [
       'Deterministic 5-rule policy evaluation across both the Action Simulator and Public API v1 (/api/v1/authorize).',
-      'Transactional Email (Resend / Brevo), SMS OTP (Twilio / HTTPS Webhook), and payments (Wave, Orange Money, PayPal) activate explicitly when official server secrets are configured.',
+      'Transactional Email OTP (Resend / Brevo) and payments (Wave, Orange Money, PayPal) activate explicitly when official server secrets are configured.',
       'Supports global enterprises with 11 interface languages, timezone-aware audit formatting, and strict RBAC access roles.',
     ],
     footerMission: 'NEXUS · NEXUS AI GATEWAY — Founded by Adama Watt, Founder & CEO.',
@@ -1267,7 +1267,7 @@ const FR_PACK: TranslationPack = {
       'Les comptes utilisateurs reposent sur l’authentification Express / Cloudflare Workers (hachage PBKDF2-SHA256 + cookies signés HttpOnly) et une base SQLite / Cloudflare D1 avec espaces isolés multi-organisations et clés API dédiées par agent.',
     platformBullets: [
       'Moteur déterministe à 5 règles appliqué de façon identique dans le Simulateur et sur l’API Publique v1 (/api/v1/authorize).',
-      'Les envois E-mail (Resend / Brevo), SMS OTP (Twilio / Webhook HTTPS) et paiements (Wave, Orange Money, PayPal) s’activent dès configuration des secrets serveur.',
+      'Les envois E-mail OTP (Resend / Brevo) et les paiements (Wave, Orange Money, PayPal) s’activent dès configuration des secrets serveur.',
       'Prêt pour le déploiement international : 11 langues avec support RTL arabe, fuseaux horaires, format de date et contrôle d’accès RBAC.',
     ],
     footerMission: 'NEXUS · NEXUS AI GATEWAY — Fondé par Adama Watt, Fondateur & PDG.',

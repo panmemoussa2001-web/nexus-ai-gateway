@@ -16,8 +16,7 @@ const ENV_VARS_LIST = [
   { key: 'VITE_API_BASE_URL', descFr: 'URL publique du Worker Cloudflare lorsque le frontend Vercel et le backend sont hébergés séparément.', descEn: 'Public Cloudflare Worker URL when Vercel frontend and Worker backend are hosted on separate origins.' },
   { key: 'APP_URL / ALLOWED_ORIGINS', descFr: 'Origine HTTPS publique du frontend (ex. URL Vercel) pour CORS et liens de retour paiement.', descEn: 'Public HTTPS frontend origin (e.g., Vercel URL) for CORS and payment return URLs.' },
   { key: 'SESSION_SECRET', descFr: 'Secret serveur HMAC (>= 32 caractères) requis en production pour signer les sessions et jetons.', descEn: 'Server HMAC secret (>= 32 chars) required in production for session and token signing.' },
-  { key: 'RESEND_API_KEY / BREVO_API_KEY / MAIL_FROM', descFr: 'Envoi réel des codes OTP et alertes de sécurité par e-mail (Resend ou Brevo).', descEn: 'Real transactional email delivery for OTP codes and security alerts (Resend or Brevo).' },
-  { key: 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_NUMBER / SMS_WEBHOOK_URL / SMS_WEBHOOK_AUTH_TOKEN', descFr: 'Envoi réel des codes OTP et alertes critiques par SMS (renvoie HTTP 503 si non configuré).', descEn: 'Real SMS OTP and critical alert delivery (returns HTTP 503 if unconfigured).' },
+  { key: 'RESEND_API_KEY / BREVO_API_KEY / MAIL_FROM', descFr: 'Envoi réel et exclusif des codes OTP de vérification et alertes de sécurité par e-mail (Resend ou Brevo). La vérification par SMS est désactivée.', descEn: 'Real transactional email delivery for OTP verification codes and security alerts (Resend or Brevo). SMS verification is disabled.' },
   { key: 'WAVE_API_KEY / ORANGE_MONEY_* / PAYPAL_*', descFr: 'Connecteurs de paiement FCFA et international avec vérification par webhook signé.', descEn: 'FCFA and international payment connectors with signed webhook verification.' },
 ];
 
@@ -144,9 +143,6 @@ export const DocumentationPage: React.FC = () => {
 npx wrangler secret put SESSION_SECRET
 npx wrangler secret put RESEND_API_KEY
 npx wrangler secret put MAIL_FROM
-npx wrangler secret put TWILIO_ACCOUNT_SID
-npx wrangler secret put TWILIO_AUTH_TOKEN
-npx wrangler secret put TWILIO_FROM_NUMBER
 npx wrangler deploy`}
               </pre>
             </div>

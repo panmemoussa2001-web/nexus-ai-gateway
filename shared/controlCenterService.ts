@@ -631,164 +631,13 @@ export class NexusControlCenterService {
       }
     }
 
-    // SMS Test (Twilio or HTTPS SMS Webhook)
-    const normalizedPhone = target.replace(/[\s().-]/g, '');
-    if (!/^\+?[1-9]\d{7,14}$/.test(normalizedPhone)) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'INVALID_PHONE',
-        error: 'Numéro de téléphone invalide (format international +22177... requis).',
-      };
-    }
-
-    const twilioSid = this.smsEnv.TWILIO_ACCOUNT_SID?.trim();
-    const twilioToken = this.smsEnv.TWILIO_AUTH_TOKEN?.trim();
-    const twilioFrom = this.smsEnv.TWILIO_FROM_NUMBER?.trim();
-    const webhookUrl = this.smsEnv.SMS_WEBHOOK_URL?.trim();
-    const webhookToken = this.smsEnv.SMS_WEBHOOK_AUTH_TOKEN?.trim();
-
-    if (twilioSid && twilioToken && twilioFrom) {
-      try {
-        const auth = btoa(`${twilioSid}:${twilioToken}`);
-        const body = new URLSearchParams({
-          To: normalizedPhone,
-          From: twilioFrom,
-          Body: 'NEXUS AI GATEWAY — Test réel passerelle SMS propriétaire.',
-        });
-        const res = await this.fetchFn(
-          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Basic ${auth}`,
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: body.toString(),
-          }
-        );
-        const rawText = await res.text().catch(() => '');
-        let data: Record<string, unknown> = {};
-        try {
-          data = (rawText ? JSON.parse(rawText) : {}) as Record<string, unknown>;
-        } catch {
-          data = {};
-        }
-        if (!res.ok) {
-          const detail = extractTwilioErrorDetail(rawText, res.status, [twilioSid, twilioToken]);
-          await safeLogVerificationDelivery(this.db, {
-            userId: ownerUserId,
-            codeType: 'owner_test_sms',
-            channel: 'sms',
-            recipient: normalizedPhone,
-            recipientKind: 'phone',
-            status: 'failed',
-            provider: 'twilio',
-            errorDetail: detail,
-          });
-          return { ok: false, status: 502, code: 'TWILIO_ERROR', error: detail };
-        }
-        const sid = typeof data.sid === 'string' ? data.sid : null;
-        await safeLogVerificationDelivery(this.db, {
-          userId: ownerUserId,
-          codeType: 'owner_test_sms',
-          channel: 'sms',
-          recipient: normalizedPhone,
-          recipientKind: 'phone',
-          status: 'sent',
-          provider: 'twilio',
-          providerMessageId: sid,
-          errorDetail: 'SMS accepté par Twilio',
-        });
-        return { ok: true, status: 'sent', provider: 'twilio', detail: 'SMS de test envoyé via Twilio.' };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erreur réseau Twilio';
-        await safeLogVerificationDelivery(this.db, {
-          userId: ownerUserId,
-          codeType: 'owner_test_sms',
-          channel: 'sms',
-          recipient: normalizedPhone,
-          recipientKind: 'phone',
-          status: 'failed',
-          provider: 'twilio',
-          errorDetail: msg,
-        });
-        return { ok: false, status: 502, code: 'TWILIO_NETWORK_ERROR', error: msg };
-      }
-    }
-
-    if (webhookUrl) {
-      const safeHook = validateSafeHttpsUrl(webhookUrl);
-      if (!safeHook.ok) {
-        return { ok: false, status: 400, code: 'INVALID_SMS_WEBHOOK_URL', error: safeHook.error };
-      }
-      try {
-        const res = await this.fetchFn(safeHook.normalizedUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
-          },
-          body: JSON.stringify({
-            to: normalizedPhone,
-            message: 'NEXUS AI GATEWAY — Test réel passerelle SMS propriétaire.',
-            source: 'NEXUS AI GATEWAY',
-          }),
-        });
-        if (!res.ok) {
-          const detail = `Échec Webhook SMS HTTP ${res.status}`;
-          await safeLogVerificationDelivery(this.db, {
-            userId: ownerUserId,
-            codeType: 'owner_test_sms',
-            channel: 'sms',
-            recipient: normalizedPhone,
-            recipientKind: 'phone',
-            status: 'failed',
-            provider: 'sms_webhook',
-            errorDetail: detail,
-          });
-          return { ok: false, status: 502, code: 'SMS_WEBHOOK_ERROR', error: detail };
-        }
-        await safeLogVerificationDelivery(this.db, {
-          userId: ownerUserId,
-          codeType: 'owner_test_sms',
-          channel: 'sms',
-          recipient: normalizedPhone,
-          recipientKind: 'phone',
-          status: 'sent',
-          provider: 'sms_webhook',
-          errorDetail: 'SMS accepté par Webhook SMS',
-        });
-        return { ok: true, status: 'sent', provider: 'sms_webhook', detail: 'SMS de test transmis au Webhook SMS.' };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erreur réseau Webhook SMS';
-        await safeLogVerificationDelivery(this.db, {
-          userId: ownerUserId,
-          codeType: 'owner_test_sms',
-          channel: 'sms',
-          recipient: normalizedPhone,
-          recipientKind: 'phone',
-          status: 'failed',
-          provider: 'sms_webhook',
-          errorDetail: msg,
-        });
-        return { ok: false, status: 502, code: 'SMS_WEBHOOK_NETWORK_ERROR', error: msg };
-      }
-    }
-
-    const msg =
-      'Fournisseur SMS non configuré (TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_FROM_NUMBER ou SMS_WEBHOOK_URL manquant). Aucun SMS envoyé.';
-    await safeLogVerificationDelivery(this.db, {
-      userId: ownerUserId,
-      codeType: 'owner_test_sms',
-      channel: 'sms',
-      recipient: normalizedPhone,
-      recipientKind: 'phone',
-      status: 'provider_not_configured',
-      provider: 'none',
-      errorDetail: msg,
-    });
-    return { ok: false, status: 503, code: 'SMS_PROVIDER_NOT_CONFIGURED', error: msg };
+    // SMS channel intentionally disabled — authentication uses email OTP exclusively
+    return {
+      ok: false,
+      status: 503,
+      code: 'SMS_VERIFICATION_DISABLED',
+      error: 'Vérification par SMS indisponible. Utilisez votre adresse email.',
+    };
   }
 
   // ==================== AUTH SERVICES DIAGNOSTICS ====================
@@ -906,19 +755,15 @@ export class NexusControlCenterService {
       }
     }
 
-    // 3. Evaluate Email (Resend / Brevo) & SMS (Twilio / Webhook) readiness (+ optional live API probe)
+    // 3. Evaluate Email (Resend / Brevo) readiness (+ optional live API probe). SMS is intentionally disabled.
     const emailReadiness = resolveEmailReadiness({
       resendApiKey: this.smsEnv.RESEND_API_KEY,
       brevoApiKey: this.smsEnv.BREVO_API_KEY,
       mailFrom: this.smsEnv.MAIL_FROM,
     });
-    const smsReadiness = resolveSmsReadinessDetails(this.smsEnv);
 
     const lastEmailFailure = recentDeliveryLogs.find(
       (l) => l.channel === 'email' && l.status === 'failed'
-    );
-    const lastSmsFailure = recentDeliveryLogs.find(
-      (l) => l.channel === 'sms' && l.status === 'failed'
     );
 
     let emailStatus: AuthServiceDiagnosticItem['status'] = emailReadiness.configured
@@ -955,33 +800,6 @@ export class NexusControlCenterService {
       emailSummary = `Le dernier envoi ${emailReadiness.label} a échoué : ${lastEmailFailure?.errorDetail || 'Erreur fournisseur'}`;
     }
 
-    let smsStatus: AuthServiceDiagnosticItem['status'] = smsReadiness.configured
-      ? 'operational'
-      : smsReadiness.twilioPartialConfig || (smsReadiness.webhookUrlPresent && !smsReadiness.webhookUrlValid)
-        ? 'error'
-        : 'unconfigured';
-    let smsSummary = smsReadiness.configured
-      ? `${smsReadiness.label} configuré côté serveur.`
-      : smsStatus === 'error'
-        ? smsReadiness.warning || 'Configuration SMS incomplète ou invalide.'
-        : 'Aucun fournisseur SMS configuré (Twilio ou Webhook SMS HTTPS absent). Les inscriptions SMS renvoient HTTP 503 honnête.';
-    let smsCheckedLive = false;
-
-    if (probeExternal && (smsReadiness.configured || smsStatus === 'error')) {
-      smsCheckedLive = true;
-      const smsProbe = await probeSmsProvider(this.smsEnv, this.fetchFn);
-      smsStatus = smsProbe.status;
-      smsSummary = smsProbe.detail;
-    } else if (
-      smsReadiness.configured &&
-      recentDeliveryLogs.some(
-        (l) => l.channel === 'sms' && l.status === 'failed' && recentDeliveryLogs[0]?.id === l.id
-      )
-    ) {
-      smsStatus = 'error';
-      smsSummary = `Le dernier envoi SMS a échoué : ${lastSmsFailure?.errorDetail || 'Erreur fournisseur SMS'}`;
-    }
-
     const services: AuthServiceDiagnosticItem[] = [
       {
         id: 'cloudflare_d1',
@@ -1014,7 +832,7 @@ export class NexusControlCenterService {
       },
       {
         id: 'email_resend',
-        label: 'E-mails transactionnels (Resend / Brevo)',
+        label: 'E-mails transactionnels OTP (Resend / Brevo)',
         status: emailStatus,
         provider: emailReadiness.provider,
         summary: emailSummary,
@@ -1026,35 +844,20 @@ export class NexusControlCenterService {
       },
       {
         id: 'sms_provider',
-        label: 'Codes de vérification SMS (Twilio / Webhook)',
-        status: smsStatus,
-        provider: smsReadiness.provider,
-        summary: smsSummary,
-        warning: smsReadiness.warning,
-        missingKeys: smsReadiness.missingKeys,
-        checkedLive: smsCheckedLive,
-        lastErrorAt: lastSmsFailure?.createdAt ?? null,
-        lastErrorDetail: lastSmsFailure?.errorDetail ?? null,
+        label: 'Vérification par SMS (désactivée — E-mail uniquement)',
+        status: 'unconfigured',
+        provider: 'disabled',
+        summary: 'Vérification par SMS indisponible. Utilisez votre adresse email.',
+        missingKeys: [],
+        checkedLive: false,
       },
       {
         id: 'otp_preview_mode',
-        label: 'Politique d’exposition des codes OTP (ALLOW_DEV_MAIL_PREVIEW)',
-        status:
-          this.allowPreviewCodes && this.runtimeName === 'cloudflare_workers'
-            ? 'error'
-            : this.allowPreviewCodes
-              ? 'unconfigured'
-              : 'operational',
-        provider: this.allowPreviewCodes ? 'dev_preview_enabled' : 'strict_server_only',
-        summary: this.allowPreviewCodes
-          ? this.runtimeName === 'cloudflare_workers'
-            ? 'ALLOW_DEV_MAIL_PREVIEW=true est actif sur Cloudflare Workers : désactivez-le en production pour ne jamais exposer les codes dans la réponse API.'
-            : 'Mode aperçu développement actif localement (aucun code exposé dès que ALLOW_DEV_MAIL_PREVIEW=false).'
-          : 'Sécurisé : aucun code OTP n’est retourné dans les réponses HTTP (ALLOW_DEV_MAIL_PREVIEW=false).',
-        warning:
-          this.allowPreviewCodes && !emailReadiness.configured
-            ? 'Tant que Resend ou Brevo n’est pas configuré en production, les utilisateurs ne recevront pas leurs codes par e-mail.'
-            : undefined,
+        label: 'Politique de confidentialité des codes OTP',
+        status: 'operational',
+        provider: 'strict_server_only',
+        summary:
+          'Sécurisé : aucun code OTP n’est exposé dans les réponses API, les journaux ou l’interface publique.',
         missingKeys: [],
         checkedLive: true,
       },
@@ -1062,7 +865,9 @@ export class NexusControlCenterService {
 
     const overallStatus: AuthServiceDiagnosticStatus = services.some((s) => s.status === 'error')
       ? 'error'
-      : services.some((s) => s.id !== 'otp_preview_mode' && s.status === 'unconfigured')
+      : services.some(
+            (s) => s.id !== 'otp_preview_mode' && s.id !== 'sms_provider' && s.status === 'unconfigured'
+          )
         ? 'unconfigured'
         : 'operational';
 
@@ -1099,57 +904,12 @@ export class NexusControlCenterService {
         secret: true,
         note: 'Optionnel si RESEND_API_KEY est déjà configuré.',
       },
-      {
-        key: 'TWILIO_ACCOUNT_SID',
-        category: 'sms',
-        requiredFor: 'Envoi SMS OTP via Twilio',
-        present: smsReadiness.twilioSidPresent,
-        secret: true,
-        note: 'Identifiant AC... du compte Twilio.',
-      },
-      {
-        key: 'TWILIO_AUTH_TOKEN',
-        category: 'sms',
-        requiredFor: 'Authentification API Twilio',
-        present: smsReadiness.twilioTokenPresent,
-        secret: true,
-        note: 'Jeton secret associé à TWILIO_ACCOUNT_SID.',
-      },
-      {
-        key: 'TWILIO_FROM_NUMBER',
-        category: 'sms',
-        requiredFor: 'Numéro expéditeur SMS Twilio (E.164)',
-        present: smsReadiness.twilioFromPresent,
-        secret: false,
-        note: 'Numéro Twilio ou Sender ID autorisé (ex. +1... ou +221...).',
-      },
-      {
-        key: 'SMS_WEBHOOK_URL',
-        category: 'sms',
-        requiredFor: 'Passerelle SMS HTTPS alternative',
-        present: smsReadiness.webhookUrlPresent,
-        secret: false,
-        note: 'URL HTTPS publique (anti-SSRF actif, jamais http:// ni IP privée).',
-      },
-      {
-        key: 'SMS_WEBHOOK_AUTH_TOKEN',
-        category: 'sms',
-        requiredFor: 'Authentification Bearer du Webhook SMS',
-        present: smsReadiness.webhookAuthTokenPresent,
-        secret: true,
-        note: 'Optionnel : envoyé dans Authorization: Bearer <token> vers SMS_WEBHOOK_URL.',
-      },
     ];
 
     const cloudflareSecretsCommands = [
+      'npx wrangler secret put SESSION_SECRET',
       'npx wrangler secret put RESEND_API_KEY',
       'npx wrangler secret put MAIL_FROM',
-      'npx wrangler secret put TWILIO_ACCOUNT_SID',
-      'npx wrangler secret put TWILIO_AUTH_TOKEN',
-      'npx wrangler secret put TWILIO_FROM_NUMBER',
-      '# Optionnel (si passerelle SMS HTTPS personnalisée au lieu de Twilio) :',
-      'npx wrangler secret put SMS_WEBHOOK_URL',
-      'npx wrangler secret put SMS_WEBHOOK_AUTH_TOKEN',
     ];
 
     return {
@@ -1171,13 +931,12 @@ export class NexusControlCenterService {
           warning: emailReadiness.warning,
         },
         smsReadiness: {
-          configured: smsReadiness.configured,
-          provider: smsReadiness.provider,
-          twilioPartialConfig: smsReadiness.twilioPartialConfig,
-          webhookUrlValid: smsReadiness.webhookUrlValid,
-          webhookAuthTokenPresent: smsReadiness.webhookAuthTokenPresent,
-          missingKeys: smsReadiness.missingKeys,
-          warning: smsReadiness.warning,
+          configured: false,
+          provider: 'none',
+          twilioPartialConfig: false,
+          webhookUrlValid: false,
+          webhookAuthTokenPresent: false,
+          missingKeys: [],
         },
         metrics: {
           usersTotal,
@@ -1846,11 +1605,9 @@ export class NexusControlCenterService {
       },
       {
         key: 'sms_otp',
-        label: 'Passerelle SMS / OTP Propriétaire',
-        status: smsConfigured ? 'operational' : 'not_configured',
-        detail: smsConfigured
-          ? 'Passerelle SMS externe configurée.'
-          : 'Twilio / SMS_WEBHOOK_URL non configuré (aucun SMS simulé).',
+        label: 'Passerelle SMS (désactivée — E-mail OTP)',
+        status: 'operational',
+        detail: 'Vérification par SMS indisponible. L’authentification utilise exclusivement l’OTP par e-mail (aucune variable Twilio requise).',
         checkedAt: nowIso,
       },
       {

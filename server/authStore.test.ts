@@ -14,18 +14,34 @@ import { apiRequest } from '../src/lib/apiClient.ts';
 
 function createTempAuthService(options?: { adminBootstrapSecret?: string }): {
   service: NexusAuthService;
+  capturedVerificationCodes: Record<string, string>;
+  capturedResetCodes: Record<string, string>;
   cleanup: () => void;
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-sqlite-auth-'));
   const dbFilePath = path.join(dir, 'nexus-test.db');
+  const capturedVerificationCodes: Record<string, string> = {};
+  const capturedResetCodes: Record<string, string> = {};
   const { service, adapter } = createNodeAuthService({
     dbFilePath,
     sessionSecret: 'nexus-test-hmac-secret-minimum-32-chars',
     adminBootstrapSecret: options?.adminBootstrapSecret,
-    allowPreviewCodes: true,
+    allowPreviewCodes: false,
+    emailHooks: {
+      sendVerificationEmail: async ({ to, code }) => {
+        capturedVerificationCodes[to.toLowerCase()] = code;
+        return { delivered: true, channel: 'resend', detail: 'Mock Resend verification email' };
+      },
+      sendPasswordResetEmail: async ({ to, code }) => {
+        capturedResetCodes[to.toLowerCase()] = code;
+        return { delivered: true, channel: 'resend', detail: 'Mock Resend reset email' };
+      },
+    },
   });
   return {
     service,
+    capturedVerificationCodes,
+    capturedResetCodes,
     cleanup: () => {
       adapter.close();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -41,7 +57,7 @@ test('PBKDF2-SHA256 hashes and verifies valid passwords and rejects wrong passwo
 });
 
 test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + brute-force, multi-device, logout, password reset)', async () => {
-  const { service, cleanup } = createTempAuthService();
+  const { service, capturedVerificationCodes, capturedResetCodes, cleanup } = createTempAuthService();
   try {
     // Reject mismatched password confirmation on registration
     const mismatchReg = await service.registerUser({
@@ -68,7 +84,9 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
     if (!regA.ok) return;
     assert.equal(regA.user.role, 'client');
     assert.equal(regA.user.emailVerified, false);
-    assert.ok(regA.verificationPreviewCode && /^\d{6}$/.test(regA.verificationPreviewCode));
+    assert.equal('verificationPreviewCode' in regA, false);
+    const adamaOtp = capturedVerificationCodes['adama@nexus-gateway.test'];
+    assert.ok(adamaOtp && /^\d{6}$/.test(adamaOtp));
 
     // Reject duplicate email
     const dup = await service.registerUser(
@@ -99,7 +117,7 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
 
     // Verify email with real code -> succeeds + creates session Device 1
     const okVerify = await service.verifyEmail(
-      { email: 'adama@nexus-gateway.test', code: regA.verificationPreviewCode! },
+      { email: 'adama@nexus-gateway.test', code: adamaOtp },
       { ipHint: '10.0.0.1', userAgent: 'Mozilla/5.0 Chrome/120 Windows' }
     );
     assert.equal(okVerify.ok, true);
@@ -171,8 +189,12 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
     }
 
     // 5. Password reset clears lockouts, revokes sessions, rejects old pw, accepts new pw
+    const resendForSession = await service.resendVerificationCode('adama@nexus-gateway.test', {
+      ipHint: '10.0.0.3',
+    });
+    assert.equal(resendForSession.ok, true);
     const freshSession = await service.verifyEmail(
-      { email: 'adama@nexus-gateway.test', code: regA.verificationPreviewCode! },
+      { email: 'adama@nexus-gateway.test', code: capturedVerificationCodes['adama@nexus-gateway.test'] },
       { ipHint: '10.0.0.3' }
     );
     assert.equal(freshSession.ok, true);
@@ -183,12 +205,14 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
     });
     assert.equal(resetReq.ok, true);
     if (!resetReq.ok) return;
-    assert.ok(resetReq.resetPreviewCode && /^\d{6}$/.test(resetReq.resetPreviewCode));
+    assert.equal('resetPreviewCode' in resetReq, false);
+    const resetOtp = capturedResetCodes['adama@nexus-gateway.test'];
+    assert.ok(resetOtp && /^\d{6}$/.test(resetOtp));
 
     const resetDone = await service.resetPassword(
       {
         email: 'adama@nexus-gateway.test',
-        code: resetReq.resetPreviewCode!,
+        code: resetOtp,
         newPassword: 'NewSecurePassword99!',
       },
       { ipHint: '10.0.0.3' }
@@ -217,7 +241,7 @@ test('1-5 & 7: Full auth lifecycle (register, verify email, login, wrong pw + br
 });
 
 test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin management/suspension', async () => {
-  const { service, cleanup } = createTempAuthService();
+  const { service, capturedVerificationCodes, cleanup } = createTempAuthService();
   try {
     const regOwner = await service.registerUser({
       fullName: 'Adama Watt',
@@ -229,7 +253,7 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
     if (!regOwner.ok) return;
     await service.verifyEmail({
       email: 'owner@nexus.test',
-      code: regOwner.verificationPreviewCode!,
+      code: capturedVerificationCodes['owner@nexus.test'],
     });
 
     const regClientB = await service.registerUser({
@@ -242,7 +266,7 @@ test('6 & Admin RBAC: Isolates workspaces between clients and restricts admin ma
     if (!regClientB.ok) return;
     const clientBSession = await service.verifyEmail({
       email: 'beta@client.test',
-      code: regClientB.verificationPreviewCode!,
+      code: capturedVerificationCodes['beta@client.test'],
     });
     assert.equal(clientBSession.ok, true);
     if (!clientBSession.ok) return;

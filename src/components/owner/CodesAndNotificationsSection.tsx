@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Mail, Send, Smartphone } from 'lucide-react';
+import { Bell, Mail, Send } from 'lucide-react';
 import { formatDateWithLocale } from '../../../shared/i18n';
 import { apiRequest } from '../../lib/apiClient';
 import type {
@@ -24,7 +24,7 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
   onFeedback,
 }) => {
   const isFr = lang === 'fr';
-  const [testChannel, setTestChannel] = useState<'email' | 'sms'>('email');
+  const testChannel: 'email' = 'email';
   const [testRecipient, setTestRecipient] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
 
@@ -92,43 +92,41 @@ export const CodesAndNotificationsSection: React.FC<Props> = ({
           </select>
         </div>
 
-        {/* Real delivery test form ("Tester l'envoi") */}
-        <form
-          onSubmit={handleTestSend}
-          className="flex flex-col sm:flex-row gap-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs"
-        >
-          <select
-            aria-label={isFr ? 'Canal de test' : 'Test channel'}
-            value={testChannel}
-            onChange={(e) => setTestChannel(e.target.value as 'email' | 'sms')}
-            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-2"
-          >
-            <option value="email">E-mail (Resend)</option>
-            <option value="sms">SMS (Twilio / Webhook)</option>
-          </select>
-          <input
-            type="text"
-            required
-            value={testRecipient}
-            onChange={(e) => setTestRecipient(e.target.value)}
-            placeholder={
-              testChannel === 'email' ? 'admin@entreprise.sn' : '+221771234567'
-            }
-            className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 font-mono"
-          />
-          <button
-            type="submit"
-            disabled={sendingTest}
-            className="inline-flex items-center justify-center gap-1.5 rounded bg-blue-600 px-3.5 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
-          >
-            {testChannel === 'sms' ? (
-              <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
+        {/* Real delivery test form ("Tester l'envoi" — Email only) */}
+        <div className="space-y-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-3 text-xs">
+          <form onSubmit={handleTestSend} className="flex flex-col sm:flex-row gap-2">
+            <select
+              aria-label={isFr ? 'Canal de test' : 'Test channel'}
+              value={testChannel}
+              disabled
+              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-2.5 py-2"
+            >
+              <option value="email">E-mail (Resend / Brevo)</option>
+              <option value="sms" disabled>SMS (indisponible)</option>
+            </select>
+            <input
+              type="email"
+              required
+              value={testRecipient}
+              onChange={(e) => setTestRecipient(e.target.value)}
+              placeholder="admin@entreprise.sn"
+              className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] px-3 py-2 font-mono"
+            />
+            <button
+              type="submit"
+              disabled={sendingTest}
+              className="inline-flex items-center justify-center gap-1.5 rounded bg-blue-600 px-3.5 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+            >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{sendingTest ? '...' : isFr ? 'Tester l’envoi' : 'Test Real Send'}</span>
-          </button>
-        </form>
+              <span>{sendingTest ? '...' : isFr ? 'Tester l’envoi e-mail' : 'Test Email Send'}</span>
+            </button>
+          </form>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {isFr
+              ? 'Vérification par SMS indisponible. Utilisez votre adresse email.'
+              : 'SMS verification unavailable. Please use your email address.'}
+          </p>
+        </div>
 
         <div className="overflow-x-auto max-h-64 overflow-y-auto">
           <table className="w-full text-start text-xs">

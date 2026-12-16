@@ -243,45 +243,31 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   const service = new NexusAuthService(sqlAdapter, {
     sessionSecret,
     adminBootstrapSecret: env.ADMIN_BOOTSTRAP_SECRET,
-    allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+    allowPreviewCodes: false,
     emailHooks,
-    smsHooks,
     onCodeDelivery: async (evt) => {
-      const isSms = evt.codeType === 'registration_sms' || evt.codeType === 'resend_sms';
       await safeLogVerificationDelivery(sqlAdapter, {
         userId: evt.userId ?? null,
         codeType: evt.codeType,
-        channel: isSms
-          ? evt.delivered
-            ? 'sms'
-            : evt.channel === 'preview'
-              ? 'preview'
-              : 'sms'
-          : evt.delivered
-            ? 'email'
-            : evt.channel === 'preview'
-              ? 'preview'
-              : 'email',
-        recipient: isSms ? evt.recipientPhone || evt.recipientEmail : evt.recipientEmail,
-        recipientKind: isSms ? 'phone' : 'email',
+        channel: evt.delivered ? 'email' : evt.channel === 'preview' ? 'preview' : 'email',
+        recipient: evt.recipientEmail,
+        recipientKind: 'email',
         status: evt.delivered
           ? 'sent'
-          : (isSms ? smsReadiness.configured : emailConfigured)
+          : emailConfigured
             ? 'failed'
             : 'provider_not_configured',
         provider: evt.channel === 'preview' ? 'none' : evt.channel,
         errorDetail:
           evt.detail ??
           (evt.delivered
-            ? 'Code transmis via fournisseur réel'
-            : isSms
-              ? 'Fournisseur SMS absent côté Worker'
-              : 'RESEND_API_KEY / BREVO_API_KEY absent côté Worker'),
+            ? 'Code transmis via fournisseur e-mail réel'
+            : 'RESEND_API_KEY / BREVO_API_KEY absent côté Worker'),
       });
     },
   });
   const clientAccountService = new NexusClientAccountService(sqlAdapter, {
-    allowPreviewCodes: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+    allowPreviewCodes: false,
     emailHooks,
   });
   const paymentEnv: PaymentEnvConfig = {
@@ -309,7 +295,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     RESEND_API_KEY: env.RESEND_API_KEY,
     BREVO_API_KEY: env.BREVO_API_KEY,
     MAIL_FROM: env.MAIL_FROM,
-    ALLOW_DEV_MAIL_PREVIEW: env.ALLOW_DEV_MAIL_PREVIEW,
+    ALLOW_DEV_MAIL_PREVIEW: 'false',
   };
   const ownerSecurityService = new NexusOwnerSecurityService(sqlAdapter, {
     sessionSecret,
@@ -565,10 +551,11 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       emailConfigured,
       mailFromConfigured: Boolean(env.MAIL_FROM?.trim()),
       emailStatus: emailConfigured ? 'operational' : 'unconfigured',
-      smsProvider: smsReadiness.provider,
-      smsConfigured: smsReadiness.configured,
-      smsStatus: smsReadiness.configured ? 'operational' : 'unconfigured',
-      previewCodesEnabled: env.ALLOW_DEV_MAIL_PREVIEW === 'true',
+      smsProvider: 'disabled',
+      smsConfigured: false,
+      smsDisabled: true,
+      smsStatus: 'disabled',
+      previewCodesEnabled: false,
       waveConfigured: getWaveReadiness(paymentEnv).configured,
       anyPaymentProviderConfigured: multiProviderReadiness.anyConfigured,
       hasAdmin: adminStatus.hasAdmin,
@@ -583,7 +570,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
         fullName: String(body.fullName ?? ''),
         email: String(body.email ?? ''),
         phone: typeof body.phone === 'string' ? body.phone : '',
-        verificationChannel: body.verificationChannel === 'sms' ? 'sms' : 'email',
+        verificationChannel: 'email',
         organization: String(body.organization ?? ''),
         password: String(body.password ?? ''),
         confirmPassword:
@@ -619,8 +606,6 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
         delivered: res.delivered,
         deliveryDetail: res.deliveryDetail,
         emailDelivery: res.emailDelivery,
-        ...(res.smsDelivery ? { smsDelivery: res.smsDelivery } : {}),
-        ...(res.verificationPreviewCode ? { verificationPreviewCode: res.verificationPreviewCode } : {}),
       },
       201
     );
@@ -644,7 +629,7 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     const body = await readJson();
     const res = await service.resendVerificationCode(String(body.email ?? ''), {
       ipHint,
-      channel: body.channel === 'sms' ? 'sms' : body.channel === 'email' ? 'email' : undefined,
+      channel: 'email',
     });
     if (!res.ok) return jsonResponse({ error: res.error, code: res.code }, res.status);
     return jsonResponse({
@@ -654,8 +639,6 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
       delivered: res.delivered,
       deliveryDetail: res.deliveryDetail,
       emailDelivery: res.emailDelivery,
-      ...(res.smsDelivery ? { smsDelivery: res.smsDelivery } : {}),
-      ...(res.verificationPreviewCode ? { verificationPreviewCode: res.verificationPreviewCode } : {}),
     });
   }
 
@@ -712,7 +695,6 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     return jsonResponse({
       ok: true,
       emailDelivery: res.emailDelivery,
-      ...(res.resetPreviewCode ? { resetPreviewCode: res.resetPreviewCode } : {}),
     });
   }
 

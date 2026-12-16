@@ -443,7 +443,6 @@ export class NexusClientAccountService {
         ok: true;
         pendingEmail: string;
         emailDelivery: 'resend' | 'brevo' | 'preview';
-        verificationPreviewCode?: string;
       }
     | ServiceError
   > {
@@ -548,9 +547,6 @@ export class NexusClientAccountService {
       ok: true,
       pendingEmail: newEmail,
       emailDelivery: delivery.channel,
-      ...(delivery.channel === 'preview' && this.options.allowPreviewCodes
-        ? { verificationPreviewCode: code }
-        : {}),
     };
   }
 

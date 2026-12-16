@@ -259,14 +259,12 @@ export class NexusOwnerSecurityService {
         maskedPhone: row?.masked_phone ?? 'Non configuré',
         phoneVerified: Boolean(row?.phone_verified),
         secondaryMethod: row?.secondary_method ?? 'backup_codes',
-        smsProviderConfigured: sms.configured,
-        smsProviderLabel: sms.label,
-        smsHonestStatusFr: sms.configured
-          ? `Fournisseur SMS actif (${sms.label}).`
-          : 'Fournisseur SMS non configuré côté serveur — les alertes critiques restent journalisées dans NEXUS et envoyées par e-mail si RESEND_API_KEY est présent.',
-        smsHonestStatusEn: sms.configured
-          ? `SMS provider active (${sms.label}).`
-          : 'SMS provider not configured on server — critical alerts are recorded in NEXUS and emailed when RESEND_API_KEY is present.',
+        smsProviderConfigured: false,
+        smsProviderLabel: 'Désactivé (E-mail uniquement)',
+        smsHonestStatusFr:
+          'Vérification par SMS indisponible. Utilisez votre adresse email. Les alertes de sécurité sont transmises par e-mail lorsque RESEND_API_KEY est configuré.',
+        smsHonestStatusEn:
+          'SMS verification unavailable. Use your email address. Security alerts are emailed when RESEND_API_KEY is configured.',
         alerts: {
           onNewClient: row ? Boolean(row.alert_on_new_client) : true,
           onPaymentReceived: row ? Boolean(row.alert_on_payment_received) : true,
@@ -340,90 +338,23 @@ export class NexusOwnerSecurityService {
 
   async sendPhoneOtp(
     ownerUserId: string
-  ): Promise<{ ok: true; smsDelivered: boolean; detail: string; previewOtp?: string } | ServiceError> {
+  ): Promise<{ ok: true; smsDelivered: boolean; detail: string } | ServiceError> {
     const owner = await this.verifyOwner(ownerUserId);
     if ('ok' in owner) return owner;
 
     const now = Date.now();
-    const bucket = `owner_otp:${ownerUserId}`;
-    const rl = await this.db.get<{ attempts: number; window_start_ms: number }>(
-      'SELECT attempts, window_start_ms FROM rate_limits WHERE bucket_key = ?',
-      [bucket]
-    );
-    if (rl && now - rl.window_start_ms < 15 * 60_000 && rl.attempts >= 5) {
-      return {
-        ok: false,
-        status: 429,
-        code: 'OTP_RATE_LIMITED',
-        error: 'Trop de demandes de code OTP SMS. Patientez 15 minutes.',
-      };
-    }
-    await this.db.run(
-      `INSERT INTO rate_limits (bucket_key, attempts, window_start_ms, blocked_until_ms)
-       VALUES (?, 1, ?, 0)
-       ON CONFLICT(bucket_key) DO UPDATE SET
-         attempts = CASE WHEN ? - window_start_ms < 900000 THEN attempts + 1 ELSE 1 END,
-         window_start_ms = CASE WHEN ? - window_start_ms < 900000 THEN window_start_ms ELSE ? END`,
-      [bucket, now, now, now, now]
-    );
-
-    const row = await this.db.get<OwnerSecurityRow>(
-      `SELECT * FROM owner_security_settings WHERE id = 'OWNER_PRIMARY'`
-    );
-    const phone = await decryptSecret(row?.encrypted_phone, this.sessionSecret);
-    if (!row || !phone) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'OWNER_PHONE_NOT_CONFIGURED',
-        error: 'Enregistrez d’abord votre numéro privé avant d’envoyer un code OTP.',
-      };
-    }
-
-    const otp = generateVerificationCode();
-    const otpHash = await sha256Hex(`owner-otp:${ownerUserId}:${otp}`);
-    const expiresAt = new Date(now + 10 * 60_000).toISOString();
-
-    await this.db.run(
-      `UPDATE owner_security_settings SET phone_otp_hash = ?, phone_otp_expires_at = ?, updated_at = ? WHERE id = 'OWNER_PRIMARY'`,
-      [otpHash, expiresAt, new Date(now).toISOString()]
-    );
-
-    const smsResult = await this.sendRealSms(
-      phone,
-      `NEXUS AI GATEWAY — Code OTP sécurité propriétaire : ${otp} (valide 10 min)`
-    );
-
-    const smsStatus = smsResult.delivered
-      ? 'sent'
-      : this.resolveSmsReadiness().configured
-        ? 'failed'
-        : 'provider_not_configured';
+    const detail = 'Vérification par SMS indisponible. Utilisez votre adresse email.';
 
     await this.db.run(
       `INSERT INTO owner_notifications (id, owner_user_id, event_type, severity, channel, delivery_status, title, body, created_at)
-       VALUES (?, ?, 'owner_phone_otp', 'info', 'sms', ?, 'Demande OTP vérification téléphone', ?, ?)`,
-      [genId('NX-NTF'), ownerUserId, smsStatus, smsResult.detail, new Date(now).toISOString()]
+       VALUES (?, ?, 'owner_phone_otp', 'info', 'sms', 'provider_not_configured', 'Vérification SMS désactivée', ?, ?)`,
+      [genId('NX-NTF'), ownerUserId, detail, new Date(now).toISOString()]
     );
-
-    await safeLogVerificationDelivery(this.db, {
-      userId: ownerUserId,
-      codeType: 'owner_phone_otp',
-      channel: 'sms',
-      recipient: phone,
-      recipientKind: 'phone',
-      status: smsStatus,
-      provider: this.resolveSmsReadiness().provider,
-      errorDetail: smsResult.detail,
-    });
 
     return {
       ok: true,
-      smsDelivered: smsResult.delivered,
-      detail: smsResult.detail,
-      ...(!smsResult.delivered && this.smsEnv.ALLOW_DEV_MAIL_PREVIEW === 'true'
-        ? { previewOtp: otp }
-        : {}),
+      smsDelivered: false,
+      detail,
     };
   }
 

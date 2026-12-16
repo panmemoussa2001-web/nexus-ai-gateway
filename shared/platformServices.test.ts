@@ -69,13 +69,59 @@ function createD1MemoryShim(): { d1: D1Database; rawDb: DatabaseSync } {
   return { d1, rawDb };
 }
 
+const capturedVerificationCodesByAuth = new WeakMap<NexusAuthService, Record<string, string>>();
+
+function installResendEmailCapture() {
+  const originalFetch = globalThis.fetch;
+  const latestCodeByEmail: Record<string, string> = {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as {
+        to?: string[];
+        text?: string;
+        html?: string;
+      };
+      const recipient = (payload.to?.[0] ?? '').toLowerCase();
+      const bodyText = `${payload.text ?? ''} ${payload.html ?? ''}`;
+      const match = bodyText.match(/\b(\d{6})\b/);
+      if (recipient && match) {
+        latestCodeByEmail[recipient] = match[1];
+      }
+      return new Response(JSON.stringify({ id: 're-mock-msg-platform-test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ message: `Unexpected fetch in test: ${url}` }), { status: 500 });
+  }) as typeof fetch;
+  return {
+    latestCodeByEmail,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 function createServiceHarness() {
   const adapter = new NodeSqliteAdapter(':memory:');
+  const capturedCodes: Record<string, string> = {};
   const auth = new NexusAuthService(adapter, {
     sessionSecret: TEST_SECRET,
-    allowPreviewCodes: true,
+    allowPreviewCodes: false,
     adminBootstrapSecret: 'claim-owner-secret',
+    emailHooks: {
+      sendVerificationEmail: async ({ to, code }) => {
+        capturedCodes[to.toLowerCase()] = code;
+        return { delivered: true, channel: 'resend', detail: 'Captured in test harness' };
+      },
+      sendPasswordResetEmail: async ({ to, code }) => {
+        capturedCodes[to.toLowerCase()] = code;
+        return { delivered: true, channel: 'resend', detail: 'Captured in test harness' };
+      },
+    },
   });
+  capturedVerificationCodesByAuth.set(auth, capturedCodes);
   const saas = new NexusSaasService(adapter, {});
   const orgs = new NexusOrganizationService(adapter, { allowPreviewTokens: true });
   const integrations = new NexusIntegrationAndApiService(adapter, { sessionSecret: TEST_SECRET });
@@ -100,9 +146,10 @@ async function createVerifiedUser(
   });
   assert.equal(reg.ok, true);
   if (!reg.ok) throw new Error('register failed');
-  const code = reg.verificationPreviewCode;
-  assert.ok(code);
-  const ver = await auth.verifyEmail({ email, code: code! }, { ipHint: '127.0.0.1' });
+  assert.equal('verificationPreviewCode' in reg, false);
+  const code = capturedVerificationCodesByAuth.get(auth)?.[email.toLowerCase()];
+  assert.ok(code, `Expected captured verification code for ${email}`);
+  const ver = await auth.verifyEmail({ email, code }, { ipHint: '127.0.0.1' });
   assert.equal(ver.ok, true);
   if (!ver.ok) throw new Error('verify failed');
   return ver.user;
@@ -499,12 +546,13 @@ test('6. Owner private security: phone encrypted & masked, password re-auth requ
     assert.ok(dbRow);
     assert.ok(!dbRow!.encrypted_phone.includes('771234567'));
 
-    // OTP send returns honest smsDelivered: false + logs provider_not_configured when Twilio/webhook not set
+    // OTP send returns honest smsDelivered: false + clear unavailable message without previewOtp
     const otpRes = await ownerSec.sendPhoneOtp(owner.id);
     assert.equal(otpRes.ok, true);
     if (otpRes.ok) {
       assert.equal(otpRes.smsDelivered, false);
-      assert.ok(otpRes.detail.includes('non configur'));
+      assert.equal('previewOtp' in otpRes, false);
+      assert.match(otpRes.detail, /SMS indisponible/i);
     }
 
     // Emit alert when SMS unconfigured -> stored cleanly as recorded/in_app without fake SMS success
@@ -677,13 +725,19 @@ test('8. Monetization: 10-stream service catalog, annual -15% math, and real fin
 
 test('9. Control Center: verification delivery logging (zero plaintext codes), honest 503 test-send, central notifications & live activity redaction', async () => {
   const { d1, rawDb } = createD1MemoryShim();
+  const resendCapture = installResendEmailCapture();
   try {
-    const env = {
+    const baseEnv = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
       ALLOW_DEV_MAIL_PREVIEW: 'true',
       ASSETS: { fetch: async () => new Response('ok') },
+    };
+    const env = {
+      ...baseEnv,
+      RESEND_API_KEY: 're_test_control_center',
+      MAIL_FROM: 'no-reply@nexus-ai.sn',
     };
 
     // Register & claim owner via Worker
@@ -702,13 +756,15 @@ test('9. Control Center: verification delivery logging (zero plaintext codes), h
     );
     assert.equal(ownerReg.status, 201);
     const regJson = (await ownerReg.json()) as { verificationPreviewCode?: string };
-    assert.ok(regJson.verificationPreviewCode);
+    assert.equal(regJson.verificationPreviewCode, undefined);
+    const ownerOtp = resendCapture.latestCodeByEmail['owner-cc@nexus.sn'];
+    assert.match(ownerOtp ?? '', /^\d{6}$/);
 
     const verRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'owner-cc@nexus.sn', code: regJson.verificationPreviewCode }),
+        body: JSON.stringify({ email: 'owner-cc@nexus.sn', code: ownerOtp }),
       }),
       env
     );
@@ -740,7 +796,7 @@ test('9. Control Center: verification delivery logging (zero plaintext codes), h
     assert.ok(vLogsJson.logs.length >= 1);
     assert.equal(vLogsJson.logs[0].codeType, 'registration_email');
     assert.equal(vLogsJson.logs[0].maskedRecipient, 'ow***@nexus.sn');
-    assert.equal(vLogsJson.logs[0].errorDetail.includes(regJson.verificationPreviewCode!), false);
+    assert.equal(vLogsJson.logs[0].errorDetail.includes(ownerOtp), false);
 
     // Real delivery test returns 503 honestly when RESEND_API_KEY is absent, and records log entry
     const testSendRes = await worker.fetch(
@@ -749,9 +805,22 @@ test('9. Control Center: verification delivery logging (zero plaintext codes), h
         headers: ownerHeaders,
         body: JSON.stringify({ channel: 'email', recipient: 'probe@client.sn' }),
       }),
-      env
+      baseEnv
     );
     assert.equal(testSendRes.status, 503);
+
+    // SMS diagnostic test is disabled and returns 503 SMS_VERIFICATION_DISABLED
+    const smsTestRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/verification-logs/test', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ channel: 'sms', recipient: '+221771234567' }),
+      }),
+      env
+    );
+    assert.equal(smsTestRes.status, 503);
+    const smsTestJson = (await smsTestRes.json()) as { code?: string };
+    assert.equal(smsTestJson.code, 'SMS_VERIFICATION_DISABLED');
 
     const vLogsAfter = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/verification-logs', { headers: ownerHeaders }),
@@ -793,12 +862,15 @@ test('9. Control Center: verification delivery logging (zero plaintext codes), h
       }),
       env
     );
-    const cRegJson = (await cReg.json()) as { verificationPreviewCode: string };
+    const cRegJson = (await cReg.json()) as { verificationPreviewCode?: string };
+    assert.equal(cRegJson.verificationPreviewCode, undefined);
+    const clientOtp = resendCapture.latestCodeByEmail['client-std@corp.sn'];
+    assert.match(clientOtp ?? '', /^\d{6}$/);
     const cVer = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'client-std@corp.sn', code: cRegJson.verificationPreviewCode }),
+        body: JSON.stringify({ email: 'client-std@corp.sn', code: clientOtp }),
       }),
       env
     );
@@ -821,6 +893,7 @@ test('9. Control Center: verification delivery logging (zero plaintext codes), h
       assert.equal(denied.status, 403, `Expected 403 for client on ${ownerEndpoint}`);
     }
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });
@@ -943,12 +1016,15 @@ test('10. Control Center: dynamic app settings + feature flags + history, non-re
 
 test('11. Client Account Expansion (0012): terms validation, avatar security, email change OTP, password change, login history, GDPR export, deletion request', async () => {
   const { d1, rawDb } = createD1MemoryShim();
+  const resendCapture = installResendEmailCapture();
   try {
     const env = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ALLOW_DEV_MAIL_PREVIEW: 'true',
       ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
+      RESEND_API_KEY: 're_test_account_expansion',
+      MAIL_FROM: 'no-reply@nexus-ai.sn',
       ASSETS: { fetch: async () => new Response('ok') },
     };
 
@@ -993,8 +1069,11 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
     assert.equal(okReg.status, 201);
     const okRegJson = (await okReg.json()) as {
       user: { id: string };
-      verificationPreviewCode: string;
+      verificationPreviewCode?: string;
     };
+    assert.equal(okRegJson.verificationPreviewCode, undefined);
+    const awaRegOtp = resendCapture.latestCodeByEmail['awa.diop@banque.sn'];
+    assert.match(awaRegOtp ?? '', /^\d{6}$/);
 
     // Verify email -> get session #1
     const ver = await worker.fetch(
@@ -1003,7 +1082,7 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
         headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.42' },
         body: JSON.stringify({
           email: 'awa.diop@banque.sn',
-          code: okRegJson.verificationPreviewCode,
+          code: awaRegOtp,
         }),
       }),
       env
@@ -1092,7 +1171,7 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
     );
     assert.equal(goodProfilePatch.status, 200);
 
-    // 6. Verified email change flow + zero plaintext OTP stored in verification_delivery_logs
+    // 6. Verified email change flow + zero plaintext OTP stored in verification_delivery_logs or API response
     const reqEmail = await worker.fetch(
       new Request('https://nexus.workers.dev/api/account/email-change/request', {
         method: 'POST',
@@ -1107,23 +1186,25 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
     assert.equal(reqEmail.status, 200);
     const reqEmailJson = (await reqEmail.json()) as {
       pendingEmail: string;
-      verificationPreviewCode: string;
+      verificationPreviewCode?: string;
     };
     assert.equal(reqEmailJson.pendingEmail, 'awa.new@banque.sn');
-    assert.match(reqEmailJson.verificationPreviewCode, /^\d{6}$/);
+    assert.equal(reqEmailJson.verificationPreviewCode, undefined);
+    const emailChangeOtp = resendCapture.latestCodeByEmail['awa.new@banque.sn'];
+    assert.match(emailChangeOtp ?? '', /^\d{6}$/);
 
     const logs = rawDb
       .prepare('SELECT error_detail FROM verification_delivery_logs WHERE user_id = ?')
       .all(okRegJson.user.id) as Array<{ error_detail: string }>;
     for (const row of logs) {
-      assert.equal(row.error_detail.includes(reqEmailJson.verificationPreviewCode), false);
+      assert.equal(row.error_detail.includes(emailChangeOtp), false);
     }
 
     const confirmEmail = await worker.fetch(
       new Request('https://nexus.workers.dev/api/account/email-change/confirm', {
         method: 'POST',
         headers: authHeaders2,
-        body: JSON.stringify({ code: reqEmailJson.verificationPreviewCode }),
+        body: JSON.stringify({ code: emailChangeOtp }),
       }),
       env
     );
@@ -1243,23 +1324,26 @@ test('11. Client Account Expansion (0012): terms validation, avatar security, em
     // Sanity check NexusClientAccountService direct export when subscription/payment/invoice exist
     assert.ok(NexusClientAccountService);
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });
 
-test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-agent scoped API keys & /api/dashboard/summary isolation', async () => {
+test('12. Email-only OTP without SMS env vars (register, login, recovery, legacy SMS compatibility), per-agent scoped API keys & /api/dashboard/summary isolation', async () => {
   const { d1, rawDb } = createD1MemoryShim();
-  const originalFetch = globalThis.fetch;
+  const resendCapture = installResendEmailCapture();
   try {
-    const baseEnv = {
+    const emailOnlyEnv = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ALLOW_DEV_MAIL_PREVIEW: 'true',
+      RESEND_API_KEY: 're_test_email_only_suite',
+      MAIL_FROM: 'no-reply@nexus-ai.sn',
       ASSETS: { fetch: async () => new Response('ok') },
     };
 
-    // 1. Register requesting SMS when SMS provider is NOT configured -> must return honest 503 SMS_PROVIDER_NOT_CONFIGURED
-    const smsUnconfigured = await worker.fetch(
+    // 1. Register even if verificationChannel: 'sms' is requested and ZERO SMS env vars exist -> falls back cleanly to email OTP, never leaks OTP
+    const regA = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1272,64 +1356,63 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
           password: 'MoussaStrongPassword!2026',
         }),
       }),
-      baseEnv
+      emailOnlyEnv
     );
-    assert.equal(smsUnconfigured.status, 503);
-    const smsUnconfJson = (await smsUnconfigured.json()) as { code?: string };
-    assert.equal(smsUnconfJson.code, 'SMS_PROVIDER_NOT_CONFIGURED');
-
-    // 2. Register with SMS_WEBHOOK_URL configured -> real SMS dispatch succeeds with verificationExpiresAt
-    let capturedSmsBody = '';
-    globalThis.fetch = async (_input, init) => {
-      capturedSmsBody = String(init?.body ?? '');
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    };
-
-    const smsEnv = {
-      ...baseEnv,
-      SMS_WEBHOOK_URL: 'https://sms-gateway.example.com/send',
-    };
-    const smsOk = await worker.fetch(
-      new Request('https://nexus.workers.dev/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: 'Moussa Kane',
-          email: 'moussa.kane@entreprise.sn',
-          phone: '+221771112233',
-          verificationChannel: 'sms',
-          termsAccepted: true,
-          password: 'MoussaStrongPassword!2026',
-        }),
-      }),
-      smsEnv
-    );
-    assert.equal(smsOk.status, 201);
-    const smsOkJson = (await smsOk.json()) as {
+    assert.equal(regA.status, 201);
+    const regAJson = (await regA.json()) as {
       user: { id: string; phone: string };
       verificationChannel: string;
       verificationExpiresAt: string;
-      smsDelivery: string;
       verificationPreviewCode?: string;
+      smsDelivery?: string;
     };
-    assert.equal(smsOkJson.verificationChannel, 'sms');
-    assert.equal(smsOkJson.smsDelivery, 'webhook');
-    assert.ok(smsOkJson.verificationExpiresAt);
-    assert.ok(capturedSmsBody.includes('+221771112233'));
+    assert.equal(regAJson.verificationChannel, 'email');
+    assert.equal(regAJson.verificationPreviewCode, undefined);
+    assert.equal(regAJson.smsDelivery, undefined);
+    assert.ok(regAJson.verificationExpiresAt);
+    const regOtp = resendCapture.latestCodeByEmail['moussa.kane@entreprise.sn'];
+    assert.match(regOtp ?? '', /^\d{6}$/);
 
-    // Extract OTP from captured webhook payload and verify
-    const otpMatch = capturedSmsBody.match(/\b(\d{6})\b/);
-    assert.ok(otpMatch, 'Expected 6-digit OTP in SMS webhook payload');
+    // Unverified login must be blocked (403 EMAIL_NOT_VERIFIED)
+    const blockedLogin = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          password: 'MoussaStrongPassword!2026',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(blockedLogin.status, 403);
+    const blockedJson = (await blockedLogin.json()) as { code?: string };
+    assert.equal(blockedJson.code, 'EMAIL_NOT_VERIFIED');
+
+    // Wrong OTP must fail; valid OTP verifies
+    const badVer = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          code: regOtp === '000000' ? '111111' : '000000',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(badVer.status, 400);
+
     const verRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'moussa.kane@entreprise.sn',
-          code: otpMatch![1],
+          code: regOtp,
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
     assert.equal(verRes.status, 200);
     const verJson = (await verRes.json()) as { sessionToken: string };
@@ -1337,6 +1420,118 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
       Authorization: `Bearer ${verJson.sessionToken}`,
       'Content-Type': 'application/json',
     };
+
+    // Account recovery via email OTP without preview code leakage
+    const forgotRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'moussa.kane@entreprise.sn' }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(forgotRes.status, 200);
+    const forgotJson = (await forgotRes.json()) as { resetPreviewCode?: string };
+    assert.equal(forgotJson.resetPreviewCode, undefined);
+    const resetOtp = resendCapture.latestCodeByEmail['moussa.kane@entreprise.sn'];
+    assert.match(resetOtp ?? '', /^\d{6}$/);
+
+    const resetRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          code: resetOtp,
+          newPassword: 'MoussaRecoveredPassword!2027',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(resetRes.status, 200);
+
+    const reloginOk = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          password: 'MoussaRecoveredPassword!2027',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(reloginOk.status, 200);
+
+    // 2. Legacy SMS user compatibility: verified account with verification_channel='sms' still logs in,
+    //    and unverified account resends via email cleanly even if channel='sms' is sent.
+    rawDb
+      .prepare(`UPDATE users SET verification_channel = 'sms' WHERE id = ?`)
+      .run(regAJson.user.id);
+    const legacyLogin = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'moussa.kane@entreprise.sn',
+          password: 'MoussaRecoveredPassword!2027',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(legacyLogin.status, 200);
+    const legacyLoginJson = (await legacyLogin.json()) as { sessionToken: string };
+    const freshAuthHeaders = {
+      Authorization: `Bearer ${legacyLoginJson.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+    assert.ok(authHeaders.Authorization);
+
+    const legacyUnverifiedReg = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Legacy SMS User',
+          email: 'legacy.sms@entreprise.sn',
+          termsAccepted: true,
+          password: 'LegacyStrongPassword!2026',
+        }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(legacyUnverifiedReg.status, 201);
+    const legacyUnverifiedJson = (await legacyUnverifiedReg.json()) as { user: { id: string } };
+    rawDb
+      .prepare(`UPDATE users SET verification_channel = 'sms' WHERE id = ?`)
+      .run(legacyUnverifiedJson.user.id);
+
+    const resendLegacy = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/resend-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'legacy.sms@entreprise.sn', channel: 'sms' }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(resendLegacy.status, 200);
+    const resendLegacyJson = (await resendLegacy.json()) as {
+      channel: string;
+      verificationPreviewCode?: string;
+    };
+    assert.equal(resendLegacyJson.channel, 'email');
+    assert.equal(resendLegacyJson.verificationPreviewCode, undefined);
+    const legacyOtp = resendCapture.latestCodeByEmail['legacy.sms@entreprise.sn'];
+    assert.match(legacyOtp ?? '', /^\d{6}$/);
+    const verifyLegacy = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'legacy.sms@entreprise.sn', code: legacyOtp }),
+      }),
+      emailOnlyEnv
+    );
+    assert.equal(verifyLegacy.status, 200);
 
     // 3. Seed active subscription + agent for User A, create agent-scoped API key, and call /api/v1/authorize without passing agentId
     const nowIso = new Date().toISOString();
@@ -1346,18 +1541,18 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
         `INSERT INTO subscriptions (id, user_id, plan_code, status, included_agents_quota, extra_agents_quota, monthly_price_fcfa, current_period_start, current_period_end, created_at, updated_at)
          VALUES ('SUB-AGT-KEY', ?, 'PRO', 'active', 1, 0, 10000, ?, ?, ?, ?)`
       )
-      .run(smsOkJson.user.id, nowIso, expIso, nowIso, nowIso);
+      .run(regAJson.user.id, nowIso, expIso, nowIso, nowIso);
     rawDb
       .prepare(
         `INSERT INTO agents (id, user_id, name, description, category, status, is_included_in_plan, billing_state, rules_json, created_at, updated_at)
          VALUES ('AGT-BOUND-1', ?, 'Agent Tresorerie', 'Validation tresorerie', 'Finance', 'active', 1, 'included', '{"override":"inherit","note":""}', ?, ?)`
       )
-      .run(smsOkJson.user.id, nowIso, nowIso);
+      .run(regAJson.user.id, nowIso, nowIso);
 
     const createKeyRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/api-keys', {
         method: 'POST',
-        headers: authHeaders,
+        headers: freshAuthHeaders,
         body: JSON.stringify({
           name: 'Cle Agent Tresorerie',
           agentId: 'AGT-BOUND-1',
@@ -1365,7 +1560,7 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
           rateLimitPerMin: 20,
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
     assert.equal(createKeyRes.status, 201);
     const createKeyJson = (await createKeyRes.json()) as {
@@ -1376,8 +1571,8 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
 
     // Filter keys by agentId
     const filteredKeysRes = await worker.fetch(
-      new Request('https://nexus.workers.dev/api/api-keys?agentId=AGT-BOUND-1', { headers: authHeaders }),
-      smsEnv
+      new Request('https://nexus.workers.dev/api/api-keys?agentId=AGT-BOUND-1', { headers: freshAuthHeaders }),
+      emailOnlyEnv
     );
     assert.equal(filteredKeysRes.status, 200);
     const filteredKeysJson = (await filteredKeysRes.json()) as { apiKeys: Array<{ agentId: string | null }> };
@@ -1398,7 +1593,7 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
           description: 'Export quotidien autorise via cle dediee agent',
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
     assert.equal(authzRes.status, 200);
     const authzJson = (await authzRes.json()) as {
@@ -1426,7 +1621,7 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
           description: 'Tentative usurpation autre agent',
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
     assert.equal(mismatchRes.status, 403);
     const mismatchJson = (await mismatchRes.json()) as { code?: string };
@@ -1434,8 +1629,8 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
 
     // 4. Verify /api/dashboard/summary shows live totals for User A, and 0 for isolated User B
     const sumARes = await worker.fetch(
-      new Request('https://nexus.workers.dev/api/dashboard/summary', { headers: authHeaders }),
-      smsEnv
+      new Request('https://nexus.workers.dev/api/dashboard/summary', { headers: freshAuthHeaders }),
+      emailOnlyEnv
     );
     assert.equal(sumARes.status, 200);
     const sumA = (await sumARes.json()) as {
@@ -1465,26 +1660,29 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
           password: 'UserBStrongPassword!2026',
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
-    const regBJson = (await regB.json()) as { verificationPreviewCode: string };
+    const regBJson = (await regB.json()) as { verificationPreviewCode?: string };
+    assert.equal(regBJson.verificationPreviewCode, undefined);
+    const userBOtp = resendCapture.latestCodeByEmail['user.b@autre.sn'];
+    assert.match(userBOtp ?? '', /^\d{6}$/);
     const verB = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'user.b@autre.sn',
-          code: regBJson.verificationPreviewCode,
+          code: userBOtp,
         }),
       }),
-      smsEnv
+      emailOnlyEnv
     );
     const verBJson = (await verB.json()) as { sessionToken: string };
     const sumBRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/dashboard/summary', {
         headers: { Authorization: `Bearer ${verBJson.sessionToken}` },
       }),
-      smsEnv
+      emailOnlyEnv
     );
     const sumB = (await sumBRes.json()) as {
       summary: { agentsCount: number; totalActions: number; apiKeysCount: number };
@@ -1493,19 +1691,22 @@ test('12. SMS OTP channel (503 when unconfigured vs real webhook delivery), per-
     assert.equal(sumB.summary.totalActions, 0);
     assert.equal(sumB.summary.apiKeysCount, 0);
   } finally {
-    globalThis.fetch = originalFetch;
+    resendCapture.restore();
     rawDb.close();
   }
 });
 
 test('13. Internationalization /api/account/language persistence & 4-role Enterprise RBAC via /api/admin/users/:userId/access', async () => {
   const { d1, rawDb } = createD1MemoryShim();
+  const resendCapture = installResendEmailCapture();
   try {
     const env = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ALLOW_DEV_MAIL_PREVIEW: 'true',
       ADMIN_BOOTSTRAP_SECRET: 'claim-owner-secret',
+      RESEND_API_KEY: 're_test_i18n_rbac',
+      MAIL_FROM: 'no-reply@nexus-ai.sn',
       ASSETS: { fetch: async () => new Response('ok') },
     };
 
@@ -1525,15 +1726,18 @@ test('13. Internationalization /api/account/language persistence & 4-role Enterp
     );
     const adminRegJson = (await adminReg.json()) as {
       user: { id: string };
-      verificationPreviewCode: string;
+      verificationPreviewCode?: string;
     };
+    assert.equal(adminRegJson.verificationPreviewCode, undefined);
+    const adminOtp = resendCapture.latestCodeByEmail['owner.intl@nexus.sn'];
+    assert.match(adminOtp ?? '', /^\d{6}$/);
     const adminVer = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'owner.intl@nexus.sn',
-          code: adminRegJson.verificationPreviewCode,
+          code: adminOtp,
         }),
       }),
       env
@@ -1569,15 +1773,18 @@ test('13. Internationalization /api/account/language persistence & 4-role Enterp
     );
     const memberRegJson = (await memberReg.json()) as {
       user: { id: string };
-      verificationPreviewCode: string;
+      verificationPreviewCode?: string;
     };
+    assert.equal(memberRegJson.verificationPreviewCode, undefined);
+    const memberOtp = resendCapture.latestCodeByEmail['member.intl@nexus.sn'];
+    assert.match(memberOtp ?? '', /^\d{6}$/);
     const memberVer = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'member.intl@nexus.sn',
-          code: memberRegJson.verificationPreviewCode,
+          code: memberOtp,
         }),
       }),
       env
@@ -1739,17 +1946,21 @@ test('13. Internationalization /api/account/language persistence & 4-role Enterp
     const selfDemoteJson = (await selfDemote.json()) as { code?: string };
     assert.equal(selfDemoteJson.code, 'CANNOT_DEMOTE_SELF');
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });
 
 test('14. POST /api/governance/actions returns deterministic evaluation alongside action and auditEvent', async () => {
   const { d1, rawDb } = createD1MemoryShim();
+  const resendCapture = installResendEmailCapture();
   try {
     const env = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ALLOW_DEV_MAIL_PREVIEW: 'true',
+      RESEND_API_KEY: 're_test_gov_actions',
+      MAIL_FROM: 'no-reply@nexus-ai.sn',
       ASSETS: { fetch: async () => new Response('ok') },
     };
 
@@ -1768,15 +1979,18 @@ test('14. POST /api/governance/actions returns deterministic evaluation alongsid
     );
     const regJson = (await regRes.json()) as {
       user: { id: string };
-      verificationPreviewCode: string;
+      verificationPreviewCode?: string;
     };
+    assert.equal(regJson.verificationPreviewCode, undefined);
+    const simOtp = resendCapture.latestCodeByEmail['sim-live@enterprise.sn'];
+    assert.match(simOtp ?? '', /^\d{6}$/);
     const verRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'sim-live@enterprise.sn',
-          code: regJson.verificationPreviewCode,
+          code: simOtp,
         }),
       }),
       env
@@ -1875,6 +2089,7 @@ test('14. POST /api/governance/actions returns deterministic evaluation alongsid
     assert.equal(apprJson.action?.executionStatus, 'awaiting_approval');
     assert.equal(apprJson.approvalRequest?.status, 'pending');
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });

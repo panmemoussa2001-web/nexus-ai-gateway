@@ -70,11 +70,12 @@ Voir `.env.example` pour le détail complet :
 | `APP_URL` / `ALLOWED_ORIGINS` | Origine HTTPS du frontend (ex. URL Vercel) pour CORS et redirections paiement |
 | `SESSION_SECRET` | Secret HMAC (>= 32 caractères) requis en production pour signer les jetons de session |
 | `ADMIN_BOOTSTRAP_SECRET` | Clé optionnelle sécurisant l'activation du premier rôle Administrateur |
-| `RESEND_API_KEY` ou `BREVO_API_KEY` + `MAIL_FROM` | Envoi transactionnel d'e-mails OTP et alertes de sécurité |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` ou `SMS_WEBHOOK_URL` | Envoi transactionnel de codes OTP et alertes par SMS (retourne HTTP 503 si non configuré) |
+| `RESEND_API_KEY` ou `BREVO_API_KEY` + `MAIL_FROM` | Envoi transactionnel exclusif des codes OTP par e-mail et alertes de sécurité |
 | `WAVE_API_KEY`, `WAVE_WEBHOOK_SECRET` | Paiements Wave Business (FCFA) |
 | `ORANGE_MONEY_CLIENT_ID`, `ORANGE_MONEY_CLIENT_SECRET`, `ORANGE_MONEY_MERCHANT_KEY` | Paiements Orange Money Sénégal API v1 |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` | Paiements PayPal Business |
+
+*(La vérification par SMS est désactivée : aucune variable `TWILIO_*` n’est requise.)*
 
 ---
 
@@ -94,12 +95,11 @@ npx wrangler d1 migrations apply nexus-auth-db --remote
 npx wrangler secret put SESSION_SECRET
 npx wrangler secret put APP_URL
 npx wrangler secret put ALLOWED_ORIGINS
-# Optionnel selon vos prestataires actifs :
-npx wrangler secret put BREVO_API_KEY
+# Fournisseur e-mail transactionnel (OTP par e-mail uniquement) :
 npx wrangler secret put RESEND_API_KEY
-npx wrangler secret put TWILIO_ACCOUNT_SID
-npx wrangler secret put TWILIO_AUTH_TOKEN
-npx wrangler secret put TWILIO_FROM_NUMBER
+npx wrangler secret put MAIL_FROM
+# Alternative e-mail :
+npx wrangler secret put BREVO_API_KEY
 
 npm run build
 npx wrangler deploy

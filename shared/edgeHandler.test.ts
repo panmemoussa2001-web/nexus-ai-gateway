@@ -60,6 +60,38 @@ function createSqliteD1Mock(applyMigrations: boolean): { d1: D1Database; rawDb: 
 
 const TEST_SECRET = 'test-edge-session-secret-32-chars-minimum-value';
 
+function installResendEmailCapture() {
+  const originalFetch = globalThis.fetch;
+  const latestCodeByEmail: Record<string, string> = {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as {
+        to?: string[];
+        text?: string;
+        html?: string;
+      };
+      const recipient = (payload.to?.[0] ?? '').toLowerCase();
+      const bodyText = `${payload.text ?? ''} ${payload.html ?? ''}`;
+      const match = bodyText.match(/\b(\d{6})\b/);
+      if (recipient && match) {
+        latestCodeByEmail[recipient] = match[1];
+      }
+      return new Response(JSON.stringify({ id: 're-mock-msg-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected fetch in test' }), { status: 500 });
+  }) as typeof fetch;
+  return {
+    latestCodeByEmail,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 test('Worker returns JSON 503 D1_NOT_BOUND when DB binding is missing', async () => {
   const req = new Request('https://nexus-ai-gateway.example.workers.dev/api/health');
   const res = await worker.fetch(req, {
@@ -243,10 +275,13 @@ test('Worker Auth works end-to-end when ONLY 0001 tables (users, sessions, works
   const { d1, rawDb } = createSqliteD1Mock(false);
   const migrationsDir = path.resolve(process.cwd(), 'migrations');
   rawDb.exec(fs.readFileSync(path.join(migrationsDir, '0001_init.sql'), 'utf8'));
+  const resendCapture = installResendEmailCapture();
 
   const env: EdgeEnv & { ASSETS: { fetch(req: Request): Promise<Response> } } = {
     DB: d1,
     SESSION_SECRET: TEST_SECRET,
+    RESEND_API_KEY: 're_test_mock_key',
+    MAIL_FROM: 'NEXUS <security@nexus-test.sn>',
     ALLOW_DEV_MAIL_PREVIEW: 'true',
     APP_URL: 'https://nexus-ai-gateway.example.workers.dev',
     ASSETS: { fetch: async () => new Response('ok') },
@@ -283,8 +318,14 @@ test('Worker Auth works end-to-end when ONLY 0001 tables (users, sessions, works
         env
       );
       assert.equal(regRes.status, 201);
-      const regBody = (await regRes.json()) as { verificationPreviewCode?: string };
-      assert.ok(regBody.verificationPreviewCode);
+      const regBody = (await regRes.json()) as {
+        verificationPreviewCode?: string;
+        delivered?: boolean;
+      };
+      assert.equal(regBody.verificationPreviewCode, undefined);
+      assert.equal(regBody.delivered, true);
+      const otp = resendCapture.latestCodeByEmail[email.toLowerCase()];
+      assert.match(otp ?? '', /^\d{6}$/);
 
       const verRes = await worker.fetch(
         new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/verify-email', {
@@ -293,7 +334,7 @@ test('Worker Auth works end-to-end when ONLY 0001 tables (users, sessions, works
             'Content-Type': 'application/json',
             Origin: 'https://nexus-ai-gateway.example.workers.dev',
           },
-          body: JSON.stringify({ email, code: regBody.verificationPreviewCode }),
+          body: JSON.stringify({ email, code: otp }),
         }),
         env
       );
@@ -475,16 +516,20 @@ test('Worker Auth works end-to-end when ONLY 0001 tables (users, sessions, works
     const blockedBody = (await blockedRes.json()) as { code?: string };
     assert.equal(blockedBody.code, 'RATE_LIMITED');
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });
 
 test('Worker Edge Auth, D1 persistence, cookie security, and static asset routing succeed end-to-end', async () => {
   const { d1, rawDb } = createSqliteD1Mock(true);
+  const resendCapture = installResendEmailCapture();
   let assetsCalls = 0;
   const env: EdgeEnv & { ASSETS: { fetch(req: Request): Promise<Response> } } = {
     DB: d1,
     SESSION_SECRET: TEST_SECRET,
+    RESEND_API_KEY: 're_test_mock_key',
+    MAIL_FROM: 'NEXUS <security@nexus-test.sn>',
     ALLOW_DEV_MAIL_PREVIEW: 'true',
     APP_URL: 'https://nexus-ai-gateway.example.workers.dev',
     ASSETS: {
@@ -558,7 +603,9 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
       verificationPreviewCode?: string;
     };
     assert.equal(regBody.requiresEmailVerification, true);
-    assert.ok(regBody.verificationPreviewCode);
+    assert.equal(regBody.verificationPreviewCode, undefined);
+    const regOtp = resendCapture.latestCodeByEmail['adama@example.sn'];
+    assert.match(regOtp ?? '', /^\d{6}$/);
 
     const verifyRes = await worker.fetch(
       new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/verify-email', {
@@ -569,7 +616,7 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
         },
         body: JSON.stringify({
           email: 'adama@example.sn',
-          code: regBody.verificationPreviewCode,
+          code: regOtp,
         }),
       }),
       env
@@ -670,7 +717,9 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
     );
     assert.equal(forgotRes.status, 200);
     const forgotJson = (await forgotRes.json()) as { resetPreviewCode?: string };
-    assert.ok(forgotJson.resetPreviewCode);
+    assert.equal(forgotJson.resetPreviewCode, undefined);
+    const resetOtp = resendCapture.latestCodeByEmail['adama@example.sn'];
+    assert.match(resetOtp ?? '', /^\d{6}$/);
 
     const resetRes = await worker.fetch(
       new Request('https://nexus-ai-gateway.example.workers.dev/api/auth/reset-password', {
@@ -681,7 +730,7 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
         },
         body: JSON.stringify({
           email: 'adama@example.sn',
-          code: forgotJson.resetPreviewCode,
+          code: resetOtp,
           newPassword: 'NewStrongPassword456!',
           confirmPassword: 'NewStrongPassword456!',
         }),
@@ -706,6 +755,7 @@ test('Worker Edge Auth, D1 persistence, cookie security, and static asset routin
     );
     assert.equal(reloginRes.status, 200);
   } finally {
+    resendCapture.restore();
     rawDb.close();
   }
 });

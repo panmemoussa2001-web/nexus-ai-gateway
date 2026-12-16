@@ -210,23 +210,46 @@ test('SMS provider readiness, partial Twilio error, HTTPS webhook Bearer token, 
 
 test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured status, and 503 test-send without faking codes', async () => {
   const { d1, rawDb } = createD1MemoryShim();
+  const originalFetch = globalThis.fetch;
+  const capturedOtps: Record<string, string> = {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { to?: string[]; text?: string };
+      const recipient = (payload.to?.[0] ?? '').toLowerCase();
+      const match = (payload.text ?? '').match(/\b(\d{6})\b/);
+      if (recipient && match) capturedOtps[recipient] = match[1];
+      return new Response(JSON.stringify({ id: 're-diag-1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected fetch' }), { status: 500 });
+  }) as typeof fetch;
+
   try {
-    const env = {
+    const emailReadyEnv = {
       DB: d1,
       SESSION_SECRET: TEST_SECRET,
       ADMIN_BOOTSTRAP_SECRET: 'claim-admin-secret-ok',
-      ALLOW_DEV_MAIL_PREVIEW: 'true',
+      RESEND_API_KEY: 're_test_diag_key',
+      MAIL_FROM: 'NEXUS <security@nexus.sn>',
+      ALLOW_DEV_MAIL_PREVIEW: 'false',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+    const noEmailEnv = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      ADMIN_BOOTSTRAP_SECRET: 'claim-admin-secret-ok',
+      ALLOW_DEV_MAIL_PREVIEW: 'false',
       ASSETS: { fetch: async () => new Response('ok') },
     };
 
     // 1. Unauthenticated -> 401
     const unauth = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/auth-diagnostics'),
-      env
+      noEmailEnv
     );
     assert.equal(unauth.status, 401);
 
-    // 2. Register owner + verify + claim admin
+    // 2. Register owner + verify via Resend email OTP + claim admin
     const reg1 = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/register', {
         method: 'POST',
@@ -238,16 +261,17 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
           password: 'AdminStrongPassword!2026',
         }),
       }),
-      env
+      emailReadyEnv
     );
-    const reg1Json = (await reg1.json()) as { verificationPreviewCode: string };
+    const reg1Json = (await reg1.json()) as { verificationPreviewCode?: string };
+    assert.equal(reg1Json.verificationPreviewCode, undefined);
     const ver1 = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin-diag@nexus.sn', code: reg1Json.verificationPreviewCode }),
+        body: JSON.stringify({ email: 'admin-diag@nexus.sn', code: capturedOtps['admin-diag@nexus.sn'] }),
       }),
-      env
+      emailReadyEnv
     );
     const ver1Json = (await ver1.json()) as { sessionToken: string };
     const ownerHeaders = {
@@ -261,7 +285,7 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
         headers: ownerHeaders,
         body: JSON.stringify({ adminSecret: 'claim-admin-secret-ok' }),
       }),
-      env
+      emailReadyEnv
     );
 
     // 3. Register standard client -> 403 on diagnostics & test endpoints
@@ -276,16 +300,17 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
           password: 'ClientStrongPassword!2026',
         }),
       }),
-      env
+      emailReadyEnv
     );
-    const reg2Json = (await reg2.json()) as { verificationPreviewCode: string };
+    const reg2Json = (await reg2.json()) as { verificationPreviewCode?: string };
+    assert.equal(reg2Json.verificationPreviewCode, undefined);
     const ver2 = await worker.fetch(
       new Request('https://nexus.workers.dev/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'client-diag@corp.sn', code: reg2Json.verificationPreviewCode }),
+        body: JSON.stringify({ email: 'client-diag@corp.sn', code: capturedOtps['client-diag@corp.sn'] }),
       }),
-      env
+      emailReadyEnv
     );
     const ver2Json = (await ver2.json()) as { sessionToken: string };
     const clientHeaders = {
@@ -295,7 +320,7 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
 
     const clientForbidden = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/auth-diagnostics', { headers: clientHeaders }),
-      env
+      noEmailEnv
     );
     assert.equal(clientForbidden.status, 403);
 
@@ -305,59 +330,84 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
         headers: clientHeaders,
         body: JSON.stringify({ channel: 'email', recipient: 'x@corp.sn' }),
       }),
-      env
+      noEmailEnv
     );
     assert.equal(clientTestForbidden.status, 403);
 
-    // 4. Owner diagnostics returns exact status: D1 & Auth operational, Email & SMS unconfigured
+    // 4a. With Resend configured & ZERO SMS vars -> overallStatus is 'operational'
+    const diagOperationalRes = await worker.fetch(
+      new Request('https://nexus.workers.dev/api/owner/auth-diagnostics', { headers: ownerHeaders }),
+      emailReadyEnv
+    );
+    assert.equal(diagOperationalRes.status, 200);
+    const diagOperationalJson = (await diagOperationalRes.json()) as {
+      diagnostics: {
+        overallStatus: string;
+        cloudflareSecretsCommands: string[];
+      };
+    };
+    assert.equal(diagOperationalJson.diagnostics.overallStatus, 'operational');
+    assert.equal(
+      diagOperationalJson.diagnostics.cloudflareSecretsCommands.some((c) => c.includes('TWILIO_')),
+      false
+    );
+
+    // 4b. When Resend is missing -> D1 & Auth operational, Email unconfigured, SMS disabled
     const diagRes = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/auth-diagnostics', { headers: ownerHeaders }),
-      env
+      noEmailEnv
     );
     assert.equal(diagRes.status, 200);
     const diagJson = (await diagRes.json()) as {
       diagnostics: {
         runtime: string;
         databaseKind: string;
-        services: Array<{ id: string; status: string }>;
+        overallStatus: string;
+        services: Array<{ id: string; status: string; summary: string }>;
         metrics: { usersTotal: number; verifiedUsersTotal: number; activeSessions: number };
         cloudflareSecretsCommands: string[];
       };
     };
     assert.equal(diagJson.diagnostics.runtime, 'cloudflare_workers');
     assert.equal(diagJson.diagnostics.databaseKind, 'cloudflare-d1');
+    assert.equal(diagJson.diagnostics.overallStatus, 'unconfigured');
     assert.equal(diagJson.diagnostics.metrics.usersTotal, 2);
     assert.equal(diagJson.diagnostics.metrics.verifiedUsersTotal, 2);
     assert.ok(diagJson.diagnostics.metrics.activeSessions >= 2);
     assert.ok(diagJson.diagnostics.cloudflareSecretsCommands.some((c) => c.includes('RESEND_API_KEY')));
 
-    const byId = Object.fromEntries(diagJson.diagnostics.services.map((s) => [s.id, s.status]));
-    assert.equal(byId.cloudflare_d1, 'operational');
-    assert.equal(byId.auth_sessions, 'operational');
-    assert.equal(byId.email_resend, 'unconfigured');
-    assert.equal(byId.sms_provider, 'unconfigured');
+    const byId = Object.fromEntries(diagJson.diagnostics.services.map((s) => [s.id, s]));
+    assert.equal(byId.cloudflare_d1.status, 'operational');
+    assert.equal(byId.auth_sessions.status, 'operational');
+    assert.equal(byId.email_resend.status, 'unconfigured');
+    assert.equal(byId.sms_provider.status, 'unconfigured');
+    assert.match(byId.sms_provider.summary, /SMS indisponible/i);
 
-    // 5. Real test-send returns 503 honestly when Resend/Twilio unconfigured
+    // 5. Real test-send returns 503 honestly when Resend unconfigured, and SMS channel returns SMS_VERIFICATION_DISABLED
     const emailTest503 = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/auth-diagnostics/test', {
         method: 'POST',
         headers: ownerHeaders,
         body: JSON.stringify({ channel: 'email', recipient: 'probe@corp.sn' }),
       }),
-      env
+      noEmailEnv
     );
     assert.equal(emailTest503.status, 503);
 
-    const smsTest503 = await worker.fetch(
+    const smsTestDisabled = await worker.fetch(
       new Request('https://nexus.workers.dev/api/owner/auth-diagnostics/test', {
         method: 'POST',
         headers: ownerHeaders,
         body: JSON.stringify({ channel: 'sms', recipient: '+221771234567' }),
       }),
-      env
+      emailReadyEnv
     );
-    assert.equal(smsTest503.status, 503);
+    assert.equal(smsTestDisabled.status, 503);
+    const smsTestJson = (await smsTestDisabled.json()) as { code?: string; error?: string };
+    assert.equal(smsTestJson.code, 'SMS_VERIFICATION_DISABLED');
+    assert.match(smsTestJson.error ?? '', /SMS indisponible/i);
   } finally {
+    globalThis.fetch = originalFetch;
     rawDb.close();
   }
 });
@@ -365,10 +415,17 @@ test('Worker /api/owner/auth-diagnostics RBAC (401/403), honest unconfigured sta
 test('NexusControlCenterService diagnostics reports Resend live operational vs error state accurately', async () => {
   const adapter = new NodeSqliteAdapter(':memory:');
   try {
+    let ownerOtp = '';
     const auth = new NexusAuthService(adapter, {
       sessionSecret: TEST_SECRET,
-      allowPreviewCodes: true,
+      allowPreviewCodes: false,
       adminBootstrapSecret: 'claim-sec',
+      emailHooks: {
+        sendVerificationEmail: async ({ code }) => {
+          ownerOtp = code;
+          return { delivered: true, channel: 'resend', detail: 'Mock Resend' };
+        },
+      },
     });
     const reg = await auth.registerUser({
       fullName: 'Owner Live Probe',
@@ -378,7 +435,7 @@ test('NexusControlCenterService diagnostics reports Resend live operational vs e
     });
     assert.equal(reg.ok, true);
     if (!reg.ok) return;
-    await auth.verifyEmail({ email: 'owner-probe@nexus.sn', code: reg.verificationPreviewCode! });
+    await auth.verifyEmail({ email: 'owner-probe@nexus.sn', code: ownerOtp });
     await auth.claimAdminRole(reg.user.id, 'claim-sec');
 
     const ccHealthy = new NexusControlCenterService(adapter, {
