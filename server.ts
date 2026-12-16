@@ -1196,6 +1196,7 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
   const disableHmr = process.env.DISABLE_HMR === 'true';
+  let viteServer: { close: () => Promise<void> } | null = null;
 
   if (!IS_PROD) {
     if (disableHmr) {
@@ -1244,22 +1245,18 @@ export class ErrorOverlay extends HTMLElement {}
       });
     }
 
-    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
-      createViteServer({
-        server: {
-          middlewareMode: disableHmr ? true : { server: httpServer },
-          hmr: !disableHmr,
-          ws: disableHmr ? false : undefined,
-        },
-        appType: 'spa',
-      })
-    );
-
-    app.use((req, res, next) => {
-      vitePromise
-        .then((vite) => vite.middlewares(req, res, next))
-        .catch(next);
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : { server: httpServer },
+        ws: disableHmr ? false : undefined,
+        allowedHosts: true,
+      },
+      appType: 'spa',
     });
+    viteServer = vite;
+    app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -1268,9 +1265,46 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  httpServer.listen(PORT, HOST, () => {
-    console.log(`NEXUS AI GATEWAY server listening on http://${HOST}:${PORT}`);
+  httpServer.on('error', (err) => {
+    console.error('NEXUS AI GATEWAY server error:', err);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, shutting down NEXUS AI GATEWAY server...`);
+    const forceTimer = setTimeout(() => process.exit(0), 2000);
+    forceTimer.unref();
+    Promise.resolve()
+      .then(() => viteServer?.close())
+      .catch(() => {})
+      .finally(() => {
+        httpServer.close(() => {
+          try {
+            adapter.close();
+          } catch {
+            // ignore
+          }
+          process.exit(0);
+        });
+      });
+  };
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(PORT, HOST, () => {
+      httpServer.off('error', reject);
+      console.log(`NEXUS AI GATEWAY server listening on http://${HOST}:${PORT}`);
+      resolve();
+    });
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start NEXUS AI GATEWAY server:', err);
+  process.exit(1);
+});
