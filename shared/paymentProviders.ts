@@ -7,6 +7,7 @@ import type {
   PaymentProviderStatus,
 } from '../src/types/nexus';
 import type { FetchLike, WaveEnvConfig } from './waveService';
+import { convertFromFcfa } from './billing';
 
 export interface PaymentEnvConfig extends WaveEnvConfig {
   MERCHANT_PAYOUT_PHONE?: string;
@@ -70,9 +71,9 @@ export const PAYMENT_METHOD_CATALOG: Record<
     supportedProviders: ['paypal'],
     defaultPriority: ['paypal'],
     requirementNoteFr:
-      'Nécessite un compte PayPal Business éligible à la réception de paiements selon les règles régionales PayPal Sénégal (PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID).',
+      'Mode Test PayPal Sandbox (EUR / USD). Requiert PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET côté serveur (PAYPAL_WEBHOOK_ID optionnel pour webhooks asynchrones).',
     requirementNoteEn:
-      'Requires a verified PayPal Business account eligible to receive payments under PayPal Senegal regional rules (PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID).',
+      'PayPal Sandbox Test Mode (EUR / USD). Requires PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET on server (PAYPAL_WEBHOOK_ID optional for async webhooks).',
   },
 };
 
@@ -189,8 +190,8 @@ export function getMultiProviderReadiness(
   const paypalMissing: string[] = [];
   if (!env.PAYPAL_CLIENT_ID?.trim()) paypalMissing.push('PAYPAL_CLIENT_ID');
   if (!env.PAYPAL_CLIENT_SECRET?.trim()) paypalMissing.push('PAYPAL_CLIENT_SECRET');
-  if (!env.PAYPAL_WEBHOOK_ID?.trim()) paypalMissing.push('PAYPAL_WEBHOOK_ID');
   const paypalConfigured = paypalMissing.length === 0;
+  const paypalWebhookConfigured = Boolean(env.PAYPAL_WEBHOOK_ID?.trim());
 
   const providers: Record<PaymentProviderCode, PaymentProviderStatus> = {
     wave: {
@@ -199,6 +200,7 @@ export function getMultiProviderReadiness(
       configured: waveConfigured,
       missingKeys: waveMissing,
       webhookUrl: mkWebhook('wave'),
+      webhookConfigured: Boolean(env.WAVE_WEBHOOK_SECRET?.trim()),
       supportedMethods: ['wave'],
       enabledMethods: waveConfigured ? ['wave'] : [],
       contractNoteFr: 'Compte marchand Wave Business Sénégal + clé API et secret webhook requis.',
@@ -210,6 +212,7 @@ export function getMultiProviderReadiness(
       configured: omConfigured,
       missingKeys: omMissing,
       webhookUrl: mkWebhook('orange_money'),
+      webhookConfigured: omConfigured,
       supportedMethods: ['orange_money'],
       enabledMethods: omConfigured ? ['orange_money'] : [],
       contractNoteFr:
@@ -219,16 +222,18 @@ export function getMultiProviderReadiness(
     },
     paypal: {
       provider: 'paypal',
-      name: 'PayPal Business REST v2',
+      name: 'PayPal Sandbox REST v2',
       configured: paypalConfigured,
       missingKeys: paypalMissing,
       webhookUrl: mkWebhook('paypal'),
+      webhookConfigured: paypalWebhookConfigured,
+      environment: 'sandbox',
       supportedMethods: ['paypal'],
       enabledMethods: paypalConfigured ? ['paypal'] : [],
       contractNoteFr:
-        'Compte PayPal Business éligible à la réception (règles régionales Sénégal) + Webhook ID requis.',
+        'Mode Test PayPal Sandbox actif (EUR / USD). PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET requis ; PAYPAL_WEBHOOK_ID requis uniquement pour les webhooks automatiques.',
       contractNoteEn:
-        'PayPal Business account eligible for receiving funds (Senegal regional rules) + Webhook ID required.',
+        'PayPal Sandbox Test Mode (EUR / USD). PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET required; PAYPAL_WEBHOOK_ID only required for async webhooks.',
     },
   };
 
@@ -550,15 +555,89 @@ export async function checkOrangeMoneyTransactionStatus(
   };
 }
 
-// ==================== 2. PAYPAL BUSINESS REST ORDERS API V2 ====================
+// ==================== 2. PAYPAL SANDBOX REST ORDERS API V2 ====================
 
-function resolvePayPalApiBase(envMode?: string): string {
-  return envMode?.trim().toLowerCase() === 'live'
-    ? 'https://api-m.paypal.com'
-    : 'https://api-m.sandbox.paypal.com';
+export const PAYPAL_SANDBOX_API_BASE = 'https://api-m.sandbox.paypal.com';
+
+export function resolvePayPalApiBase(_envMode?: string): string {
+  // Strictly locked to PayPal REST Sandbox for testing (never switches to Live automatically)
+  return PAYPAL_SANDBOX_API_BASE;
 }
 
-export function formatPayPalAmountValue(amountFcfa: number, currencyCode = 'XOF'): {
+export const PAYPAL_SUPPORTED_CURRENCIES = [
+  'EUR',
+  'USD',
+  'GBP',
+  'CAD',
+  'CHF',
+  'AUD',
+  'JPY',
+  'BRL',
+  'MXN',
+  'SGD',
+  'HKD',
+  'PLN',
+  'SEK',
+  'NOK',
+  'DKK',
+  'NZD',
+  'CZK',
+  'HUF',
+  'ILS',
+  'MYR',
+  'PHP',
+  'TWD',
+  'THB',
+] as const;
+
+export const PAYPAL_PRIMARY_CURRENCIES = ['EUR', 'USD'] as const;
+
+const XOF_PER_CURRENCY_EXTENDED: Record<string, number> = {
+  EUR: 655.957,
+  USD: 600,
+  GBP: 765,
+  CAD: 440,
+  CHF: 685,
+  AUD: 395,
+  JPY: 4,
+  BRL: 115,
+  MXN: 34,
+  SGD: 445,
+  HKD: 77,
+  PLN: 153,
+  SEK: 58,
+  NOK: 57,
+  DKK: 88,
+  NZD: 365,
+  CZK: 26,
+  HUF: 1.65,
+  ILS: 162,
+  MYR: 132,
+  PHP: 10.5,
+  TWD: 18.8,
+  THB: 17.2,
+};
+
+export function isPayPalSupportedCurrency(code?: string | null): boolean {
+  if (!code || typeof code !== 'string') return false;
+  const upper = code.trim().toUpperCase();
+  return (PAYPAL_SUPPORTED_CURRENCIES as readonly string[]).includes(upper);
+}
+
+export function resolvePayPalCheckoutCurrency(
+  preferredCurrency?: string | null,
+  envCurrency?: string | null,
+  clientCurrency?: string | null
+): string {
+  for (const candidate of [preferredCurrency, envCurrency, clientCurrency]) {
+    if (isPayPalSupportedCurrency(candidate)) {
+      return candidate!.trim().toUpperCase();
+    }
+  }
+  return 'EUR';
+}
+
+export function formatPayPalAmountValue(amountValue: number, currencyCode = 'XOF'): {
   currencyCode: string;
   value: string;
 } {
@@ -566,7 +645,29 @@ export function formatPayPalAmountValue(amountFcfa: number, currencyCode = 'XOF'
   const zeroDecimal = ['XOF', 'JPY', 'KRW', 'HUF', 'TWD'].includes(code);
   return {
     currencyCode: code,
-    value: zeroDecimal ? String(Math.round(amountFcfa)) : Number(amountFcfa).toFixed(2),
+    value: zeroDecimal ? String(Math.round(amountValue)) : Number(amountValue).toFixed(2),
+  };
+}
+
+export function convertFcfaForPayPal(
+  amountFcfa: number,
+  preferredCurrency?: string | null,
+  envCurrency?: string | null
+): { currencyCode: string; amountValue: number; value: string } {
+  const safeFcfa = Number.isFinite(amountFcfa) ? Math.max(0, amountFcfa) : 0;
+  const currencyCode = resolvePayPalCheckoutCurrency(preferredCurrency, envCurrency);
+  let converted = 0;
+  if (currencyCode === 'EUR' || currencyCode === 'USD') {
+    converted = convertFromFcfa(safeFcfa, currencyCode);
+  } else {
+    const rate = XOF_PER_CURRENCY_EXTENDED[currencyCode] ?? 655.957;
+    converted = Math.round((safeFcfa / rate) * 100) / 100;
+  }
+  const formatted = formatPayPalAmountValue(converted, currencyCode);
+  return {
+    currencyCode: formatted.currencyCode,
+    amountValue: Number(formatted.value),
+    value: formatted.value,
   };
 }
 
@@ -574,6 +675,14 @@ export async function getPayPalAccessToken(
   creds: { clientId: string; clientSecret: string; envMode?: string },
   fetchFn: FetchLike = fetch
 ): Promise<{ ok: true; accessToken: string; baseUrl: string } | { ok: false; status: number; code: string; error: string }> {
+  if (!creds.clientId?.trim() || !creds.clientSecret?.trim()) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'PAYPAL_NOT_CONFIGURED',
+      error: 'Identifiants PayPal Sandbox manquants côté serveur (PAYPAL_CLIENT_ID ou PAYPAL_CLIENT_SECRET).',
+    };
+  }
   const baseUrl = resolvePayPalApiBase(creds.envMode);
   const basicAuth = encodeBase64Utf8(`${creds.clientId.trim()}:${creds.clientSecret.trim()}`);
   let response: Response;
@@ -633,13 +742,13 @@ export async function createPayPalOrder(
   },
   fetchFn: FetchLike = fetch
 ): Promise<
-  | { ok: true; orderId: string; approveUrl: string; currencyCode: string }
+  | { ok: true; orderId: string; approveUrl: string; currencyCode: string; amountValue: number; formattedValue: string }
   | { ok: false; status: number; code: string; error: string }
 > {
   const auth = await getPayPalAccessToken(creds, fetchFn);
   if (!auth.ok) return auth;
 
-  const formatted = formatPayPalAmountValue(payload.amountFcfa, creds.currency || 'XOF');
+  const formatted = convertFcfaForPayPal(payload.amountFcfa, creds.currency, 'EUR');
   let response: Response;
   try {
     response = await fetchFn(`${auth.baseUrl}/v2/checkout/orders`, {
@@ -719,15 +828,19 @@ export async function createPayPalOrder(
     orderId,
     approveUrl: approveLink,
     currencyCode: formatted.currencyCode,
+    amountValue: formatted.amountValue,
+    formattedValue: formatted.value,
   };
 }
 
 function extractPayPalPurchaseData(body: Record<string, unknown>): {
   status: string;
+  captureStatus: string | null;
   amountValue: number;
   currency: string;
   captureId: string | null;
   referenceId: string | null;
+  createTime: string | null;
 } {
   const status = String(body.status ?? '').toUpperCase();
   const units = Array.isArray(body.purchase_units)
@@ -743,8 +856,16 @@ function extractPayPalPurchaseData(body: Record<string, unknown>): {
   const captureAmount = (firstCapture.amount ?? {}) as Record<string, unknown>;
 
   const rawValue = captureAmount.value ?? unitAmount.value ?? 0;
-  const rawCurrency = captureAmount.currency_code ?? unitAmount.currency_code ?? 'XOF';
+  const rawCurrency = captureAmount.currency_code ?? unitAmount.currency_code ?? 'EUR';
   const captureId = typeof firstCapture.id === 'string' ? firstCapture.id : null;
+  const captureStatus =
+    typeof firstCapture.status === 'string' ? firstCapture.status.toUpperCase() : null;
+  const createTime =
+    typeof firstCapture.create_time === 'string'
+      ? firstCapture.create_time
+      : typeof body.update_time === 'string'
+        ? body.update_time
+        : null;
   const referenceId =
     typeof firstUnit.custom_id === 'string'
       ? firstUnit.custom_id
@@ -752,12 +873,15 @@ function extractPayPalPurchaseData(body: Record<string, unknown>): {
         ? firstUnit.reference_id
         : null;
 
+  const numericAmount = Number(rawValue);
   return {
     status,
-    amountValue: Math.round(Number(rawValue)),
+    captureStatus,
+    amountValue: Number.isFinite(numericAmount) ? Math.round(numericAmount * 100) / 100 : 0,
     currency: String(rawCurrency).toUpperCase(),
     captureId,
     referenceId,
+    createTime,
   };
 }
 
@@ -769,10 +893,12 @@ export async function getPayPalOrder(
   | {
       ok: true;
       status: string;
+      captureStatus: string | null;
       amountValue: number;
       currency: string;
       captureId: string | null;
       referenceId: string | null;
+      createTime: string | null;
     }
   | { ok: false; status: number; code: string; error: string }
 > {
@@ -793,7 +919,7 @@ export async function getPayPalOrder(
       ok: false,
       status: 502,
       code: 'PAYPAL_NETWORK_ERROR',
-      error: `Erreur réseau lors de la lecture commande PayPal (${err instanceof Error ? err.message : 'erreur réseau'}).`,
+      error: `Erreur réseau lors de la vérification PayPal Sandbox (${err instanceof Error ? err.message : 'erreur réseau'}).`,
     };
   }
 
@@ -805,11 +931,17 @@ export async function getPayPalOrder(
   }
 
   if (!response.ok || typeof body.status !== 'string') {
+    const detailsArr = Array.isArray(body.details)
+      ? (body.details as Array<{ description?: string; issue?: string }>)
+      : [];
+    const detailMsg = detailsArr[0]?.description || detailsArr[0]?.issue;
+    const msg =
+      detailMsg || (typeof body.message === 'string' ? body.message : `HTTP ${response.status}`);
     return {
       ok: false,
-      status: 502,
+      status: response.status === 404 ? 404 : 502,
       code: 'PAYPAL_VERIFY_ERROR',
-      error: `Lecture de la commande PayPal impossible (HTTP ${response.status}).`,
+      error: `Lecture de la commande PayPal Sandbox impossible : ${msg}.`,
     };
   }
 
@@ -824,10 +956,12 @@ export async function capturePayPalOrder(
   | {
       ok: true;
       status: string;
+      captureStatus: string | null;
       amountValue: number;
       currency: string;
       captureId: string | null;
       referenceId: string | null;
+      createTime: string | null;
     }
   | { ok: false; status: number; code: string; error: string }
 > {
@@ -853,7 +987,7 @@ export async function capturePayPalOrder(
       ok: false,
       status: 502,
       code: 'PAYPAL_NETWORK_ERROR',
-      error: `Erreur réseau lors de la capture PayPal (${err instanceof Error ? err.message : 'erreur réseau'}).`,
+      error: `Erreur réseau lors de la capture PayPal Sandbox (${err instanceof Error ? err.message : 'erreur réseau'}).`,
     };
   }
 
@@ -865,11 +999,17 @@ export async function capturePayPalOrder(
   }
 
   if (!response.ok || typeof body.status !== 'string') {
+    const detailsArr = Array.isArray(body.details)
+      ? (body.details as Array<{ description?: string; issue?: string }>)
+      : [];
+    const detailMsg = detailsArr[0]?.description || detailsArr[0]?.issue;
+    const msg =
+      detailMsg || (typeof body.message === 'string' ? body.message : `HTTP ${response.status}`);
     return {
       ok: false,
       status: response.status >= 400 && response.status < 500 ? 400 : 502,
       code: 'PAYPAL_CAPTURE_ERROR',
-      error: `Capture PayPal refusée (HTTP ${response.status}).`,
+      error: `Capture PayPal Sandbox refusée : ${msg}.`,
     };
   }
 

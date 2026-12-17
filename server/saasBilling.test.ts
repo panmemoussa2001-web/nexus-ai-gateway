@@ -6,6 +6,7 @@ import path from 'node:path';
 import { NodeSqliteAdapter } from '../server/sqliteStore.ts';
 import { NexusAuthService } from '../shared/authCore.ts';
 import { NexusSaasService } from '../shared/saasService.ts';
+import { NexusMonetizationService } from '../shared/monetizationService.ts';
 import { type PaymentEnvConfig } from '../shared/paymentProviders.ts';
 import { signWavePayload, type FetchLike } from '../shared/waveService.ts';
 
@@ -47,6 +48,8 @@ interface MockDirectProviderState {
       currencyCode: string;
       status: 'CREATED' | 'APPROVED' | 'COMPLETED';
       captureId: string | null;
+      captureStatus?: 'COMPLETED' | 'DECLINED';
+      simulateCaptureDecline?: boolean;
       refunded: boolean;
     }
   >;
@@ -214,7 +217,37 @@ function createSaasHarness(options?: {
         return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
       }
       directMock.seq += 1;
+      if (order.simulateCaptureDecline) {
+        order.captureId = order.captureId || `PP-CAP-DECLINED-${directMock.seq}`;
+        order.captureStatus = 'DECLINED';
+        return new Response(
+          JSON.stringify({
+            id: order.orderId,
+            status: 'COMPLETED',
+            purchase_units: [
+              {
+                reference_id: order.referenceId,
+                custom_id: order.referenceId,
+                payments: {
+                  captures: [
+                    {
+                      id: order.captureId,
+                      status: 'DECLINED',
+                      amount: {
+                        currency_code: order.currencyCode,
+                        value: order.amountValue,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       order.status = 'COMPLETED';
+      order.captureStatus = 'COMPLETED';
       order.captureId = order.captureId || `PP-CAP-${directMock.seq}`;
       return new Response(
         JSON.stringify({
@@ -359,6 +392,10 @@ function createSaasHarness(options?: {
     authService,
     capturedVerificationCodes,
     saasService,
+    monetizationService: new NexusMonetizationService(adapter, saasService, {
+      paymentEnv: effectiveEnv,
+      fetchFn,
+    }),
     waveMock,
     directMock,
     webhookSecret,
@@ -883,7 +920,7 @@ test('Direct Official Providers: Orange Money SN WebPay, PayPal REST v2 + Admin 
     assert.equal('adminPayoutSummary' in omOverview, false);
     assert.equal(JSON.stringify(omOverview).includes(syntheticPayoutPhone), false);
 
-    // 2. PayPal REST Orders v2: checkout -> invalid webhook rejected (401) -> approved triggers server /capture
+    // 2. PayPal REST Orders v2: checkout (XOF env safely resolves to EUR) -> invalid webhook rejected (401) -> approved triggers server /capture
     const ppOrder = await h.saasService.createCheckoutOrder(clientPaypal.id, {
       kind: 'subscription',
       planCode: 'PRO',
@@ -893,6 +930,22 @@ test('Direct Official Providers: Orange Money SN WebPay, PayPal REST v2 + Admin 
     if (!ppOrder.ok) return;
     assert.equal(ppOrder.provider, 'paypal');
     assert.equal(ppOrder.payment.paymentMethod, 'paypal');
+    assert.equal(ppOrder.payment.amountFcfa, 10000);
+    assert.equal(ppOrder.payment.providerCurrency, 'EUR');
+    assert.equal(ppOrder.payment.providerAmount, 15.24);
+
+    // Client-requested USD PayPal checkout for STARTER (5 000 FCFA -> 8.33 USD) verified via API
+    const ppUsdOrder = await h.saasService.createCheckoutOrder(clientPaypal.id, {
+      kind: 'subscription',
+      planCode: 'STARTER',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'USD',
+    });
+    assert.equal(ppUsdOrder.ok, true);
+    if (!ppUsdOrder.ok) return;
+    assert.equal(ppUsdOrder.payment.amountFcfa, 5000);
+    assert.equal(ppUsdOrder.payment.providerCurrency, 'USD');
+    assert.equal(ppUsdOrder.payment.providerAmount, 8.33);
 
     const paypalOrderId = ppOrder.payment.providerSessionId!;
     const ppEventPayload = JSON.stringify({
@@ -1037,5 +1090,187 @@ test('D1/SQLite non-destructive migrations 0001..0010 execute cleanly in order',
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PayPal Sandbox Checkout + Capture Lifecycle (no PAYPAL_WEBHOOK_ID): tamper guard, capture D1 persistence, decline, cancel, annual 365d', async () => {
+  const secretToken = 'pp_super_secret_never_expose_in_client_or_logs_2026';
+  const h = createSaasHarness({
+    paymentEnv: {
+      APP_URL: 'https://nexus-gateway.test',
+      PAYPAL_CLIENT_ID: 'pp_sandbox_client_id_2026',
+      PAYPAL_CLIENT_SECRET: secretToken,
+      PAYPAL_ENV: 'live', // Must still lock to api-m.sandbox.paypal.com
+      PAYPAL_CURRENCY: 'EUR',
+    },
+  });
+
+  try {
+    const client = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
+      fullName: 'Fatou Diallo',
+      email: 'fatou@nexus-test.sn',
+      password: 'Password2026!',
+    });
+    const otherClient = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
+      fullName: 'Ibrahima Fall',
+      email: 'ibrahima@nexus-test.sn',
+      password: 'Password2026!',
+    });
+
+    // 1. Create STARTER order (5 000 FCFA -> 7.62 EUR) without PAYPAL_WEBHOOK_ID
+    const orderRes = await h.saasService.createCheckoutOrder(client.id, {
+      kind: 'subscription',
+      planCode: 'STARTER',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'EUR',
+    });
+    assert.equal(orderRes.ok, true);
+    if (!orderRes.ok) return;
+    assert.equal(orderRes.provider, 'paypal');
+    assert.equal(orderRes.payment.amountFcfa, 5000);
+    assert.equal(orderRes.payment.providerCurrency, 'EUR');
+    assert.equal(orderRes.payment.providerAmount, 7.62);
+    assert.match(orderRes.payment.checkoutUrl ?? '', /^https:\/\/www\.sandbox\.paypal\.com\//);
+    assert.equal(JSON.stringify(orderRes).includes(secretToken), false);
+
+    // 2. Unapproved browser confirmation attempt (order still CREATED) MUST NOT activate subscription
+    const unapprovedCapture = await h.saasService.capturePayPalPaymentForUser(client.id, {
+      paymentId: orderRes.payment.id,
+      providerOrderId: orderRes.payment.providerSessionId ?? undefined,
+    });
+    assert.equal(unapprovedCapture.ok, true);
+    if (!unapprovedCapture.ok) return;
+    assert.equal(unapprovedCapture.payment?.status, 'pending');
+    assert.match(unapprovedCapture.message ?? '', /approuvé|PayPal/i);
+
+    const beforeOverview = await h.saasService.getBillingOverview(client.id);
+    assert.notEqual(beforeOverview.subscription?.status, 'active');
+
+    // 3. Cross-user capture must fail cleanly
+    const crossCapture = await h.saasService.capturePayPalPaymentForUser(otherClient.id, {
+      paymentId: orderRes.payment.id,
+    });
+    assert.equal(crossCapture.ok, false);
+    if (!crossCapture.ok) assert.equal(crossCapture.status, 404);
+
+    // 4. Approve on PayPal Sandbox -> server captures & records TXN + metadata in D1 -> activates STARTER
+    const ppOrderId = orderRes.payment.providerSessionId!;
+    h.directMock.paypalOrders[ppOrderId].status = 'APPROVED';
+    const captureRes = await h.saasService.capturePayPalPaymentForUser(client.id, {
+      orderReference: orderRes.payment.orderReference,
+      providerOrderId: ppOrderId,
+    });
+    assert.equal(captureRes.ok, true);
+    if (!captureRes.ok) return;
+    assert.equal(captureRes.payment?.status, 'succeeded');
+    assert.ok(captureRes.payment?.providerCaptureId);
+    assert.ok(captureRes.payment?.paidAt);
+    assert.equal(JSON.stringify(captureRes).includes(secretToken), false);
+
+    const afterOverview = await h.saasService.getBillingOverview(client.id);
+    assert.equal(afterOverview.subscription?.status, 'active');
+    assert.equal(afterOverview.subscription?.planCode, 'STARTER');
+    assert.equal(afterOverview.payments[0]?.providerCaptureId, captureRes.payment?.providerCaptureId);
+
+    const storedRow = await h.adapter.get<{
+      provider_capture_id: string | null;
+      metadata_json: string | null;
+      paid_at: string | null;
+    }>(
+      `SELECT provider_capture_id, metadata_json, paid_at FROM payments WHERE id = ?`,
+      [orderRes.payment.id]
+    );
+    assert.equal(storedRow?.provider_capture_id, captureRes.payment?.providerCaptureId ?? null);
+    assert.ok(storedRow?.paid_at);
+    const meta = JSON.parse(storedRow?.metadata_json || '{}') as Record<string, unknown>;
+    assert.equal(meta.paypalCaptureId, captureRes.payment?.providerCaptureId);
+    assert.equal(meta.paidCurrency, 'EUR');
+    assert.equal(meta.paidAmount, 7.62);
+    assert.equal(meta.planCode, 'STARTER');
+    assert.equal(meta.environment, 'sandbox');
+
+    // 5. Refusing to cancel an already completed PayPal payment
+    const cancelPaid = await h.saasService.cancelPayPalPaymentForUser(client.id, {
+      paymentId: orderRes.payment.id,
+    });
+    assert.equal(cancelPaid.ok, false);
+    if (!cancelPaid.ok) assert.equal(cancelPaid.status, 409);
+
+    // 6. Declined PayPal capture -> marks failed without activating upgrade
+    const declineOrder = await h.saasService.createCheckoutOrder(client.id, {
+      kind: 'upgrade',
+      planCode: 'PRO',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'USD',
+    });
+    assert.equal(declineOrder.ok, true);
+    if (!declineOrder.ok) return;
+    const declineOrderId = declineOrder.payment.providerSessionId!;
+    h.directMock.paypalOrders[declineOrderId].status = 'APPROVED';
+    h.directMock.paypalOrders[declineOrderId].simulateCaptureDecline = true;
+
+    const declinedCapture = await h.saasService.capturePayPalPaymentForUser(client.id, {
+      paymentId: declineOrder.payment.id,
+    });
+    assert.equal(declinedCapture.ok, true);
+    if (!declinedCapture.ok) return;
+    assert.equal(declinedCapture.payment?.status, 'failed');
+    assert.match(declinedCapture.message ?? '', /refusé|DECLINED/i);
+
+    const stillStarter = await h.saasService.getBillingOverview(client.id);
+    assert.equal(stillStarter.subscription?.planCode, 'STARTER');
+
+    // 7. Cancelled checkout -> marks payment failed & removes orphan pending subscription
+    const cancelOrder = await h.saasService.createCheckoutOrder(otherClient.id, {
+      kind: 'subscription',
+      planCode: 'PRO',
+      paymentMethod: 'paypal',
+    });
+    assert.equal(cancelOrder.ok, true);
+    if (!cancelOrder.ok) return;
+    const cancelRes = await h.saasService.cancelPayPalPaymentForUser(otherClient.id, {
+      orderReference: cancelOrder.payment.orderReference,
+      providerOrderId: cancelOrder.payment.providerSessionId ?? undefined,
+    });
+    assert.equal(cancelRes.ok, true);
+    if (!cancelRes.ok) return;
+    assert.equal(cancelRes.payment?.status, 'failed');
+    assert.match(cancelRes.message ?? '', /annulé/i);
+
+    const otherAfterCancel = await h.saasService.getBillingOverview(otherClient.id);
+    assert.equal(otherAfterCancel.subscription, null);
+
+    // 8. Annual PRO subscription via PayPal -> 365 days period
+    const annualOrder = await h.monetizationService.createCatalogOrAnnualCheckout(otherClient.id, {
+      kind: 'annual_subscription',
+      planCode: 'PRO',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'EUR',
+    });
+    assert.equal(annualOrder.ok, true);
+    if (!annualOrder.ok) return;
+    assert.equal(annualOrder.amountFcfa, 102000); // 10 000 * 12 * 0.85
+    const annualPaymentRow = await h.adapter.get<{ provider_session_id: string | null }>(
+      `SELECT provider_session_id FROM payments WHERE id = ?`,
+      [annualOrder.paymentId]
+    );
+    const annualOrderId = annualPaymentRow?.provider_session_id ?? '';
+    assert.ok(annualOrderId);
+    h.directMock.paypalOrders[annualOrderId].status = 'APPROVED';
+    const annualCap = await h.saasService.capturePayPalPaymentForUser(otherClient.id, {
+      paymentId: annualOrder.paymentId,
+    });
+    assert.equal(annualCap.ok, true);
+    if (!annualCap.ok) return;
+    assert.equal(annualCap.payment?.status, 'succeeded');
+    const annualOverview = await h.saasService.getBillingOverview(otherClient.id);
+    assert.equal(annualOverview.subscription?.status, 'active');
+    assert.equal(annualOverview.subscription?.planCode, 'PRO');
+    const periodMs =
+      Date.parse(annualOverview.subscription!.currentPeriodEnd ?? '') -
+      Date.parse(annualOverview.subscription!.currentPeriodStart ?? '');
+    assert.ok(periodMs >= 364 * 86_400_000);
+  } finally {
+    h.cleanup();
   }
 });

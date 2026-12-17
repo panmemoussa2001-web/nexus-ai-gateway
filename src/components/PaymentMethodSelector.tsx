@@ -1,5 +1,7 @@
 import React from 'react';
-import { CheckCircle2, Lock, ShieldCheck, Smartphone, Wallet } from 'lucide-react';
+import { CheckCircle2, Globe, Lock, ShieldCheck, Smartphone, Wallet } from 'lucide-react';
+import { PAYPAL_PRIMARY_CURRENCIES } from '../../shared/paymentProviders';
+import { getUiCopy } from '../i18n/uiCopy';
 import { useNexus } from '../state/NexusContext';
 import type {
   MultiProviderReadiness,
@@ -26,7 +28,7 @@ export function formatProviderLabel(provider: PaymentProviderCode | string | und
     case 'wave':
       return 'Wave Business';
     case 'orange_money':
-      return 'Orange Money Sénégal';
+      return 'Orange Money';
     case 'paypal':
       return 'PayPal Business';
     default:
@@ -44,45 +46,45 @@ export function getDefaultSelectedMethod(
 const FALLBACK_METHODS: PaymentMethodAvailability[] = [
   {
     method: 'wave',
-    labelFr: 'Wave',
-    labelEn: 'Wave',
+    labelFr: 'Wave (FCFA)',
+    labelEn: 'Wave (FCFA)',
     category: 'mobile_money',
     enabled: false,
     activeProvider: null,
     availableProviders: [],
     supportedProviders: ['wave'],
     requirementNoteFr:
-      'Nécessite un compte marchand Wave Business Sénégal vérifié (WAVE_API_KEY + WAVE_WEBHOOK_SECRET).',
+      'Paiement en FCFA (XOF). Nécessite WAVE_API_KEY + WAVE_WEBHOOK_SECRET côté serveur.',
     requirementNoteEn:
-      'Requires a verified Wave Business Senegal merchant account (WAVE_API_KEY + WAVE_WEBHOOK_SECRET).',
+      'Settled in FCFA (XOF). Requires WAVE_API_KEY + WAVE_WEBHOOK_SECRET on server.',
   },
   {
     method: 'orange_money',
-    labelFr: 'Orange Money',
-    labelEn: 'Orange Money',
+    labelFr: 'Orange Money (FCFA)',
+    labelEn: 'Orange Money (FCFA)',
     category: 'mobile_money',
     enabled: false,
     activeProvider: null,
     availableProviders: [],
     supportedProviders: ['orange_money'],
     requirementNoteFr:
-      'Nécessite un contrat marchand Orange Money Sénégal et l’API Web Payment v1.',
+      'Paiement en FCFA (XOF). Nécessite un compte marchand Orange Money API Web Payment v1.',
     requirementNoteEn:
-      'Requires an Orange Money Senegal merchant contract and Web Payment API v1 credentials.',
+      'Settled in FCFA (XOF). Requires Orange Money Web Payment API v1 credentials.',
   },
   {
     method: 'paypal',
-    labelFr: 'PayPal',
-    labelEn: 'PayPal',
+    labelFr: 'PayPal (EUR / USD)',
+    labelEn: 'PayPal (EUR / USD)',
     category: 'online_wallet',
     enabled: false,
     activeProvider: null,
     availableProviders: [],
     supportedProviders: ['paypal'],
     requirementNoteFr:
-      'Nécessite un compte PayPal Business éligible selon les règles régionales PayPal Sénégal.',
+      'Paiement international en EUR, USD ou devises acceptées (conversion EUR si disponible sur le compte marchand).',
     requirementNoteEn:
-      'Requires a PayPal Business account eligible under PayPal Senegal regional rules.',
+      'International checkout in EUR, USD, or supported PayPal currencies (EUR conversion when enabled on merchant account).',
   },
 ];
 
@@ -105,6 +107,8 @@ interface PaymentMethodSelectorProps {
   readiness: MultiProviderReadiness | null | undefined;
   selectedMethod: PaymentMethodCode;
   onSelectMethod: (method: PaymentMethodCode) => void;
+  paypalCurrency?: 'EUR' | 'USD';
+  onPaypalCurrencyChange?: (curr: 'EUR' | 'USD') => void;
   compact?: boolean;
 }
 
@@ -112,10 +116,13 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
   readiness,
   selectedMethod,
   onSelectMethod,
+  paypalCurrency = 'EUR',
+  onPaypalCurrencyChange,
   compact = false,
 }) => {
   const { settings } = useNexus();
   const isFr = settings.language === 'fr';
+  const copy = getUiCopy(settings.language);
   const rawMethods = readiness?.methods?.length ? readiness.methods : FALLBACK_METHODS;
   const methods = rawMethods.filter((m) =>
     ['wave', 'orange_money', 'paypal'].includes(m.method)
@@ -124,32 +131,28 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
 
   return (
     <section
-      aria-label={isFr ? 'Choix du moyen de paiement' : 'Payment Method Selection'}
+      aria-label={copy.payMethodTitle}
       data-testid="payment-method-selector"
       className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-4 sm:p-5 space-y-4"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div>
           <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-            {isFr
-              ? 'Moyen de paiement (Wave · Orange Money · PayPal)'
-              : 'Payment Method (Wave · Orange Money · PayPal)'}
+            {copy.payMethodTitle} (Wave · Orange Money · PayPal)
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            {isFr
-              ? 'Sélectionnez votre moyen de règlement officiel avant de valider votre abonnement ou agent supplémentaire.'
-              : 'Select an official payment method before confirming your subscription or extra AI agent.'}
+            {copy.payMethodSubtitle}
           </p>
         </div>
 
-        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 self-start sm:self-auto">
-          {enabledCount}/3 {isFr ? 'actifs' : 'enabled'}
+        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 self-start sm:self-auto tabular-nums">
+          {enabledCount}/3 {copy.configuredBadge}
         </span>
       </div>
 
       <div
         role="radiogroup"
-        aria-label={isFr ? 'Moyens de paiement' : 'Payment methods'}
+        aria-label={copy.payMethodTitle}
         className="grid grid-cols-1 md:grid-cols-3 gap-3"
       >
         {methods.map((item) => {
@@ -213,14 +216,13 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
 
               {item.enabled && item.activeProvider ? (
                 <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                  {isFr
-                    ? `Disponible · ${formatProviderLabel(item.activeProvider)}`
-                    : `Available · ${formatProviderLabel(item.activeProvider)}`}
+                  {copy.configuredBadge} · {formatProviderLabel(item.activeProvider)}{' '}
+                  {item.method === 'paypal' ? '(Sandbox · EUR / USD)' : '(FCFA)'}
                 </div>
               ) : (
                 <div className="space-y-1">
                   <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                    {isFr ? 'Configuration requise' : 'Setup required'}
+                    {copy.setupRequiredBadge}
                   </div>
                   {!compact && (
                     <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
@@ -234,12 +236,56 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
         })}
       </div>
 
+      {onPaypalCurrencyChange && (
+        <div
+          data-testid="paypal-currency-box"
+          className="rounded-md border border-indigo-500/30 bg-indigo-500/5 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <Globe className="h-4 w-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="font-semibold text-slate-900 dark:text-white">
+                {copy.paypalCurrencyLabel} ({paypalCurrency})
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {copy.paypalSettlementNote}
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label={copy.paypalCurrencyLabel}
+            className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#070D1A] p-1 shrink-0 self-start sm:self-center"
+          >
+            {PAYPAL_PRIMARY_CURRENCIES.map((curr) => (
+              <button
+                key={curr}
+                type="button"
+                data-testid={`paypal-currency-${curr}`}
+                aria-pressed={paypalCurrency === curr}
+                onClick={() => onPaypalCurrencyChange(curr)}
+                className={`rounded px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                  paypalCurrency === curr
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {curr}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="flex items-start gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
         <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
         <span>
-          {isFr
-            ? 'Versement direct sur le compte marchand : seuls Wave, Orange Money et PayPal sont proposés. Les paiements confirmés sont versés directement sur le compte marchand configuré auprès du prestataire officiel ; aucun portefeuille virtuel interne NEXUS n’est utilisé et aucun paiement n’est simulé.'
-            : 'Direct merchant settlement: only Wave, Orange Money, and PayPal are supported. Confirmed payments settle directly to your configured merchant account at the official provider; no virtual NEXUS wallet is used and no payment is simulated.'}
+          {selectedMethod === 'paypal'
+            ? copy.paypalSettlementNote
+            : selectedMethod === 'orange_money'
+              ? copy.orangeFcfaNote
+              : copy.waveFcfaNote}
         </span>
       </div>
     </section>

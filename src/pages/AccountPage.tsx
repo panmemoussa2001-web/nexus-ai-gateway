@@ -49,6 +49,16 @@ import {
 } from '../../shared/rbac';
 import { formatPaymentMethodLabel, formatProviderLabel } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
+import { NexusLogo } from '../components/NexusLogo';
+import {
+  buildInternationalPhone,
+  findCountryByCodeOrName,
+  getCountriesSorted,
+  getDialCodeForCountry,
+  getUniqueDialCodeOptions,
+  inferDefaultCountryCodeFromTimezone,
+} from '../../shared/countries';
+import { getUiCopy } from '../i18n/uiCopy';
 
 export type AuthView = 'login' | 'register' | 'verify' | 'forgot';
 type AdminTabId = 'clients' | 'payments' | 'invoices' | 'plans' | 'logs';
@@ -99,16 +109,24 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
     t,
   } = useNexus();
   const language = settings.language;
+  const copy = getUiCopy(language);
   const activeCurrency = settings.currency ?? 'XOF';
   const formatAmount = (amountFcfa: number) => formatMoney(amountFcfa, activeCurrency, language);
+  const countriesList = useMemo(() => getCountriesSorted(language), [language]);
+  const dialCodeOptions = useMemo(() => getUniqueDialCodeOptions(language), [language]);
 
   const [view, setView] = useState<AuthView>(initialAuthView ?? 'login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState(() => pendingVerification.email || '');
+  const [country, setCountry] = useState<string>(() =>
+    inferDefaultCountryCodeFromTimezone(settings.timezone)
+  );
+  const [dialCode, setDialCode] = useState<string>(() =>
+    getDialCodeForCountry(inferDefaultCountryCodeFromTimezone(settings.timezone))
+  );
   const [phone, setPhone] = useState(() => pendingVerification.phone || '');
   const verificationChannel: 'email' = 'email';
   const [organization, setOrganization] = useState('');
-  const [country, setCountry] = useState('Sénégal');
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [showTermsInline, setShowTermsInline] = useState(false);
   const [password, setPassword] = useState('');
@@ -330,14 +348,17 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
       return;
     }
 
+    const selectedCountryMeta = findCountryByCodeOrName(country);
+    const internationalPhone = buildInternationalPhone(dialCode, phone);
+
     setSubmitting(true);
     const res = await register({
       fullName,
       email,
-      phone: phone.trim() || undefined,
+      phone: internationalPhone,
       verificationChannel,
       organization,
-      country,
+      country: selectedCountryMeta?.nameEn || country,
       termsAccepted,
       password,
       confirmPassword,
@@ -689,6 +710,12 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Auth Form Card */}
           <section className="lg:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+              <NexusLogo size={36} showWordmark subtitle={t.tagline} />
+              <span className="hidden sm:inline-flex rounded border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                {copy.emailOtpBadge}
+              </span>
+            </div>
             <div className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-1">
               <button
                 type="button"
@@ -764,6 +791,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   <input
                     id="login-email"
                     type="email"
+                    dir="ltr"
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -852,6 +880,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   <input
                     id="reg-email"
                     type="email"
+                    dir="ltr"
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -860,69 +889,33 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="reg-phone"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    {language === 'fr'
-                      ? 'Numéro de téléphone (format international recommandé)'
-                      : 'Phone Number (international format recommended)'}
-                  </label>
-                  <div className="relative">
-                    <Phone
-                      className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="reg-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+221 77 000 00 00"
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] ps-9 pe-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {language === 'fr'
-                      ? 'Canal de vérification du compte'
-                      : 'Account verification channel'}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      data-testid="channel-email-btn"
-                      className="flex items-center justify-center gap-2 rounded-md border border-blue-600 bg-blue-600/15 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 min-h-[40px]"
-                    >
-                      <MailCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{language === 'fr' ? 'Par E-mail' : 'Via Email'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      data-testid="channel-sms-disabled-btn"
-                      className="flex items-center justify-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-65 min-h-[40px]"
-                    >
-                      <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{language === 'fr' ? 'Par SMS' : 'Via SMS'}</span>
-                    </button>
-                  </div>
-                  <p
-                    data-testid="sms-unavailable-notice"
-                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300"
-                  >
-                    {language === 'fr'
-                      ? 'Vérification par SMS indisponible. Utilisez votre adresse email.'
-                      : 'SMS verification unavailable. Please use your email address.'}
-                  </p>
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="reg-country"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {copy.countryLabel}
+                    </label>
+                    <select
+                      id="reg-country"
+                      data-testid="reg-country-select"
+                      value={country}
+                      onChange={(e) => {
+                        const nextCode = e.target.value;
+                        setCountry(nextCode);
+                        setDialCode(getDialCodeForCountry(nextCode));
+                      }}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    >
+                      {countriesList.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.localizedName} ({c.dialCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="reg-org"
@@ -940,39 +933,82 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
-                  <div>
-                    <label
-                      htmlFor="reg-country"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {language === 'fr' ? 'Pays' : 'Country'}
-                    </label>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-phone"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {copy.phoneNumberLabel}
+                  </label>
+                  <div className="flex gap-2" dir="ltr">
                     <select
-                      id="reg-country"
-                      value={country}
-                      onChange={(e) => setCountry(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      id="reg-dialcode"
+                      aria-label={copy.dialCodeLabel}
+                      data-testid="reg-dialcode-select"
+                      value={dialCode}
+                      onChange={(e) => setDialCode(e.target.value)}
+                      className="w-36 shrink-0 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2.5 py-2 font-mono text-xs text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     >
-                      {[
-                        'Sénégal',
-                        'Côte d’Ivoire',
-                        'Mali',
-                        'Burkina Faso',
-                        'Bénin',
-                        'Togo',
-                        'Cameroun',
-                        'Maroc',
-                        'France',
-                        'Canada',
-                        'États-Unis',
-                        'International / Autre',
-                      ].map((c) => (
-                        <option key={c} value={c}>
-                          {c}
+                      {dialCodeOptions.map((opt) => (
+                        <option key={`${opt.dialCode}-${opt.countryCode}`} value={opt.dialCode}>
+                          {opt.label}
                         </option>
                       ))}
                     </select>
+                    <div className="relative flex-1 min-w-0">
+                      <Phone
+                        className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="reg-phone"
+                        type="tel"
+                        dir="ltr"
+                        autoComplete="tel-national"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder={copy.phonePlaceholder}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] ps-9 pe-3 py-2 font-mono text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
                   </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {copy.allCountriesHint}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {copy.emailOtpBadge}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="channel-email-btn"
+                      className="flex items-center justify-center gap-2 rounded-md border border-blue-600 bg-blue-600/15 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 min-h-[40px]"
+                    >
+                      <MailCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t.account.emailLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      data-testid="channel-sms-disabled-btn"
+                      className="flex items-center justify-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-65 min-h-[40px]"
+                    >
+                      <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{copy.smsButtonDisabledLabel}</span>
+                    </button>
+                  </div>
+                  <p
+                    data-testid="sms-unavailable-notice"
+                    className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300"
+                  >
+                    {copy.smsUnavailableNotice}
+                  </p>
                 </div>
 
                 <div>
@@ -1096,6 +1132,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   <input
                     id="verify-email"
                     type="email"
+                    dir="ltr"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -1112,6 +1149,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                   <input
                     id="verify-code"
                     type="text"
+                    dir="ltr"
                     inputMode="numeric"
                     maxLength={6}
                     value={verificationCode}
@@ -1137,7 +1175,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       onClick={() => void handleResendCode()}
                       className="rounded-md border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                     >
-                      {language === 'fr' ? 'Renvoyer par e-mail' : 'Resend by Email'}
+                      {t.account.resendCodeBtn}
                     </button>
                     <button
                       type="button"
@@ -1146,14 +1184,12 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                       data-testid="verify-sms-disabled-btn"
                       className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/60 px-3.5 py-2 text-xs font-medium text-slate-400 dark:text-slate-500 cursor-not-allowed opacity-65 whitespace-nowrap"
                     >
-                      {language === 'fr' ? 'Renvoyer par SMS' : 'Resend by SMS'}
+                      {copy.smsButtonDisabledLabel}
                     </button>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {language === 'fr'
-                    ? 'Vérification par SMS indisponible. Utilisez votre adresse email.'
-                    : 'SMS verification unavailable. Please use your email address.'}
+                  {copy.smsUnavailableNotice}
                 </p>
               </form>
             )}
@@ -1171,6 +1207,7 @@ export const AccountPage: React.FC<{ initialAuthView?: AuthView }> = ({ initialA
                     <input
                       id="forgot-email"
                       type="email"
+                      dir="ltr"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={t.account.emailPlaceholder}

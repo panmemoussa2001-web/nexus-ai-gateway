@@ -9,6 +9,7 @@ import {
   getNextRequestSequence,
 } from '../engine/policyEngine';
 import { TRANSLATIONS, TranslationPack } from '../i18n/translations';
+import { getUiCopy } from '../i18n/uiCopy';
 import {
   getLanguageDirection,
   normalizeCurrency,
@@ -61,6 +62,7 @@ import {
 import { DEFAULT_PLAN_CATALOG, type ExtraAgentQuote } from '../../shared/billing';
 
 const DEMO_STORAGE_KEY = 'nexus_ai_gateway_demo_v1';
+const VISITOR_LANGUAGE_STORAGE_KEY = 'nexus_preferred_language_v1';
 
 interface PersistedWorkspace {
   agents: DemoAgent[];
@@ -70,7 +72,28 @@ interface PersistedWorkspace {
   settings: AppSettings;
 }
 
+function readStoredVisitorLanguage(): AppSettings['language'] {
+  try {
+    const raw = localStorage.getItem(VISITOR_LANGUAGE_STORAGE_KEY);
+    if (raw) {
+      return normalizeLanguage(raw, DEFAULT_SETTINGS.language);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SETTINGS.language;
+}
+
+function writeStoredVisitorLanguage(lang: AppSettings['language']) {
+  try {
+    localStorage.setItem(VISITOR_LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function loadDemoState(): PersistedWorkspace {
+  const visitorLang = readStoredVisitorLanguage();
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
@@ -87,7 +110,11 @@ function loadDemoState(): PersistedWorkspace {
           policy: parsed.policy,
           approvals: parsed.approvals,
           auditLogs: parsed.auditLogs,
-          settings: parsed.settings,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            ...parsed.settings,
+            language: normalizeLanguage(parsed.settings.language ?? visitorLang, visitorLang),
+          },
         };
       }
     }
@@ -99,7 +126,10 @@ function loadDemoState(): PersistedWorkspace {
     policy: DEFAULT_POLICY,
     approvals: [],
     auditLogs: [],
-    settings: DEFAULT_SETTINGS,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      language: visitorLang,
+    },
   };
 }
 
@@ -218,6 +248,7 @@ interface NexusContextValue {
     planCode?: PlanCode;
     paymentMethod?: PaymentMethodCode;
     preferredProvider?: PaymentProviderCode;
+    paypalCurrency?: string;
     extraAgentsCount?: number;
     agentDraft?: {
       name: string;
@@ -239,6 +270,29 @@ interface NexusContextValue {
     configMessage?: string;
   }>;
   verifyWavePayment: (paymentId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    payment?: PaymentRecord;
+    message?: string;
+  }>;
+  capturePayPalPayment: (lookup: {
+    paymentId?: string;
+    orderReference?: string;
+    providerOrderId?: string;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    payment?: PaymentRecord;
+    alreadyProcessed?: boolean;
+    message?: string;
+  }>;
+  cancelPayPalPayment: (lookup: {
+    paymentId?: string;
+    orderReference?: string;
+    providerOrderId?: string;
+  }) => Promise<{
     ok: boolean;
     error?: string;
     code?: string;
@@ -390,6 +444,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'owner-contacts',
         'owner-messaging',
         'owner-security',
+        'owner-auth-diagnostics',
       ];
       if (pageParam === 'pricing') return 'subscriptions';
       if (pageParam && validPages.includes(pageParam as PageId)) {
@@ -430,6 +485,15 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (wsRes.ok && wsRes.data?.workspace) {
       skipNextAccountSyncRef.current = true;
       const wsSettings = wsRes.data.workspace.settings ?? DEFAULT_SETTINGS;
+      const resolvedLang = normalizeLanguage(wsSettings.language, activeLanguageRef.current);
+      writeStoredVisitorLanguage(resolvedLang);
+      setDemoState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          language: resolvedLang,
+        },
+      }));
       setAccountState({
         agents: wsRes.data.workspace.agents ?? [],
         policy: wsRes.data.workspace.policy ?? DEFAULT_POLICY,
@@ -438,7 +502,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         settings: {
           ...DEFAULT_SETTINGS,
           ...wsSettings,
-          language: normalizeLanguage(wsSettings.language, 'fr'),
+          language: resolvedLang,
           timezone: normalizeTimezone(wsSettings.timezone, DEFAULT_SETTINGS.timezone),
           dateFormat: normalizeDateFormat(wsSettings.dateFormat, DEFAULT_SETTINGS.dateFormat),
           currency: normalizeCurrency(wsSettings.currency, DEFAULT_SETTINGS.currency),
@@ -542,21 +606,22 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let active = true;
     (async () => {
       try {
+        const bootLang = activeLanguageRef.current;
         const [health, meRes, adminRes, plansRes, cfgRes] = await Promise.all([
-          checkBackendHealth('fr'),
-          apiRequest<{ user: AuthUser | null }>('/api/auth/me', { method: 'GET', lang: 'fr' }),
-          apiRequest<AdminStatusInfo>('/api/auth/admin-status', { method: 'GET', lang: 'fr' }),
+          checkBackendHealth(bootLang),
+          apiRequest<{ user: AuthUser | null }>('/api/auth/me', { method: 'GET', lang: bootLang }),
+          apiRequest<AdminStatusInfo>('/api/auth/admin-status', { method: 'GET', lang: bootLang }),
           apiRequest<{
             plans?: BillingPlan[];
             waveReadiness?: WaveReadiness;
             multiProviderReadiness?: MultiProviderReadiness;
           }>('/api/plans', {
             method: 'GET',
-            lang: 'fr',
+            lang: bootLang,
           }),
           apiRequest<{ config?: PublicAppConfig }>('/api/app-config', {
             method: 'GET',
-            lang: 'fr',
+            lang: bootLang,
           }),
         ]);
         if (!active) return;
@@ -626,11 +691,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       })
       .catch(() => {
-        setWorkspaceSyncError(
-          activeLanguage === 'fr'
-            ? 'Erreur réseau lors de la synchronisation de votre espace.'
-            : 'Network error while syncing your workspace.'
-        );
+        setWorkspaceSyncError(getUiCopy(activeLanguage).networkSyncError);
       });
   }, [accountState, user, workspaceMode, activeLanguage]);
 
@@ -1001,6 +1062,7 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     planCode?: PlanCode;
     paymentMethod?: PaymentMethodCode;
     preferredProvider?: PaymentProviderCode;
+    paypalCurrency?: string;
     extraAgentsCount?: number;
     agentDraft?: {
       name: string;
@@ -1052,6 +1114,52 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: res.error, code: res.code };
     }
     await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return { ok: true, payment: res.data?.payment, message: res.data?.message };
+  };
+
+  const capturePayPalPayment = async (lookup: {
+    paymentId?: string;
+    orderReference?: string;
+    providerOrderId?: string;
+  }) => {
+    const res = await apiRequest<{
+      payment?: PaymentRecord;
+      alreadyProcessed?: boolean;
+      message?: string;
+    }>('/api/payments/paypal/capture', {
+      method: 'POST',
+      body: JSON.stringify(lookup),
+      lang: activeLanguage,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    await Promise.all([refreshBillingOverview(), fetchAccountWorkspace()]);
+    return {
+      ok: true,
+      payment: res.data?.payment,
+      alreadyProcessed: res.data?.alreadyProcessed,
+      message: res.data?.message,
+    };
+  };
+
+  const cancelPayPalPayment = async (lookup: {
+    paymentId?: string;
+    orderReference?: string;
+    providerOrderId?: string;
+  }) => {
+    const res = await apiRequest<{ payment?: PaymentRecord; message?: string }>(
+      '/api/payments/paypal/cancel',
+      {
+        method: 'POST',
+        body: JSON.stringify(lookup),
+        lang: activeLanguage,
+      }
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error, code: res.code };
+    }
+    await refreshBillingOverview();
     return { ok: true, payment: res.data?.payment, message: res.data?.message };
   };
 
@@ -1325,6 +1433,19 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateSettings = (nextSettings: Partial<AppSettings>) => {
+    const resolvedNextLang = nextSettings.language
+      ? normalizeLanguage(nextSettings.language, activeLanguageRef.current)
+      : undefined;
+    if (resolvedNextLang) {
+      writeStoredVisitorLanguage(resolvedNextLang);
+      setDemoState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          language: resolvedNextLang,
+        },
+      }));
+    }
     setActiveWorkspace((prev) => ({
       ...prev,
       settings: {
@@ -1353,6 +1474,18 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextCurrency = input.currency
       ? normalizeCurrency(input.currency, activeWorkspace.settings.currency ?? 'XOF')
       : activeWorkspace.settings.currency;
+
+    writeStoredVisitorLanguage(nextLanguage);
+    setDemoState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        language: nextLanguage,
+        timezone: nextTimezone,
+        dateFormat: nextDateFormat,
+        currency: nextCurrency,
+      },
+    }));
 
     updateSettings({
       language: nextLanguage,
@@ -1434,6 +1567,8 @@ export const NexusProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshBillingOverview,
         startWaveCheckout,
         verifyWavePayment,
+        capturePayPalPayment,
+        cancelPayPalPayment,
         createSaasAgent,
         updateSaasAgent,
         deleteSaasAgent,

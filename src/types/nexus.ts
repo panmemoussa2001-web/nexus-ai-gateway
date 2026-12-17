@@ -311,6 +311,8 @@ export interface PaymentRecord {
   targetAgentId: string | null;
   amountFcfa: number;
   currency: 'XOF';
+  providerCurrency?: string;
+  providerAmount?: number;
   provider: PaymentProviderCode;
   paymentMethod: PaymentMethodCode;
   providerSessionId: string | null;
@@ -361,6 +363,8 @@ export interface PaymentProviderStatus {
   configured: boolean;
   missingKeys: string[];
   webhookUrl: string;
+  webhookConfigured?: boolean;
+  environment?: 'sandbox' | 'live';
   supportedMethods: PaymentMethodCode[];
   enabledMethods: PaymentMethodCode[];
   contractNoteFr: string;
@@ -981,6 +985,9 @@ export interface OwnerPayPalStatus {
     amountFcfa: number;
     status: string;
     planCode: string;
+    providerCaptureId?: string | null;
+    providerCurrency?: string;
+    providerAmount?: number;
     createdAt: string;
   }>;
 }

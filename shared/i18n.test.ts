@@ -30,6 +30,7 @@ import {
   resolveRbacAccessPatch,
 } from './rbac.ts';
 import { TRANSLATIONS } from '../src/i18n/translations.ts';
+import { getUiCopy } from '../src/i18n/uiCopy.ts';
 
 test('11 supported international languages, RTL detection, and translation packs are complete', () => {
   assert.equal(SUPPORTED_LANGUAGE_CODES.length, 11);
@@ -43,6 +44,19 @@ test('11 supported international languages, RTL detection, and translation packs
     assert.ok(TRANSLATIONS[code], `Missing translation pack for ${code}`);
     assert.ok(TRANSLATIONS[code].nav.landing.length > 0);
     assert.ok(TRANSLATIONS[code].landing.headline.length > 0);
+    assert.ok(TRANSLATIONS[code].dashboard.title.length > 0);
+    assert.ok(TRANSLATIONS[code].settings.languageLabel.length > 0);
+    assert.ok(TRANSLATIONS[code].account.signInTab.length > 0);
+    assert.ok(TRANSLATIONS[code].saas.plansTitle.length > 0);
+    assert.ok(getUiCopy(code).smsUnavailableNotice.length > 0);
+    assert.ok(getUiCopy(code).paypalPreCheckoutSummary.length > 0);
+  }
+
+  // Major requested languages must not fall back to English for core navigation & settings
+  for (const code of ['fr', 'es', 'pt', 'de', 'ar', 'zh', 'ja'] as const) {
+    assert.notEqual(TRANSLATIONS[code].settings.languageLabel, TRANSLATIONS.en.settings.languageLabel);
+    assert.notEqual(TRANSLATIONS[code].dashboard.title, TRANSLATIONS.en.dashboard.title);
+    assert.notEqual(TRANSLATIONS[code].saas.plansTitle, TRANSLATIONS.en.saas.plansTitle);
   }
 
   assert.equal(normalizeLanguage('ar-SA'), 'ar');

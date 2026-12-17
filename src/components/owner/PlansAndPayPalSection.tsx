@@ -350,11 +350,19 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             <div>
               <span className="text-slate-500">{isFr ? 'Environnement / Devise :' : 'Environment / Currency:'}</span>{' '}
               <span className="font-mono font-semibold">
-                {paypalStatus?.environment ?? 'sandbox'} · {paypalStatus?.currency ?? 'XOF'}
+                {paypalStatus?.environment ?? 'sandbox'} (Sandbox uniquement) · {paypalStatus?.currency ?? 'EUR'}
               </span>
             </div>
             <div>
-              <span className="text-slate-500">{isFr ? 'Webhook officiel :' : 'Official Webhook URL:'}</span>{' '}
+              <span className="text-slate-500">{isFr ? 'Webhook PayPal :' : 'PayPal Webhook:'}</span>{' '}
+              <span className="font-mono font-semibold">
+                {paypalStatus?.webhookIdConfigured
+                  ? isFr ? 'PAYPAL_WEBHOOK_ID configuré' : 'PAYPAL_WEBHOOK_ID configured'
+                  : isFr ? 'Optionnel (PAYPAL_WEBHOOK_ID non requis pour capture retour)' : 'Optional (not required for return capture)'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500">{isFr ? 'URL Webhook :' : 'Official Webhook URL:'}</span>{' '}
               <span className="font-mono break-all text-blue-600 dark:text-blue-400">
                 {paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'}
               </span>
@@ -372,25 +380,25 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
               <CheckCircle2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
               <span>
                 {isFr
-                  ? 'Éligibilité Sénégal & Sécurité PayPal (aucun mot de passe stocké)'
-                  : 'Senegal Business Eligibility & Security'}
+                  ? 'Éligibilité internationale & Sécurité PayPal (aucun mot de passe stocké)'
+                  : 'International Business Eligibility & Security'}
               </span>
             </div>
             <ul className="space-y-1 text-slate-600 dark:text-slate-300 list-disc ps-4">
               <li>
                 {isFr
-                  ? 'Compte PayPal Business requis pour l’encaissement marchand : vérifiez l’éligibilité de réception commerciale au Sénégal et la devise acceptée.'
-                  : 'Verified PayPal Business account required; confirm Senegal commercial receiving eligibility and accepted currency.'}
+                  ? 'API PayPal REST Sandbox activée exclusivement (api-m.sandbox.paypal.com) tant que les tests sont en cours.'
+                  : 'PayPal REST Sandbox API enabled exclusively (api-m.sandbox.paypal.com) for testing.'}
               </li>
               <li>
                 {isFr
-                  ? 'Utilisez uniquement PayPal Developer (Client ID + Secret + Webhook ID) via secrets Cloudflare (`wrangler secret put`), jamais votre mot de passe PayPal.'
-                  : 'Configure PayPal REST API secrets via `wrangler secret put`; never enter or store your PayPal password.'}
+                  ? 'Utilisez uniquement PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET via secrets Cloudflare (`wrangler secret put`), jamais côté client.'
+                  : 'Configure PayPal REST API secrets via `wrangler secret put`; never expose secrets to client code.'}
               </li>
               <li>
                 {isFr
-                  ? 'Chaque paiement PayPal confirmé n’active les abonnements qu’après capture + vérification signature webhook côté serveur.'
-                  : 'PayPal subscriptions activate only after verified server capture and webhook signature validation.'}
+                  ? 'Chaque paiement PayPal n’active les abonnements qu’après capture et vérification réelle côté serveur auprès de PayPal.'
+                  : 'PayPal subscriptions activate only after verified server capture with PayPal.'}
               </li>
             </ul>
           </div>
@@ -411,6 +419,7 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
                   <tr>
                     <th className="py-2 pe-3">{isFr ? 'Référence' : 'Reference'}</th>
+                    <th className="py-2 pe-3">{isFr ? 'ID Capture PayPal' : 'PayPal Capture ID'}</th>
                     <th className="py-2 pe-3">{isFr ? 'Client' : 'Customer'}</th>
                     <th className="py-2 pe-3">{isFr ? 'Montant' : 'Amount'}</th>
                     <th className="py-2">{isFr ? 'Statut' : 'Status'}</th>
@@ -420,10 +429,16 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
                   {paypalPayments.slice(0, 10).map((p) => (
                     <tr key={p.id}>
                       <td className="py-2 pe-3 font-mono">{p.orderReference}</td>
+                      <td className="py-2 pe-3 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                        {p.providerCaptureId || '—'}
+                      </td>
                       <td className="py-2 pe-3">{p.userEmail ?? p.userId}</td>
                       <td className="py-2 pe-3 font-mono">
+                        {p.providerCurrency && typeof p.providerAmount === 'number'
+                          ? `${p.providerAmount.toFixed(2)} ${p.providerCurrency} (`
+                          : ''}
                         {formatMoney(p.amountFcfa, currency, lang)}
-                        {currency !== 'XOF' ? ` (${formatFcfa(p.amountFcfa, lang)})` : ''}
+                        {p.providerCurrency && typeof p.providerAmount === 'number' ? ')' : ''}
                       </td>
                       <td className="py-2 font-mono">{p.status}</td>
                     </tr>

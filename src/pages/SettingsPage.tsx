@@ -28,11 +28,23 @@ import {
   CURRENCY_OPTIONS,
   DATE_FORMAT_OPTIONS,
   formatDateWithLocale,
+  formatNumberWithLocale,
   isRtlLanguage,
   SUPPORTED_LANGUAGES,
   TIMEZONE_OPTIONS,
 } from '../../shared/i18n';
+import { formatMoney } from '../../shared/billing';
+import {
+  buildInternationalPhone,
+  findCountryByCodeOrName,
+  getCountriesSorted,
+  getDialCodeForCountry,
+  getUniqueDialCodeOptions,
+  inferDefaultCountryCodeFromTimezone,
+  splitPhoneWithDialCode,
+} from '../../shared/countries';
 import { PasswordInput } from '../components/PasswordInput';
+import { getUiCopy } from '../i18n/uiCopy';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
@@ -54,21 +66,6 @@ type SettingsCategoryId =
   | 'sessions'
   | 'preferences'
   | 'privacy';
-
-const COUNTRY_OPTIONS = [
-  'Sénégal',
-  'Côte d’Ivoire',
-  'Mali',
-  'Burkina Faso',
-  'Bénin',
-  'Togo',
-  'Cameroun',
-  'Maroc',
-  'France',
-  'Canada',
-  'États-Unis',
-  'International / Autre',
-];
 
 const SECTOR_OPTIONS = [
   { value: '', fr: 'Sélectionner un secteur', en: 'Select sector' },
@@ -103,6 +100,9 @@ export const SettingsPage: React.FC = () => {
   } = useNexus();
 
   const isFr = settings.language === 'fr';
+  const copy = getUiCopy(settings.language);
+  const countriesList = getCountriesSorted(settings.language);
+  const dialCodeOptions = getUniqueDialCodeOptions(settings.language);
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(
     user ? 'account' : 'locale'
   );
@@ -127,8 +127,13 @@ export const SettingsPage: React.FC = () => {
   const [profile, setProfile] = useState<ClientProfile | null>(null);
   const [profFullName, setProfFullName] = useState('');
   const [profOrg, setProfOrg] = useState('');
+  const [profDialCode, setProfDialCode] = useState(() =>
+    getDialCodeForCountry(inferDefaultCountryCodeFromTimezone(settings.timezone))
+  );
   const [profPhone, setProfPhone] = useState('');
-  const [profCountry, setProfCountry] = useState('Sénégal');
+  const [profCountry, setProfCountry] = useState(() =>
+    inferDefaultCountryCodeFromTimezone(settings.timezone)
+  );
   const [profSector, setProfSector] = useState('');
   const [profAvatar, setProfAvatar] = useState('');
   const [profSecAlerts, setProfSecAlerts] = useState(true);
@@ -193,11 +198,19 @@ export const SettingsPage: React.FC = () => {
 
     if (profRes.ok && profRes.data?.profile) {
       const p = profRes.data.profile;
+      const matchedCountry = findCountryByCodeOrName(p.country);
+      const resolvedCountryCode =
+        matchedCountry?.code ?? inferDefaultCountryCodeFromTimezone(p.timezone || settings.timezone);
+      const phoneParts = splitPhoneWithDialCode(
+        p.phone || '',
+        getDialCodeForCountry(resolvedCountryCode)
+      );
       setProfile(p);
       setProfFullName(p.fullName);
       setProfOrg(p.organization || '');
-      setProfPhone(p.phone || '');
-      setProfCountry(p.country || 'Sénégal');
+      setProfCountry(resolvedCountryCode);
+      setProfDialCode(phoneParts.dialCode);
+      setProfPhone(phoneParts.nationalNumber);
       setProfSector(p.sector || '');
       setProfAvatar(p.avatarData || '');
       setProfSecAlerts(p.securityNotificationsEnabled);
@@ -340,6 +353,8 @@ export const SettingsPage: React.FC = () => {
     e.preventDefault();
     setFeedback(null);
     setBusy(true);
+    const matchedCountry = findCountryByCodeOrName(profCountry);
+    const combinedPhone = buildInternationalPhone(profDialCode, profPhone) ?? '';
     const res = await apiRequest<{ profile?: ClientProfile; user?: AuthUser }>(
       '/api/account/profile',
       {
@@ -347,8 +362,8 @@ export const SettingsPage: React.FC = () => {
         body: JSON.stringify({
           fullName: profFullName,
           organization: profOrg,
-          phone: profPhone,
-          country: profCountry,
+          phone: combinedPhone,
+          country: matchedCountry?.nameEn || profCountry,
           sector: profSector,
           avatarData: profAvatar,
           securityNotificationsEnabled: profSecAlerts,
@@ -874,33 +889,52 @@ export const SettingsPage: React.FC = () => {
                           htmlFor="prof-phone"
                           className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                         >
-                          {isFr ? 'Téléphone professionnel' : 'Business Phone'}
+                          {copy.phoneNumberLabel}
                         </label>
-                        <input
-                          id="prof-phone"
-                          type="tel"
-                          value={profPhone}
-                          onChange={(e) => setProfPhone(e.target.value)}
-                          placeholder="+221 77 000 00 00"
-                          className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white"
-                        />
+                        <div className="flex gap-2" dir="ltr">
+                          <select
+                            aria-label={copy.dialCodeLabel}
+                            value={profDialCode}
+                            onChange={(e) => setProfDialCode(e.target.value)}
+                            className="w-32 shrink-0 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-2 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                          >
+                            {dialCodeOptions.map((opt) => (
+                              <option key={`${opt.dialCode}-${opt.countryCode}`} value={opt.dialCode}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            id="prof-phone"
+                            type="tel"
+                            dir="ltr"
+                            value={profPhone}
+                            onChange={(e) => setProfPhone(e.target.value)}
+                            placeholder={copy.phonePlaceholder}
+                            className="w-full min-w-0 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-sm text-slate-900 dark:text-white"
+                          />
+                        </div>
                       </div>
                       <div>
                         <label
                           htmlFor="prof-country"
                           className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                         >
-                          {isFr ? 'Pays' : 'Country'}
+                          {copy.countryLabel}
                         </label>
                         <select
                           id="prof-country"
                           value={profCountry}
-                          onChange={(e) => setProfCountry(e.target.value)}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            setProfCountry(nextCode);
+                            setProfDialCode(getDialCodeForCountry(nextCode));
+                          }}
                           className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 text-sm text-slate-900 dark:text-white"
                         >
-                          {COUNTRY_OPTIONS.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
+                          {countriesList.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.localizedName} ({c.dialCode})
                             </option>
                           ))}
                         </select>
@@ -1038,10 +1072,21 @@ export const SettingsPage: React.FC = () => {
               onSubmit={handleSaveLocale}
               className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 sm:p-6 space-y-5"
             >
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                <Globe className="h-4 w-4 text-blue-500" aria-hidden="true" />
-                <span>{t.settings.catLocale}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                <span className="inline-flex items-center gap-2">
+                  <Globe className="h-4 w-4 text-blue-500" aria-hidden="true" />
+                  <span>{t.settings.catLocale}</span>
+                </span>
+                {isRtlLanguage(language) && (
+                  <span className="rounded border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                    {copy.rtlActiveBadge}
+                  </span>
+                )}
               </div>
+
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {copy.accountLanguageSavedHint}
+              </p>
 
               {isRtlLanguage(language) && (
                 <div
@@ -1139,19 +1184,44 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {isFr ? 'Aperçu horodaté :' : 'Live timestamp preview:'}
-                </span>
-                <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                  {formatDateWithLocale(new Date(), {
-                    language,
-                    timezone,
-                    dateFormat,
-                    includeTime: true,
-                  })}{' '}
-                  ({timezone})
-                </span>
+              <div
+                data-testid="locale-live-preview"
+                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2 text-xs"
+              >
+                <div className="font-semibold text-slate-800 dark:text-slate-200">
+                  {copy.liveFormatPreviewTitle} ({timezone})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-3 py-2">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {copy.liveFormatDateLabel}
+                    </div>
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                      {formatDateWithLocale(new Date(), {
+                        language,
+                        timezone,
+                        dateFormat,
+                        includeTime: true,
+                      })}
+                    </div>
+                  </div>
+                  <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-3 py-2">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {copy.liveFormatNumberLabel}
+                    </div>
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                      {formatNumberWithLocale(12500.5, language)}
+                    </div>
+                  </div>
+                  <div className="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] px-3 py-2">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {copy.liveFormatCurrencyLabel}
+                    </div>
+                    <div className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                      {formatMoney(5000, currency, language)} / {formatMoney(10000, currency, language)}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <button

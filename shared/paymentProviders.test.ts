@@ -2,13 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_PAYMENT_METHODS,
+  PAYPAL_SANDBOX_API_BASE,
   buildAdminPayoutSummary,
+  convertFcfaForPayPal,
   formatPayPalAmountValue,
   getMultiProviderReadiness,
+  isPayPalSupportedCurrency,
   isTrustedProviderCheckoutUrl,
   isValidPaymentMethod,
   maskPhoneNumber,
   redactSensitiveValues,
+  resolvePayPalApiBase,
+  resolvePayPalCheckoutCurrency,
   resolveProviderForMethod,
 } from './paymentProviders.ts';
 
@@ -53,8 +58,9 @@ test('getMultiProviderReadiness disables all 3 methods when no merchant credenti
   assert.deepEqual(readiness.providers.paypal.missingKeys, [
     'PAYPAL_CLIENT_ID',
     'PAYPAL_CLIENT_SECRET',
-    'PAYPAL_WEBHOOK_ID',
   ]);
+  assert.equal(readiness.providers.paypal.webhookConfigured, false);
+  assert.equal(readiness.providers.paypal.environment, 'sandbox');
   assert.equal(readiness.providers.paypal.webhookUrl, 'https://nexus.sn/api/payments/paypal/webhook');
 });
 
@@ -79,19 +85,29 @@ test('getMultiProviderReadiness and resolveProviderForMethod enable each configu
   assert.equal(omOnly.methods.find((m) => m.method === 'wave')?.enabled, false);
   assert.equal(omOnly.methods.find((m) => m.method === 'paypal')?.enabled, false);
 
-  const paypalOnly = getMultiProviderReadiness({
+  // PayPal Sandbox checkout & capture only requires PAYPAL_CLIENT_ID + PAYPAL_CLIENT_SECRET (PAYPAL_WEBHOOK_ID optional)
+  const paypalNoWebhook = getMultiProviderReadiness({
+    PAYPAL_CLIENT_ID: 'pp_id',
+    PAYPAL_CLIENT_SECRET: 'pp_secret',
+  });
+  assert.equal(paypalNoWebhook.providers.paypal.configured, true);
+  assert.equal(paypalNoWebhook.providers.paypal.webhookConfigured, false);
+  assert.equal(paypalNoWebhook.providers.paypal.environment, 'sandbox');
+  assert.equal(paypalNoWebhook.methods.find((m) => m.method === 'paypal')?.enabled, true);
+
+  const paypalWithWebhook = getMultiProviderReadiness({
     PAYPAL_CLIENT_ID: 'pp_id',
     PAYPAL_CLIENT_SECRET: 'pp_secret',
     PAYPAL_WEBHOOK_ID: 'pp_wh',
   });
-  assert.equal(paypalOnly.providers.paypal.configured, true);
-  assert.equal(paypalOnly.methods.find((m) => m.method === 'paypal')?.enabled, true);
+  assert.equal(paypalWithWebhook.providers.paypal.configured, true);
+  assert.equal(paypalWithWebhook.providers.paypal.webhookConfigured, true);
+  assert.equal(paypalWithWebhook.methods.find((m) => m.method === 'paypal')?.enabled, true);
   assert.equal(
     resolveProviderForMethod(
       {
         PAYPAL_CLIENT_ID: 'pp_id',
         PAYPAL_CLIENT_SECRET: 'pp_secret',
-        PAYPAL_WEBHOOK_ID: 'pp_wh',
       },
       'paypal'
     ).provider,
@@ -102,12 +118,16 @@ test('getMultiProviderReadiness and resolveProviderForMethod enable each configu
       {
         PAYPAL_CLIENT_ID: 'pp_id',
         PAYPAL_CLIENT_SECRET: 'pp_secret',
-        PAYPAL_WEBHOOK_ID: 'pp_wh',
       },
       'orange_money'
     ).provider,
     null
   );
+
+  // Strictly locked to PayPal REST Sandbox even if envMode='live'
+  assert.equal(resolvePayPalApiBase(), PAYPAL_SANDBOX_API_BASE);
+  assert.equal(resolvePayPalApiBase('sandbox'), PAYPAL_SANDBOX_API_BASE);
+  assert.equal(resolvePayPalApiBase('live'), PAYPAL_SANDBOX_API_BASE);
 });
 
 test('isTrustedProviderCheckoutUrl permits only official Wave, Orange Money, and PayPal HTTPS hosts', () => {
@@ -162,5 +182,32 @@ test('formatPayPalAmountValue handles zero-decimal XOF and decimal currencies cl
   assert.deepEqual(formatPayPalAmountValue(10, 'usd'), {
     currencyCode: 'USD',
     value: '10.00',
+  });
+});
+
+test('PayPal rejects unsupported XOF and converts FCFA cleanly to EUR, USD, and supported currencies', () => {
+  assert.equal(isPayPalSupportedCurrency('EUR'), true);
+  assert.equal(isPayPalSupportedCurrency('usd'), true);
+  assert.equal(isPayPalSupportedCurrency('GBP'), true);
+  assert.equal(isPayPalSupportedCurrency('XOF'), false);
+
+  assert.equal(resolvePayPalCheckoutCurrency(undefined, 'XOF'), 'EUR');
+  assert.equal(resolvePayPalCheckoutCurrency('USD', 'EUR'), 'USD');
+  assert.equal(resolvePayPalCheckoutCurrency('XOF', 'USD'), 'USD');
+
+  assert.deepEqual(convertFcfaForPayPal(5000, 'EUR'), {
+    currencyCode: 'EUR',
+    amountValue: 7.62,
+    value: '7.62',
+  });
+  assert.deepEqual(convertFcfaForPayPal(10000, 'USD'), {
+    currencyCode: 'USD',
+    amountValue: 16.67,
+    value: '16.67',
+  });
+  assert.deepEqual(convertFcfaForPayPal(2000, 'XOF', 'XOF'), {
+    currencyCode: 'EUR',
+    amountValue: 3.05,
+    value: '3.05',
   });
 });

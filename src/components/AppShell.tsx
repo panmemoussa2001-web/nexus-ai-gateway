@@ -36,6 +36,8 @@ import { SUPPORTED_LANGUAGES } from '../../shared/i18n';
 import { useNexus } from '../state/NexusContext';
 import { Language, PageId } from '../types/nexus';
 import { NexusLogo } from './NexusLogo';
+import { PWAInstallButton } from './PWAInstallButton';
+import { OfflineIndicator } from './OfflineIndicator';
 
 interface NavItem {
   id: PageId;
@@ -156,15 +158,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#070D1A] dark:text-slate-100 flex flex-col">
         <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#070D1A]/95 backdrop-blur-sm">
-          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 lg:px-8">
             {/* Zone 1: Brand Wordmark */}
             <button
               type="button"
               onClick={() => handleSelectPage('landing')}
-              className="flex items-center gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 sm:gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md min-w-0 shrink"
             >
               <NexusLogo size={26} />
-              <span className="font-display text-sm sm:text-base font-semibold tracking-normal text-slate-900 dark:text-white">
+              <span className="font-display text-xs sm:text-base font-semibold tracking-normal text-slate-900 dark:text-white truncate">
                 {settings.appName}
               </span>
             </button>
@@ -211,9 +213,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             </nav>
 
-            {/* Zone 3: Language Switcher + 1 primary CTA + mobile menu toggle */}
-            <div className="flex items-center gap-2 shrink-0">
-              <label className="relative inline-flex items-center">
+            {/* Zone 3: Language Switcher + PWA Install + 1 primary CTA + mobile menu toggle */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <PWAInstallButton language={settings.language} compact className="hidden sm:inline-flex" />
+              <label className="relative hidden sm:inline-flex items-center">
                 <Globe
                   className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-400"
                   aria-hidden="true"
@@ -223,7 +226,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   data-testid="landing-language-select"
                   value={settings.language}
                   onChange={(e) => handleLanguageChange(e.target.value)}
-                  className="h-9 max-w-[104px] sm:max-w-[140px] rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] ps-8 pe-2 text-xs font-medium text-slate-800 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="h-9 max-w-[140px] rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0E1729] ps-8 pe-2 text-xs font-medium text-slate-800 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {SUPPORTED_LANGUAGES.map((lang) => (
                     <option key={lang.code} value={lang.code}>
@@ -235,7 +238,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <button
                 type="button"
                 onClick={() => handleSelectPage(user ? 'dashboard' : 'login')}
-                className="rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
+                className="rounded-md bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 whitespace-nowrap shrink-0"
               >
                 {user ? t.common.openDashboard : t.nav.login}
               </button>
@@ -244,7 +247,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label="Toggle navigation menu"
                 aria-expanded={mobileMenuOpen}
-                className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               >
                 {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
               </button>
@@ -256,6 +259,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               aria-label="Mobile Navigation"
               className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1325] px-4 py-3 space-y-4 max-h-[80vh] overflow-y-auto"
             >
+              <div className="flex flex-col gap-2">
+                <label className="relative flex items-center">
+                  <Globe
+                    className="pointer-events-none absolute start-3 h-3.5 w-3.5 text-slate-500 dark:text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <select
+                    aria-label={t.settings.languageLabel}
+                    data-testid="landing-mobile-language-select"
+                    value={settings.language}
+                    onChange={(e) => handleLanguageChange(e.target.value)}
+                    className="w-full h-10 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0E1729] ps-9 pe-3 text-xs font-medium text-slate-800 dark:text-slate-200"
+                  >
+                    {SUPPORTED_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.nativeLabel}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <PWAInstallButton language={settings.language} className="w-full justify-center" />
+              </div>
               {navGroups.map((group) => (
                 <div key={group.label} className="space-y-1">
                   <div className="px-3 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -293,6 +318,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </header>
 
         <main className="flex-1">{children}</main>
+        <OfflineIndicator language={settings.language} />
       </div>
     );
   }
@@ -415,6 +441,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <PWAInstallButton language={settings.language} compact className="hidden md:inline-flex" />
             {currentPage !== 'simulator' && (
               <button
                 type="button"
@@ -490,7 +517,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   </div>
                 ))}
               </nav>
-              <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3">
+              <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2.5">
+                <PWAInstallButton language={settings.language} className="w-full justify-center" />
                 <label className="flex items-center gap-2">
                   <Globe className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
                   <select
@@ -538,6 +566,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
           {children}
         </main>
+        <OfflineIndicator language={settings.language} />
       </div>
     </div>
   );

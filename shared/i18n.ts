@@ -127,22 +127,32 @@ export const DATE_FORMAT_OPTIONS: DateFormatCode[] = [
 ];
 
 export const TIMEZONE_OPTIONS: string[] = [
+  'UTC',
   'Africa/Dakar',
   'Africa/Abidjan',
   'Africa/Casablanca',
   'Africa/Lagos',
-  'UTC',
+  'Africa/Cairo',
+  'Africa/Johannesburg',
   'Europe/Paris',
   'Europe/London',
   'Europe/Berlin',
   'Europe/Madrid',
+  'Europe/Rome',
+  'Europe/Lisbon',
   'Europe/Istanbul',
+  'Europe/Moscow',
   'America/New_York',
   'America/Toronto',
+  'America/Mexico_City',
   'America/Sao_Paulo',
   'Asia/Dubai',
+  'Asia/Riyadh',
+  'Asia/Kolkata',
+  'Asia/Singapore',
   'Asia/Shanghai',
   'Asia/Tokyo',
+  'Australia/Sydney',
 ];
 
 export function normalizeLanguage(raw?: string | null, fallback: Language = 'fr'): Language {
@@ -198,6 +208,20 @@ export function normalizeTimezone(raw?: string | null, fallback = 'Africa/Dakar'
     return candidate;
   } catch {
     return fallback;
+  }
+}
+
+export function formatNumberWithLocale(
+  value: number,
+  lang?: string | null,
+  options?: Intl.NumberFormatOptions
+): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const locale = getBcp47Locale(lang);
+  try {
+    return new Intl.NumberFormat(locale, options).format(safe);
+  } catch {
+    return String(safe);
   }
 }
 

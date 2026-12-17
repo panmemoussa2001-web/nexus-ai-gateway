@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, KeyRound, Webhook } from 'lucide-react';
+import { getUiCopy } from '../i18n/uiCopy';
 import { useNexus } from '../state/NexusContext';
 import type { MultiProviderReadiness, PaymentProviderCode, WaveReadiness } from '../types/nexus';
 
@@ -18,6 +19,7 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
 }) => {
   const { settings, t } = useNexus();
   const isFr = settings.language === 'fr';
+  const copy = getUiCopy(settings.language);
 
   if (multiReadiness) {
     if (multiReadiness.anyConfigured && compact) {
@@ -67,7 +69,7 @@ export const WaveConfigBanner: React.FC<WaveConfigBannerProps> = ({
                       </span>
                     ) : (
                       <span className="font-mono text-[11px] text-amber-700 dark:text-amber-300">
-                        {isFr ? 'Configuration requise' : 'Setup required'}
+                        {copy.setupRequiredBadge}
                       </span>
                     )}
                   </div>

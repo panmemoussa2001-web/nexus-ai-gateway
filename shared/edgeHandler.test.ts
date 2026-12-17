@@ -796,3 +796,322 @@ test('wrangler.toml preserves real D1 nexus-auth-db binding and contains no secr
   assert.match(wranglerContent, /migrations_dir\s*=\s*"migrations"/);
   assert.equal(/SESSION_SECRET\s*=/.test(wranglerContent), false);
 });
+
+test('Worker PayPal Sandbox lifecycle: readiness, checkout order, unapproved capture guard, server capture -> D1 subscription, cancel endpoint, zero secret leak', async () => {
+  const { d1, rawDb } = createSqliteD1Mock(true);
+  const originalFetch = globalThis.fetch;
+  const paypalSecret = 'pp-worker-sandbox-secret-never-leak-2026';
+  const latestCodeByEmail: Record<string, string> = {};
+  const mockOrders: Record<
+    string,
+    {
+      id: string;
+      status: 'CREATED' | 'APPROVED' | 'COMPLETED';
+      currency: string;
+      value: string;
+      referenceId: string;
+      captureId: string | null;
+    }
+  > = {};
+  const paypalApiUrlsCalled: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    if (url === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { to?: string[]; text?: string; html?: string };
+      const recipient = (payload.to?.[0] ?? '').toLowerCase();
+      const match = `${payload.text ?? ''} ${payload.html ?? ''}`.match(/\b(\d{6})\b/);
+      if (recipient && match) latestCodeByEmail[recipient] = match[1];
+      return new Response(JSON.stringify({ id: 're-pp-test-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.startsWith('https://api-m.sandbox.paypal.com/')) {
+      paypalApiUrlsCalled.push(`${method} ${url}`);
+      if (url.endsWith('/v1/oauth2/token') && method === 'POST') {
+        return new Response(JSON.stringify({ access_token: 'pp_worker_tok' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/v2/checkout/orders') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          purchase_units: Array<{ reference_id: string; amount: { currency_code: string; value: string } }>;
+        };
+        const unit = body.purchase_units[0];
+        const id = `PP-WRK-${Object.keys(mockOrders).length + 1}`;
+        mockOrders[id] = {
+          id,
+          status: 'CREATED',
+          currency: unit.amount.currency_code,
+          value: unit.amount.value,
+          referenceId: unit.reference_id,
+          captureId: null,
+        };
+        return new Response(
+          JSON.stringify({
+            id,
+            status: 'PAYER_ACTION_REQUIRED',
+            links: [{ rel: 'payer-action', href: `https://www.sandbox.paypal.com/checkoutnow?token=${id}` }],
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/v2/checkout/orders/') && url.endsWith('/capture') && method === 'POST') {
+        const id = decodeURIComponent(url.split('/v2/checkout/orders/')[1].replace('/capture', ''));
+        const order = mockOrders[id];
+        if (!order) return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
+        order.status = 'COMPLETED';
+        order.captureId = `CAP-WRK-${id}`;
+        return new Response(
+          JSON.stringify({
+            id: order.id,
+            status: 'COMPLETED',
+            purchase_units: [
+              {
+                reference_id: order.referenceId,
+                custom_id: order.referenceId,
+                payments: {
+                  captures: [
+                    {
+                      id: order.captureId,
+                      status: 'COMPLETED',
+                      amount: { currency_code: order.currency, value: order.value },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/v2/checkout/orders/') && method === 'GET') {
+        const id = decodeURIComponent(url.split('/v2/checkout/orders/')[1]);
+        const order = mockOrders[id];
+        if (!order) return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
+        return new Response(
+          JSON.stringify({
+            id: order.id,
+            status: order.status,
+            purchase_units: [
+              {
+                reference_id: order.referenceId,
+                custom_id: order.referenceId,
+                amount: { currency_code: order.currency, value: order.value },
+                payments: order.captureId
+                  ? {
+                      captures: [
+                        {
+                          id: order.captureId,
+                          status: 'COMPLETED',
+                          amount: { currency_code: order.currency, value: order.value },
+                        },
+                      ],
+                    }
+                  : undefined,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+    return new Response(JSON.stringify({ message: `Unexpected URL ${url}` }), { status: 500 });
+  }) as typeof fetch;
+
+  try {
+    const env: EdgeEnv & { ASSETS: { fetch(request: Request): Promise<Response> } } = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      RESEND_API_KEY: 're_test_key',
+      MAIL_FROM: 'NEXUS AI GATEWAY <auth@example.com>',
+      PAYPAL_CLIENT_ID: 'pp-worker-sandbox-client-id',
+      PAYPAL_CLIENT_SECRET: paypalSecret,
+      PAYPAL_ENV: 'live', // Must still call api-m.sandbox.paypal.com exclusively
+      PAYPAL_CURRENCY: 'EUR',
+      APP_URL: 'https://nexus-ai-gateway.example.workers.dev',
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+    const origin = 'https://nexus-ai-gateway.example.workers.dev';
+
+    // 1. Register + verify user
+    await worker.fetch(
+      new Request(`${origin}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({
+          fullName: 'Mariama Sow',
+          email: 'mariama@example.sn',
+          organization: 'Dakar AI',
+          password: 'Password2026!',
+          confirmPassword: 'Password2026!',
+        }),
+      }),
+      env
+    );
+    const verRes = await worker.fetch(
+      new Request(`${origin}/api/auth/verify-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({
+          email: 'mariama@example.sn',
+          code: latestCodeByEmail['mariama@example.sn'],
+        }),
+      }),
+      env
+    );
+    assert.equal(verRes.status, 200);
+    const cookieHeader = (verRes.headers.get('set-cookie') ?? '').split(';')[0];
+    assert.ok(cookieHeader.includes('nexus_session='));
+
+    // 2. /api/payments/readiness enables paypal in sandbox without PAYPAL_WEBHOOK_ID and never exposes secret
+    const readinessRes = await worker.fetch(new Request(`${origin}/api/payments/readiness`), env);
+    assert.equal(readinessRes.status, 200);
+    const readinessText = await readinessRes.text();
+    assert.equal(readinessText.includes(paypalSecret), false);
+    const readinessPayload = JSON.parse(readinessText) as {
+      multiProviderReadiness: {
+        anyConfigured: boolean;
+        providers: { paypal: { configured: boolean; webhookConfigured?: boolean; environment?: string } };
+        methods: Array<{ method: string; enabled: boolean }>;
+      };
+    };
+    const readiness = readinessPayload.multiProviderReadiness;
+    assert.equal(readiness.anyConfigured, true);
+    assert.equal(readiness.providers.paypal.configured, true);
+    assert.equal(readiness.providers.paypal.webhookConfigured, false);
+    assert.equal(readiness.providers.paypal.environment, 'sandbox');
+    assert.equal(readiness.methods.find((m) => m.method === 'paypal')?.enabled, true);
+
+    // 3. Create PayPal Sandbox checkout order for PRO (10 000 FCFA -> 15.24 EUR)
+    const checkoutRes = await worker.fetch(
+      new Request(`${origin}/api/billing/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
+        body: JSON.stringify({
+          kind: 'subscription',
+          planCode: 'PRO',
+          paymentMethod: 'paypal',
+          paypalCurrency: 'EUR',
+        }),
+      }),
+      env
+    );
+    assert.equal(checkoutRes.status, 201);
+    const checkoutText = await checkoutRes.text();
+    assert.equal(checkoutText.includes(paypalSecret), false);
+    const checkout = JSON.parse(checkoutText) as {
+      payment: {
+        id: string;
+        orderReference: string;
+        providerSessionId: string;
+        providerAmount: number;
+        providerCurrency: string;
+        checkoutUrl: string;
+      };
+    };
+    assert.equal(checkout.payment.providerCurrency, 'EUR');
+    assert.equal(checkout.payment.providerAmount, 15.24);
+    assert.match(checkout.payment.checkoutUrl, /^https:\/\/www\.sandbox\.paypal\.com\//);
+
+    // 4. Forged capture before approval stays pending
+    const forgedCapRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/capture`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
+        body: JSON.stringify({
+          orderReference: checkout.payment.orderReference,
+          providerOrderId: checkout.payment.providerSessionId,
+        }),
+      }),
+      env
+    );
+    assert.equal(forgedCapRes.status, 200);
+    const forgedCap = (await forgedCapRes.json()) as { payment: { status: string } };
+    assert.equal(forgedCap.payment.status, 'pending');
+
+    // 5. Simulate user approval on PayPal Sandbox -> Worker captures & activates PRO
+    mockOrders[checkout.payment.providerSessionId].status = 'APPROVED';
+    const captureRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/capture`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
+        body: JSON.stringify({
+          orderReference: checkout.payment.orderReference,
+          providerOrderId: checkout.payment.providerSessionId,
+        }),
+      }),
+      env
+    );
+    assert.equal(captureRes.status, 200);
+    const captureText = await captureRes.text();
+    assert.equal(captureText.includes(paypalSecret), false);
+    const captureJson = JSON.parse(captureText) as {
+      payment: { status: string; providerCaptureId: string; paidAt: string };
+    };
+    assert.equal(captureJson.payment.status, 'succeeded');
+    assert.equal(captureJson.payment.providerCaptureId, `CAP-WRK-${checkout.payment.providerSessionId}`);
+    assert.ok(captureJson.payment.paidAt);
+
+    // Verify all PayPal HTTP requests targeted Sandbox API exclusively
+    assert.ok(paypalApiUrlsCalled.length >= 3);
+    assert.ok(paypalApiUrlsCalled.every((call) => call.includes('https://api-m.sandbox.paypal.com/')));
+
+    // 6. Verify billing overview reflects active PRO subscription & transaction ID
+    const ovRes = await worker.fetch(
+      new Request(`${origin}/api/billing/overview`, { headers: { Cookie: cookieHeader } }),
+      env
+    );
+    assert.equal(ovRes.status, 200);
+    const ovPayload = (await ovRes.json()) as {
+      overview: {
+        subscription: { status: string; planCode: string } | null;
+        payments: Array<{ status: string; providerCaptureId: string | null }>;
+      };
+    };
+    assert.equal(ovPayload.overview.subscription?.status, 'active');
+    assert.equal(ovPayload.overview.subscription?.planCode, 'PRO');
+    assert.equal(ovPayload.overview.payments[0]?.providerCaptureId, captureJson.payment.providerCaptureId);
+
+    // 7. Create another order & cancel it cleanly via /api/payments/paypal/cancel
+    const order2Res = await worker.fetch(
+      new Request(`${origin}/api/billing/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
+        body: JSON.stringify({
+          kind: 'extra_agent',
+          extraAgentsCount: 1,
+          paymentMethod: 'paypal',
+          paypalCurrency: 'USD',
+        }),
+      }),
+      env
+    );
+    assert.equal(order2Res.status, 201);
+    const order2 = (await order2Res.json()) as {
+      payment: { id: string; orderReference: string; providerSessionId: string };
+    };
+
+    const cancelRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
+        body: JSON.stringify({
+          orderReference: order2.payment.orderReference,
+          providerOrderId: order2.payment.providerSessionId,
+        }),
+      }),
+      env
+    );
+    assert.equal(cancelRes.status, 200);
+    const cancelJson = (await cancelRes.json()) as { payment: { status: string }; message: string };
+    assert.equal(cancelJson.payment.status, 'failed');
+    assert.match(cancelJson.message, /annulé/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rawDb.close();
+  }
+});

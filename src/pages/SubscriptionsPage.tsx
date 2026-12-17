@@ -16,7 +16,10 @@ import {
   formatMoney,
 } from '../../shared/billing';
 import { CURRENCY_OPTIONS } from '../../shared/i18n';
-import { isTrustedProviderCheckoutUrl } from '../../shared/paymentProviders';
+import {
+  convertFcfaForPayPal,
+  isTrustedProviderCheckoutUrl,
+} from '../../shared/paymentProviders';
 import {
   formatPaymentMethodLabel,
   formatProviderLabel,
@@ -24,6 +27,7 @@ import {
   PaymentMethodSelector,
 } from '../components/PaymentMethodSelector';
 import { WaveConfigBanner } from '../components/WaveConfigBanner';
+import { getUiCopy } from '../i18n/uiCopy';
 import { apiRequest } from '../lib/apiClient';
 import { useNexus } from '../state/NexusContext';
 import type {
@@ -52,12 +56,14 @@ export const SubscriptionsPage: React.FC = () => {
     settings,
     updateLocalePreferences,
     startWaveCheckout,
+    verifyWavePayment,
     refreshBillingOverview,
     navigate,
     t,
   } = useNexus();
 
   const isFr = settings.language === 'fr';
+  const copy = getUiCopy(settings.language);
   const activeCurrency = settings.currency ?? 'XOF';
   const formatPrice = (fcfa: number) => formatMoney(fcfa, activeCurrency, settings.language);
   const formatCanonicalRef = (fcfa: number) =>
@@ -70,6 +76,9 @@ export const SubscriptionsPage: React.FC = () => {
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodCode>(() =>
     getDefaultSelectedMethod(multiReadiness)
   );
+  const [paypalCurrency, setPaypalCurrency] = useState<'EUR' | 'USD'>(() =>
+    activeCurrency === 'USD' ? 'USD' : 'EUR'
+  );
   const [submittingPlan, setSubmittingPlan] = useState<PlanCode | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<{
@@ -79,11 +88,17 @@ export const SubscriptionsPage: React.FC = () => {
     configMessage?: string;
   } | null>(null);
   const [annualOrderNotice, setAnnualOrderNotice] = useState<{
+    paymentId?: string;
     orderReference: string;
     amountFcfa: number;
     checkoutUrl: string | null;
     provider: string;
     label: string;
+  } | null>(null);
+  const [verifyingOrder, setVerifyingOrder] = useState(false);
+  const [verifyFeedback, setVerifyFeedback] = useState<{
+    type: 'ok' | 'warn' | 'err';
+    text: string;
   } | null>(null);
 
   // Annual quotes + 10-stream enterprise catalog
@@ -185,8 +200,11 @@ export const SubscriptionsPage: React.FC = () => {
 
     if (billingCycle === 'annual') {
       setSubmittingPlan(planCode);
+      setCheckoutError(null);
+      setVerifyFeedback(null);
       const res = await apiRequest<{
         ok: boolean;
+        paymentId?: string;
         orderReference: string;
         amountFcfa: number;
         checkoutUrl: string | null;
@@ -199,6 +217,7 @@ export const SubscriptionsPage: React.FC = () => {
           planCode,
           extraAgentsCount: extraForOrder,
           paymentMethod: selectedMethod,
+          paypalCurrency: selectedMethod === 'paypal' ? paypalCurrency : undefined,
         }),
       });
       setSubmittingPlan(null);
@@ -212,6 +231,7 @@ export const SubscriptionsPage: React.FC = () => {
         return;
       }
       setAnnualOrderNotice({
+        paymentId: res.data.paymentId,
         orderReference: res.data.orderReference,
         amountFcfa: res.data.amountFcfa,
         checkoutUrl: res.data.checkoutUrl,
@@ -232,6 +252,7 @@ export const SubscriptionsPage: React.FC = () => {
       kind: isUpgrade ? 'upgrade' : 'subscription',
       planCode,
       paymentMethod: selectedMethod,
+      paypalCurrency: selectedMethod === 'paypal' ? paypalCurrency : undefined,
       extraAgentsCount: extraForOrder,
     });
     setSubmittingPlan(null);
@@ -261,10 +282,12 @@ export const SubscriptionsPage: React.FC = () => {
       navigate('account');
       return;
     }
+    setVerifyFeedback(null);
     const qty = Math.max(1, catalogQtyByCode[item.code] ?? 1);
     setBuyingServiceCode(item.code);
     const res = await apiRequest<{
       ok: boolean;
+      paymentId?: string;
       orderReference: string;
       amountFcfa: number;
       checkoutUrl: string | null;
@@ -277,6 +300,7 @@ export const SubscriptionsPage: React.FC = () => {
         serviceCode: item.code,
         quantity: qty,
         paymentMethod: selectedMethod,
+        paypalCurrency: selectedMethod === 'paypal' ? paypalCurrency : undefined,
       }),
     });
     setBuyingServiceCode(null);
@@ -290,6 +314,7 @@ export const SubscriptionsPage: React.FC = () => {
       return;
     }
     setAnnualOrderNotice({
+      paymentId: res.data.paymentId,
       orderReference: res.data.orderReference,
       amountFcfa: res.data.amountFcfa,
       checkoutUrl: res.data.checkoutUrl,
@@ -297,6 +322,47 @@ export const SubscriptionsPage: React.FC = () => {
       label: `${isFr ? item.nameFr : item.nameEn} (×${qty})`,
     });
     await refreshBillingOverview();
+  };
+
+  const handleVerifyInlineOrder = async (paymentId: string) => {
+    setVerifyFeedback(null);
+    setVerifyingOrder(true);
+    const res = await verifyWavePayment(paymentId);
+    setVerifyingOrder(false);
+    if (!res.ok) {
+      setVerifyFeedback({
+        type: 'err',
+        text: res.error ?? (isFr ? 'Impossible de vérifier la transaction.' : 'Unable to verify payment.'),
+      });
+      return;
+    }
+    const p = res.payment;
+    if (p?.status === 'succeeded') {
+      setCreatedOrder((prev) => (prev && prev.payment.id === p.id ? { ...prev, payment: p } : prev));
+      setVerifyFeedback({
+        type: 'ok',
+        text: isFr
+          ? `Paiement confirmé et capturé (${p.providerCaptureId || p.orderReference}). Votre abonnement ${p.planCode} est actif.`
+          : `Payment confirmed and captured (${p.providerCaptureId || p.orderReference}). Your ${p.planCode} subscription is active.`,
+      });
+    } else if (p?.status === 'failed' || p?.status === 'expired') {
+      setVerifyFeedback({
+        type: 'err',
+        text:
+          p.failureReason ||
+          res.message ||
+          (isFr ? 'Le paiement a échoué ou a été annulé.' : 'Payment failed or cancelled.'),
+      });
+    } else {
+      setVerifyFeedback({
+        type: 'warn',
+        text:
+          res.message ||
+          (isFr
+            ? 'Paiement toujours en attente. Approuvez d’abord la commande auprès du prestataire puis relancez la vérification.'
+            : 'Payment still pending approval.'),
+      });
+    }
   };
 
   return (
@@ -388,8 +454,8 @@ export const SubscriptionsPage: React.FC = () => {
           className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-900 dark:text-blue-200"
         >
           {isFr
-            ? `Affichage indicatif en ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Le règlement officiel s’effectue en FCFA (XOF).`
-            : `Indicative display in ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Official settlement is processed in FCFA (XOF).`}
+            ? `Affichage en ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Wave et Orange Money facturent en FCFA (XOF) ; PayPal facture en EUR ou USD.`
+            : `Displayed in ${activeCurrency} (1 EUR = ${CONVERSION_RATES_FROM_XOF.EUR} FCFA · 1 USD ≈ ${CONVERSION_RATES_FROM_XOF.USD} FCFA). Wave and Orange Money settle in FCFA (XOF); PayPal settles in EUR or USD.`}
         </div>
       )}
 
@@ -397,6 +463,8 @@ export const SubscriptionsPage: React.FC = () => {
         readiness={multiReadiness}
         selectedMethod={selectedMethod}
         onSelectMethod={setSelectedMethod}
+        paypalCurrency={paypalCurrency}
+        onPaypalCurrencyChange={setPaypalCurrency}
       />
 
       {checkoutError && (
@@ -408,6 +476,22 @@ export const SubscriptionsPage: React.FC = () => {
         </div>
       )}
 
+      {verifyFeedback && (
+        <div
+          role={verifyFeedback.type === 'err' ? 'alert' : 'status'}
+          data-testid="subscriptions-verify-feedback"
+          className={`rounded-lg border px-4 py-3 text-xs sm:text-sm ${
+            verifyFeedback.type === 'ok'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+              : verifyFeedback.type === 'warn'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {verifyFeedback.text}
+        </div>
+      )}
+
       {annualOrderNotice && (
         <section
           aria-label={isFr ? 'Commande annuelle ou service B2B' : 'Annual or B2B order'}
@@ -416,6 +500,7 @@ export const SubscriptionsPage: React.FC = () => {
           <div className="space-y-1">
             <div className="font-mono text-xs text-emerald-600 dark:text-emerald-400">
               {annualOrderNotice.orderReference} · {annualOrderNotice.provider.toUpperCase()}
+              {annualOrderNotice.provider === 'paypal' ? ' (SANDBOX)' : ''}
             </div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               {annualOrderNotice.label} — {formatPrice(annualOrderNotice.amountFcfa)}
@@ -432,10 +517,36 @@ export const SubscriptionsPage: React.FC = () => {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                 >
-                  <span>{t.saas.wavePayBtn}</span>
+                  <span>
+                    {annualOrderNotice.provider === 'paypal'
+                      ? isFr
+                        ? 'Approuver sur PayPal Sandbox'
+                        : 'Approve on PayPal Sandbox'
+                      : t.saas.wavePayBtn}
+                  </span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
               )}
+            {annualOrderNotice.paymentId && (
+              <button
+                type="button"
+                disabled={verifyingOrder}
+                onClick={() => {
+                  void handleVerifyInlineOrder(annualOrderNotice.paymentId!);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
+              >
+                <span>
+                  {verifyingOrder
+                    ? '...'
+                    : annualOrderNotice.provider === 'paypal'
+                      ? isFr
+                        ? 'Vérifier et capturer PayPal'
+                        : 'Verify & Capture PayPal'
+                      : t.saas.waveVerifyBtn}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => navigate('billing')}
@@ -460,7 +571,8 @@ export const SubscriptionsPage: React.FC = () => {
               <div className="font-mono text-xs text-blue-600 dark:text-blue-400">
                 {createdOrder.payment.orderReference} · {createdOrder.invoice.invoiceNumber} ·{' '}
                 {formatPaymentMethodLabel(createdOrder.payment.paymentMethod)} (
-                {formatProviderLabel(createdOrder.payment.provider)})
+                {formatProviderLabel(createdOrder.payment.provider)}
+                {createdOrder.payment.provider === 'paypal' ? ' · Sandbox' : ''})
               </div>
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                 {isFr
@@ -469,28 +581,82 @@ export const SubscriptionsPage: React.FC = () => {
               </h2>
             </div>
 
-            <div className="font-mono text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-              {formatPrice(createdOrder.payment.amountFcfa)}
+            <div className="font-mono text-xl font-bold text-slate-900 dark:text-white tabular-nums text-end">
+              <div>
+                {createdOrder.payment.providerCurrency &&
+                typeof createdOrder.payment.providerAmount === 'number'
+                  ? `${createdOrder.payment.providerAmount.toFixed(2)} ${createdOrder.payment.providerCurrency}`
+                  : formatPrice(createdOrder.payment.amountFcfa)}
+              </div>
+              <div className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                {formatFcfa(createdOrder.payment.amountFcfa, settings.language)}
+              </div>
             </div>
           </div>
 
-          {createdOrder.payment.checkoutUrl &&
-          isTrustedProviderCheckoutUrl(createdOrder.payment.checkoutUrl) ? (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                {t.saas.wavePendingNotice}
-              </p>
-              <a
-                href={createdOrder.payment.checkoutUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors"
+          {createdOrder.payment.status === 'succeeded' ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-emerald-700 dark:text-emerald-300">
+              <span>
+                {isFr
+                  ? `Paiement confirmé (${createdOrder.payment.providerCaptureId || createdOrder.payment.orderReference}). Abonnement ${createdOrder.payment.planCode} actif.`
+                  : `Payment confirmed (${createdOrder.payment.providerCaptureId || createdOrder.payment.orderReference}).`}
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('billing')}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
               >
-                <span>
-                  {t.saas.wavePayBtn} ({formatPaymentMethodLabel(createdOrder.payment.paymentMethod)})
-                </span>
-                <ExternalLink className="h-4 w-4" aria-hidden="true" />
-              </a>
+                <span>{t.nav.billing}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : createdOrder.payment.checkoutUrl &&
+            isTrustedProviderCheckoutUrl(createdOrder.payment.checkoutUrl) ? (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl">
+                {createdOrder.payment.provider === 'paypal'
+                  ? isFr
+                    ? 'Mode Test PayPal Sandbox : approuvez le paiement dans la fenêtre PayPal puis revenez ou cliquez sur « Vérifier et capturer via PayPal » pour activer votre abonnement côté serveur.'
+                    : 'PayPal Sandbox Test Mode: approve payment in PayPal, then verify & capture server-side.'
+                  : t.saas.wavePendingNotice}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={createdOrder.payment.checkoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="provider-checkout-link"
+                  className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors"
+                >
+                  <span>
+                    {createdOrder.payment.provider === 'paypal'
+                      ? isFr
+                        ? 'Approuver sur PayPal Sandbox'
+                        : 'Approve on PayPal Sandbox'
+                      : `${t.saas.wavePayBtn} (${formatPaymentMethodLabel(createdOrder.payment.paymentMethod)})`}
+                  </span>
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  disabled={verifyingOrder}
+                  data-testid="verify-created-order-btn"
+                  onClick={() => {
+                    void handleVerifyInlineOrder(createdOrder.payment.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/40 bg-blue-500/10 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
+                >
+                  <span>
+                    {verifyingOrder
+                      ? '...'
+                      : createdOrder.payment.provider === 'paypal'
+                        ? isFr
+                          ? 'Vérifier et capturer via PayPal'
+                          : 'Verify & Capture via PayPal'
+                        : t.saas.waveVerifyBtn}
+                  </span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2 text-xs sm:text-sm text-amber-800 dark:text-amber-300">
@@ -621,10 +787,28 @@ export const SubscriptionsPage: React.FC = () => {
                         ? `Estimation pour ${desiredAgents} agent(s) actif(s)`
                         : `Estimate for ${desiredAgents} active agent(s)`}
                   </span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums text-end">
-                    {formatPrice(displayOrderAmount)}{' '}
-                    {billingCycle === 'annual' ? (isFr ? '/ an' : '/ yr') : t.saas.perMonth}
-                  </span>
+                  <div className="font-mono font-bold text-slate-900 dark:text-white tabular-nums text-end">
+                    <div>
+                      {formatPrice(displayOrderAmount)}{' '}
+                      {billingCycle === 'annual' ? (isFr ? '/ an' : '/ yr') : t.saas.perMonth}
+                    </div>
+                    {(() => {
+                      const ppQuote = convertFcfaForPayPal(displayOrderAmount, paypalCurrency);
+                      return (
+                        <div
+                          data-testid={`paypal-precheckout-${plan.code}`}
+                          className={`text-[11px] mt-0.5 ${
+                            selectedMethod === 'paypal'
+                              ? 'font-semibold text-indigo-600 dark:text-indigo-400'
+                              : 'font-normal text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          PayPal ({ppQuote.currencyCode}): {ppQuote.value} {ppQuote.currencyCode} (
+                          {formatFcfa(displayOrderAmount, settings.language)})
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 <button

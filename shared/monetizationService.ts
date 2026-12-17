@@ -6,6 +6,7 @@ import {
   isValidPaymentMethod,
   PAYMENT_METHOD_CATALOG,
   redactSensitiveValues,
+  resolvePayPalCheckoutCurrency,
   resolveProviderForMethod,
   type PaymentEnvConfig,
 } from './paymentProviders';
@@ -236,6 +237,7 @@ export class NexusMonetizationService {
       quantity?: number;
       paymentMethod?: PaymentMethodCode;
       preferredProvider?: PaymentProviderCode;
+      paypalCurrency?: string;
       originUrl?: string;
     }
   ): Promise<
@@ -314,6 +316,7 @@ export class NexusMonetizationService {
     let checkoutUrl: string | null = null;
     let errMsg: string | null = null;
     let errStatus = 502;
+    let extraMeta: Record<string, unknown> = {};
 
     if (resolvedProvider === 'wave') {
       const res = await createWaveCheckoutSession(
@@ -354,12 +357,16 @@ export class NexusMonetizationService {
         errStatus = res.status;
       }
     } else {
+      const targetPayPalCurrency = resolvePayPalCheckoutCurrency(
+        input.paypalCurrency,
+        this.paymentEnv.PAYPAL_CURRENCY
+      );
       const res = await createPayPalOrder(
         {
           clientId: this.paymentEnv.PAYPAL_CLIENT_ID || '',
           clientSecret: this.paymentEnv.PAYPAL_CLIENT_SECRET || '',
           envMode: this.paymentEnv.PAYPAL_ENV,
-          currency: this.paymentEnv.PAYPAL_CURRENCY || 'XOF',
+          currency: targetPayPalCurrency,
         },
         { amountFcfa, orderReference, description: label, returnUrl: successUrl, cancelUrl },
         this.fetchFn
@@ -367,6 +374,11 @@ export class NexusMonetizationService {
       if (res.ok) {
         providerSessionId = res.orderId;
         checkoutUrl = res.approveUrl;
+        extraMeta = {
+          currencyCode: res.currencyCode,
+          expectedProviderAmount: res.amountValue,
+          baseAmountFcfa: amountFcfa,
+        };
       } else {
         errMsg = res.error;
         errStatus = res.status;
@@ -406,6 +418,7 @@ export class NexusMonetizationService {
           serviceCode: input.serviceCode ?? null,
           billingCycle: input.kind === 'annual_subscription' ? 'annual' : 'one_time_or_service',
           label,
+          ...extraMeta,
         }),
         nowIso,
         nowIso,

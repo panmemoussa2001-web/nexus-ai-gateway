@@ -6,6 +6,7 @@ import {
   getPayPalAccessToken,
   maskPhoneNumber,
   redactSensitiveValues,
+  resolvePayPalCheckoutCurrency,
   type PaymentEnvConfig,
 } from './paymentProviders';
 import type { FetchLike } from './waveService';
@@ -1896,9 +1897,11 @@ export class NexusControlCenterService {
       amount_fcfa: number;
       status: string;
       plan_code: string;
+      provider_capture_id: string | null;
+      metadata_json: string;
       created_at: string;
     }>(
-      `SELECT id, order_reference, amount_fcfa, status, plan_code, created_at
+      `SELECT id, order_reference, amount_fcfa, status, plan_code, provider_capture_id, metadata_json, created_at
        FROM payments WHERE provider = 'paypal' ORDER BY created_at DESC LIMIT 15`
     );
 
@@ -1906,22 +1909,33 @@ export class NexusControlCenterService {
       ok: true,
       paypal: {
         configured: pp.configured,
-        environment: this.paymentEnv.PAYPAL_ENV?.trim().toLowerCase() === 'live' ? 'live' : 'sandbox',
-        currency: (this.paymentEnv.PAYPAL_CURRENCY?.trim() || 'XOF').toUpperCase(),
+        environment: 'sandbox',
+        currency: resolvePayPalCheckoutCurrency(undefined, this.paymentEnv.PAYPAL_CURRENCY),
         missingKeys: pp.missingKeys,
         webhookUrl: pp.webhookUrl,
         webhookIdConfigured: Boolean(this.paymentEnv.PAYPAL_WEBHOOK_ID?.trim()),
         clientIdPresent: Boolean(this.paymentEnv.PAYPAL_CLIENT_ID?.trim()),
         clientSecretPresent: Boolean(this.paymentEnv.PAYPAL_CLIENT_SECRET?.trim()),
         recentTransactionsCount: recentPayments.length,
-        recentTransactions: recentPayments.map((r) => ({
-          id: r.id,
-          orderReference: r.order_reference,
-          amountFcfa: Number(r.amount_fcfa),
-          status: r.status,
-          planCode: r.plan_code,
-          createdAt: r.created_at,
-        })),
+        recentTransactions: recentPayments.map((r) => {
+          let meta: { currencyCode?: string; expectedProviderAmount?: number } = {};
+          try {
+            meta = JSON.parse(r.metadata_json || '{}') as typeof meta;
+          } catch {
+            meta = {};
+          }
+          return {
+            id: r.id,
+            orderReference: r.order_reference,
+            amountFcfa: Number(r.amount_fcfa),
+            status: r.status,
+            planCode: r.plan_code,
+            providerCaptureId: r.provider_capture_id ?? null,
+            providerCurrency: meta.currencyCode,
+            providerAmount: meta.expectedProviderAmount,
+            createdAt: r.created_at,
+          };
+        }),
       },
     };
   }
@@ -1946,7 +1960,7 @@ export class NexusControlCenterService {
         ok: false,
         status: 503,
         code: 'PAYPAL_NOT_CONFIGURED',
-        error: `Identifiants API PayPal absents (${statusRes.paypal.missingKeys.join(', ')}). Configurez PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET et PAYPAL_WEBHOOK_ID dans les variables serveur/Cloudflare.`,
+        error: `Identifiants API PayPal Sandbox absents (${statusRes.paypal.missingKeys.join(', ')}). Configurez PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET dans les variables serveur/Cloudflare.`,
       };
     }
 
@@ -1954,7 +1968,7 @@ export class NexusControlCenterService {
       {
         clientId,
         clientSecret,
-        envMode: this.paymentEnv.PAYPAL_ENV,
+        envMode: 'sandbox',
       },
       this.fetchFn
     );
@@ -1969,10 +1983,10 @@ export class NexusControlCenterService {
 
     return {
       ok: true,
-      environment: statusRes.paypal.environment,
+      environment: 'sandbox',
       detail: statusRes.paypal.webhookIdConfigured
-        ? `Connexion OAuth PayPal (${statusRes.paypal.environment}) vérifiée avec succès et PAYPAL_WEBHOOK_ID présent.`
-        : `Connexion OAuth PayPal (${statusRes.paypal.environment}) vérifiée, mais PAYPAL_WEBHOOK_ID reste manquant pour valider les webhooks.`,
+        ? 'Connexion OAuth PayPal Sandbox (api-m.sandbox.paypal.com) vérifiée avec succès et PAYPAL_WEBHOOK_ID présent.'
+        : 'Connexion OAuth PayPal Sandbox (api-m.sandbox.paypal.com) vérifiée avec succès : paiement et capture serveur opérationnels (PAYPAL_WEBHOOK_ID reste optionnel pour les webhooks automatiques).',
       paypal: statusRes.paypal,
     };
   }

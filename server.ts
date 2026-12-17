@@ -819,6 +819,9 @@ async function startServer() {
         typeof body.preferredProvider === 'string'
           ? (body.preferredProvider as PaymentProviderCode)
           : undefined,
+      paypalCurrency:
+        typeof body.paypalCurrency === 'string' ? body.paypalCurrency : undefined,
+      checkoutLang: typeof body.lang === 'string' ? body.lang : undefined,
       extraAgentsCount:
         typeof body.extraAgentsCount === 'number'
           ? body.extraAgentsCount
@@ -873,6 +876,66 @@ async function startServer() {
     }
     res.json(result);
   };
+
+  const handlePayPalCaptureRequest: express.RequestHandler = async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.capturePayPalPaymentForUser(session.user.id, {
+      paymentId: typeof body.paymentId === 'string' ? body.paymentId : undefined,
+      orderReference: typeof body.orderReference === 'string' ? body.orderReference : undefined,
+      providerOrderId: typeof body.providerOrderId === 'string' ? body.providerOrderId : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    if (result.payment?.status === 'succeeded' || result.payment?.status === 'failed') {
+      try {
+        await ownerSecurityService.emitOwnerAlert({
+          ruleKey: result.payment.status === 'succeeded' ? 'payment_received' : 'payment_failed',
+          severity: result.payment.status === 'succeeded' ? 'info' : 'warning',
+          title:
+            result.payment.status === 'succeeded'
+              ? `Paiement PayPal capturé (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`
+              : `Échec capture PayPal (${result.payment.amountFcfa.toLocaleString('fr-FR')} FCFA)`,
+          body: `Référence ${result.payment.orderReference} · Plan ${result.payment.planCode}.`,
+        });
+      } catch {
+        // Non-blocking
+      }
+    }
+    res.json(result);
+  };
+
+  const handlePayPalCancelRequest: express.RequestHandler = async (req, res) => {
+    const token = extractSessionToken(req);
+    const session = await service.getAuthenticatedSession(token);
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await saasService.cancelPayPalPaymentForUser(session.user.id, {
+      paymentId: typeof body.paymentId === 'string' ? body.paymentId : undefined,
+      orderReference: typeof body.orderReference === 'string' ? body.orderReference : undefined,
+      providerOrderId: typeof body.providerOrderId === 'string' ? body.providerOrderId : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json(result);
+  };
+
+  app.post('/api/payments/paypal/capture', handlePayPalCaptureRequest);
+  app.post('/api/billing/payments/paypal/capture', handlePayPalCaptureRequest);
+  app.post('/api/payments/paypal/cancel', handlePayPalCancelRequest);
+  app.post('/api/billing/payments/paypal/cancel', handlePayPalCancelRequest);
 
   app.post('/api/billing/payments/:paymentId/verify', handleVerifyPaymentRequest);
   app.post('/api/payments/:paymentId/verify', handleVerifyPaymentRequest);

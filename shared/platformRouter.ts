@@ -890,6 +890,8 @@ export async function handlePlatformApiRoute(
       paymentMethod: typeof body.paymentMethod === 'string' ? (body.paymentMethod as PaymentMethodCode) : undefined,
       preferredProvider:
         typeof body.preferredProvider === 'string' ? (body.preferredProvider as PaymentProviderCode) : undefined,
+      paypalCurrency:
+        typeof body.paypalCurrency === 'string' ? body.paypalCurrency : undefined,
       originUrl: ctx.requestOrigin,
     });
     if (!res.ok) return json({ error: res.error, code: res.code }, res.status);

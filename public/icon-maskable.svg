@@ -1,0 +1,34 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="nxMaskBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F1B33" />
+      <stop offset="100%" stop-color="#070D1A" />
+    </linearGradient>
+    <linearGradient id="nxMaskAccent" x1="120" y1="110" x2="392" y2="402" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="nxMaskShield" x1="150" y1="130" x2="362" y2="382" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.22" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#nxMaskBg)" />
+  <path
+    d="M256 122L364 176V264C364 328 316 376 256 392C196 376 148 328 148 264V176L256 122Z"
+    fill="url(#nxMaskShield)"
+    stroke="url(#nxMaskAccent)"
+    stroke-width="20"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M204 312V200L308 312V200"
+    stroke="#FFFFFF"
+    stroke-width="30"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="204" cy="200" r="17" fill="#38BDF8" />
+  <circle cx="308" cy="312" r="17" fill="#A78BFA" />
+</svg>

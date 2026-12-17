@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -47,6 +47,8 @@ export const BillingPage: React.FC = () => {
     refreshBillingOverview,
     startWaveCheckout,
     verifyWavePayment,
+    capturePayPalPayment,
+    cancelPayPalPayment,
     settings,
     updateLocalePreferences,
     navigate,
@@ -67,6 +69,9 @@ export const BillingPage: React.FC = () => {
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodCode>(() =>
     getDefaultSelectedMethod(multiReadiness)
   );
+  const [paypalCurrency, setPaypalCurrency] = useState<'EUR' | 'USD'>(() =>
+    activeCurrency === 'USD' ? 'USD' : 'EUR'
+  );
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
@@ -77,6 +82,8 @@ export const BillingPage: React.FC = () => {
   // Usage credits ledger
   const [creditsBalance, setCreditsBalance] = useState<number>(0);
   const [usageRecords, setUsageRecords] = useState<UsageLedgerItem[]>([]);
+  const [paypalReturnLoading, setPaypalReturnLoading] = useState(false);
+  const handledPayPalReturnRef = useRef(false);
 
   const selectedMethodInfo = multiReadiness?.methods.find((m) => m.method === selectedMethod);
   const isSelectedMethodEnabled = Boolean(selectedMethodInfo?.enabled);
@@ -86,6 +93,91 @@ export const BillingPage: React.FC = () => {
       setSelectedMethod(getDefaultSelectedMethod(multiReadiness));
     }
   }, [multiReadiness, isSelectedMethodEnabled]);
+
+  useEffect(() => {
+    if (!user || handledPayPalReturnRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const providerParam = (params.get('provider') || '').toLowerCase();
+    const paymentStatusParam = (params.get('payment_status') || '').toLowerCase();
+    const refParam = params.get('ref') || undefined;
+    const tokenParam = params.get('token') || undefined;
+
+    if (providerParam !== 'paypal' || !['success', 'cancel'].includes(paymentStatusParam)) {
+      return;
+    }
+
+    handledPayPalReturnRef.current = true;
+    const cleanParams = new URLSearchParams(window.location.search);
+    for (const k of ['payment_status', 'provider', 'ref', 'token', 'PayerID', 'ba_token']) {
+      cleanParams.delete(k);
+    }
+    const cleanSearch = cleanParams.toString();
+    const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+
+    if (paymentStatusParam === 'cancel') {
+      setPaypalReturnLoading(true);
+      void (async () => {
+        const res = await cancelPayPalPayment({
+          orderReference: refParam,
+          providerOrderId: tokenParam,
+        });
+        setPaypalReturnLoading(false);
+        if (!res.ok) {
+          setActionError(
+            res.error ??
+              'Paiement PayPal annulé. Aucun abonnement n’a été activé.'
+          );
+          return;
+        }
+        setActionError(
+          res.message ??
+            'Paiement PayPal annulé par l’utilisateur. Aucun débit n’a été effectué et aucun abonnement n’a été activé.'
+        );
+      })();
+      return;
+    }
+
+    setPaypalReturnLoading(true);
+    setActionMsg(
+      'Vérification et capture du paiement PayPal Sandbox en cours côté serveur...'
+    );
+    void (async () => {
+      const res = await capturePayPalPayment({
+        orderReference: refParam,
+        providerOrderId: tokenParam,
+      });
+      setPaypalReturnLoading(false);
+      if (!res.ok) {
+        setActionMsg(null);
+        setActionError(
+          res.error ??
+            'Échec de la vérification PayPal côté serveur. Aucun abonnement n’a été activé.'
+        );
+        return;
+      }
+      const p = res.payment;
+      if (p?.status === 'succeeded') {
+        setActionError(null);
+        setActionMsg(
+          `Paiement PayPal Sandbox confirmé et capturé (${p.providerCaptureId || p.orderReference}). Abonnement ${p.planCode} activé.`
+        );
+      } else if (p?.status === 'failed' || p?.status === 'expired') {
+        setActionMsg(null);
+        setActionError(
+          p.failureReason ||
+            res.message ||
+            'Le paiement PayPal a échoué ou a été refusé. Aucun abonnement n’a été activé.'
+        );
+      } else {
+        setActionMsg(null);
+        setActionError(
+          res.message ||
+            'Aucun abonnement activé : la commande PayPal n’est pas encore approuvée ou capturée côté serveur.'
+        );
+      }
+    })();
+  }, [user, capturePayPalPayment, cancelPayPalPayment]);
 
   const loadUsageCredits = useCallback(async () => {
     if (!user) return;
@@ -121,10 +213,18 @@ export const BillingPage: React.FC = () => {
         </div>
 
         <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 space-y-4">
+          {typeof window !== 'undefined' &&
+            new URLSearchParams(window.location.search).get('provider') === 'paypal' && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+                {new URLSearchParams(window.location.search).get('payment_status') === 'cancel'
+                  ? 'Paiement PayPal annulé. Connectez-vous pour consulter vos commandes (aucun abonnement activé).'
+                  : 'Retour PayPal détecté. Connectez-vous à votre compte NEXUS pour finaliser la vérification et la capture sécurisée côté serveur.'}
+              </div>
+            )}
           <p className="text-sm text-slate-600 dark:text-slate-300">
             {isFr
-              ? 'Connectez-vous à votre compte client NEXUS pour consulter votre abonnement actif, vos factures en FCFA et vos transactions Wave.'
-              : 'Sign in to your NEXUS client account to view your active subscription, FCFA invoices, and Wave payments.'}
+              ? 'Connectez-vous à votre compte client NEXUS pour consulter votre abonnement actif, vos factures en FCFA et vos transactions Wave, Orange Money et PayPal.'
+              : 'Sign in to your NEXUS client account to view your active subscription, FCFA invoices, and Wave, Orange Money, and PayPal payments.'}
           </p>
           <div className="flex flex-wrap gap-3">
             <button
@@ -166,6 +266,7 @@ export const BillingPage: React.FC = () => {
       kind: 'renewal',
       planCode: sub.planCode,
       paymentMethod: selectedMethod,
+      paypalCurrency: selectedMethod === 'paypal' ? paypalCurrency : undefined,
     });
     setRenewBusy(false);
     if (!res.ok) {
@@ -224,12 +325,28 @@ export const BillingPage: React.FC = () => {
       setActionError(res.error ?? 'Vérification impossible.');
       return;
     }
-    setActionMsg(
-      res.message ??
-        (isFr
-          ? `Statut vérifié : ${res.payment?.status ?? 'pending'}`
-          : `Verified status: ${res.payment?.status ?? 'pending'}`)
-    );
+    const p = res.payment;
+    if (p?.status === 'succeeded') {
+      setActionMsg(
+        res.message ??
+          (isFr
+            ? `Paiement confirmé (${p.providerCaptureId || p.orderReference}). Abonnement ${p.planCode} activé.`
+            : `Payment confirmed (${p.providerCaptureId || p.orderReference}). Subscription active.`)
+      );
+    } else if (p?.status === 'failed' || p?.status === 'expired') {
+      setActionError(
+        p.failureReason ||
+          res.message ||
+          (isFr ? 'Le paiement a échoué ou a été annulé.' : 'Payment failed or cancelled.')
+      );
+    } else {
+      setActionMsg(
+        res.message ??
+          (isFr
+            ? `Statut vérifié : ${p?.status ?? 'pending'}`
+            : `Verified status: ${p?.status ?? 'pending'}`)
+      );
+    }
   };
 
   const statusLabel = (s: string) => {
@@ -327,15 +444,34 @@ export const BillingPage: React.FC = () => {
         readiness={multiReadiness}
         selectedMethod={selectedMethod}
         onSelectMethod={setSelectedMethod}
+        paypalCurrency={paypalCurrency}
+        onPaypalCurrencyChange={setPaypalCurrency}
       />
 
+      {paypalReturnLoading && (
+        <div
+          role="status"
+          data-testid="paypal-return-loading"
+          className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3 text-xs sm:text-sm text-blue-800 dark:text-blue-200"
+        >
+          Vérification sécurisée de la transaction PayPal Sandbox auprès des serveurs PayPal...
+        </div>
+      )}
       {actionError && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-700 dark:text-rose-300">
+        <div
+          role="alert"
+          data-testid="billing-action-error"
+          className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
+        >
           {actionError}
         </div>
       )}
       {actionMsg && (
-        <div role="status" className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3 text-xs sm:text-sm text-blue-800 dark:text-blue-200">
+        <div
+          role="status"
+          data-testid="billing-action-status"
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs sm:text-sm text-emerald-800 dark:text-emerald-200"
+        >
           {actionMsg}
         </div>
       )}
@@ -620,7 +756,14 @@ export const BillingPage: React.FC = () => {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {payments.map((pay) => (
                   <tr key={pay.id}>
-                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{pay.orderReference}</td>
+                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+                      <div>{pay.orderReference}</div>
+                      {pay.providerCaptureId && (
+                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                          TXN: {pay.providerCaptureId}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       {pay.planCode} · {pay.paymentKind}
                     </td>
@@ -631,11 +774,17 @@ export const BillingPage: React.FC = () => {
                       <span className="text-slate-500 dark:text-slate-400">
                         {' '}
                         · {formatProviderLabel(pay.provider)}
+                        {pay.provider === 'paypal' ? ' (Sandbox)' : ''}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold tabular-nums whitespace-nowrap">
-                      <div>{formatPrice(pay.amountFcfa)}</div>
-                      {activeCurrency !== 'XOF' && (
+                      <div>
+                        {pay.providerCurrency && typeof pay.providerAmount === 'number'
+                          ? `${pay.providerAmount.toFixed(2)} ${pay.providerCurrency}`
+                          : formatPrice(pay.amountFcfa)}
+                      </div>
+                      {(activeCurrency !== 'XOF' ||
+                        (pay.providerCurrency && pay.providerCurrency !== 'XOF')) && (
                         <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
                           {formatFcfa(pay.amountFcfa, settings.language)}
                         </div>
@@ -770,10 +919,15 @@ export const BillingPage: React.FC = () => {
               </button>
             </div>
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {selectedInvoice.lineItems.map((line) => (
-                <div key={line.labelFr} className="py-2 flex items-center justify-between gap-4">
+              {selectedInvoice.lineItems.map((line, idx) => {
+                const rawLine = line as unknown as { label?: string; labelFr?: string; labelEn?: string };
+                const lineLabel = isFr
+                  ? rawLine.labelFr || rawLine.label || ''
+                  : rawLine.labelEn || rawLine.label || '';
+                return (
+                <div key={`${lineLabel}-${idx}`} className="py-2 flex items-center justify-between gap-4">
                   <span>
-                    {isFr ? line.labelFr : line.labelEn} × {line.quantity}
+                    {lineLabel} × {line.quantity}
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-end">
                     {formatPrice(line.totalFcfa)}
@@ -784,7 +938,8 @@ export const BillingPage: React.FC = () => {
                     )}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

@@ -1,52 +1,98 @@
 import React, { useId } from 'react';
 
-export const NexusLogo: React.FC<{ size?: number; className?: string }> = ({
+interface NexusLogoProps {
+  size?: number;
+  className?: string;
+  showWordmark?: boolean;
+  subtitle?: string;
+  wordmarkClassName?: string;
+}
+
+export const NexusLogo: React.FC<NexusLogoProps> = ({
   size = 28,
   className = '',
+  showWordmark = false,
+  subtitle,
+  wordmarkClassName = '',
 }) => {
-  const gradId = useId();
-  return (
+  const uid = useId().replace(/:/g, '');
+  const bgId = `nxBg-${uid}`;
+  const accentId = `nxAccent-${uid}`;
+  const shieldId = `nxShield-${uid}`;
+
+  const mark = (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 32 32"
+      viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
-      className={className}
+      className={`shrink-0 ${showWordmark ? '' : className}`}
     >
       <defs>
-        <linearGradient id={gradId} x1="3" y1="3" x2="29" y2="29" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#2563EB" />
+        <linearGradient id={bgId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0F1B33" />
+          <stop offset="100%" stopColor="#070D1A" />
+        </linearGradient>
+        <linearGradient id={accentId} x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="48%" stopColor="#2563EB" />
           <stop offset="100%" stopColor="#7C3AED" />
+        </linearGradient>
+        <linearGradient id={shieldId} x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2563EB" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#7C3AED" stopOpacity="0.22" />
         </linearGradient>
       </defs>
       <rect
-        x="2"
-        y="2"
-        width="28"
-        height="28"
-        rx="7"
-        fill={`url(#${gradId})`}
-        fillOpacity="0.14"
-        stroke={`url(#${gradId})`}
-        strokeWidth="1.6"
+        x="2.5"
+        y="2.5"
+        width="59"
+        height="59"
+        rx="13.5"
+        fill={`url(#${bgId})`}
+        stroke={`url(#${accentId})`}
+        strokeWidth="2.5"
       />
       <path
-        d="M16 6.8L24.2 10.9V17.4C24.2 21.7 20.6 25.1 16 26.2C11.4 25.1 7.8 21.7 7.8 17.4V10.9L16 6.8Z"
-        fill={`url(#${gradId})`}
-        fillOpacity="0.22"
-        stroke={`url(#${gradId})`}
-        strokeWidth="1.6"
+        d="M32 11.25L49 19.5V33.5C49 43.25 41.5 50.75 32 53.25C22.5 50.75 15 43.25 15 33.5V19.5L32 11.25Z"
+        fill={`url(#${shieldId})`}
+        stroke={`url(#${accentId})`}
+        strokeWidth="2.75"
         strokeLinejoin="round"
       />
       <path
-        d="M12.2 19.2V12.8L19.8 19.2V12.8"
-        className="stroke-blue-700 dark:stroke-white"
-        strokeWidth="1.85"
+        d="M24 40.75V23.25L40 40.75V23.25"
+        stroke="#FFFFFF"
+        strokeWidth="4.25"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+      <circle cx="24" cy="23.25" r="2.5" fill="#38BDF8" />
+      <circle cx="40" cy="40.75" r="2.5" fill="#A78BFA" />
     </svg>
+  );
+
+  if (!showWordmark) {
+    return mark;
+  }
+
+  return (
+    <div className={`inline-flex items-center gap-2.5 min-w-0 ${className}`}>
+      {mark}
+      <div className="min-w-0">
+        <div
+          className={`font-display text-sm font-bold tracking-tight text-slate-900 dark:text-white truncate ${wordmarkClassName}`}
+        >
+          NEXUS AI GATEWAY
+        </div>
+        {subtitle ? (
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            {subtitle}
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 };

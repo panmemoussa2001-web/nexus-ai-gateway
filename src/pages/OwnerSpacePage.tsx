@@ -1009,10 +1009,11 @@ export const OwnerSpacePage: React.FC = () => {
               >
                 <input
                   type="tel"
+                  dir="ltr"
                   required
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
-                  placeholder="+221771234567"
+                  placeholder="+33612345678 / +221771234567"
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#070D1A] px-3 py-2 font-mono text-xs"
                 />
                 <PasswordInput
