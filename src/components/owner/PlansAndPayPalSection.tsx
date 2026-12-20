@@ -281,24 +281,24 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
               </li>
               <li>
                 {isFr
-                  ? 'Déclarez les secrets côté serveur Cloudflare Workers via wrangler secret put : PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID, PAYPAL_ENV et PAYPAL_CURRENCY (ex. EUR ou USD).'
-                  : 'Set Cloudflare Worker secrets: PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID, PAYPAL_ENV, PAYPAL_CURRENCY.'}
+                  ? 'Déclarez vos secrets côté serveur Cloudflare Workers via wrangler secret put : PAYPAL_LIVE_CLIENT_ID / PAYPAL_LIVE_CLIENT_SECRET / PAYPAL_LIVE_WEBHOOK_ID pour le mode Live (Production), et PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET / PAYPAL_WEBHOOK_ID pour le mode Sandbox (Test).'
+                  : 'Set Cloudflare Worker secrets: PAYPAL_LIVE_CLIENT_ID / PAYPAL_LIVE_CLIENT_SECRET / PAYPAL_LIVE_WEBHOOK_ID for Live, and PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET / PAYPAL_WEBHOOK_ID for Sandbox.'}
               </li>
               <li>
                 {isFr
-                  ? `Configurez le Webhook officiel dans PayPal Developer vers ${paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'} (événements CHECKOUT.ORDER.APPROVED et PAYMENT.CAPTURE.COMPLETED).`
-                  : `Point PayPal Webhook to ${paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'}.`}
+                  ? `Configurez le Webhook Live dans PayPal Developer (onglet Live) vers ${paypalStatus?.liveWebhookUrl ?? '/api/payments/paypal/live/webhook'} et le Webhook Sandbox (onglet Sandbox) vers ${paypalStatus?.sandboxWebhookUrl ?? '/api/payments/paypal/sandbox/webhook'} (événements CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED, PAYMENT.CAPTURE.REFUNDED, PAYMENT.CAPTURE.DENIED).`
+                  : `Point Live Webhook to ${paypalStatus?.liveWebhookUrl ?? '/api/payments/paypal/live/webhook'} and Sandbox Webhook to ${paypalStatus?.sandboxWebhookUrl ?? '/api/payments/paypal/sandbox/webhook'}.`}
               </li>
               <li>
                 {isFr
-                  ? 'Cliquez ensuite sur « Vérifier OAuth PayPal » pour valider l’échange réel de jeton OAuth2 avec les serveurs PayPal.'
-                  : 'Click "Verify PayPal OAuth" to validate live token exchange with PayPal.'}
+                  ? 'Cliquez ensuite sur « Vérifier OAuth PayPal » pour valider l’échange réel de jeton OAuth2 avec les serveurs PayPal actifs.'
+                  : 'Click "Verify PayPal OAuth" to validate live token exchange with the active PayPal API.'}
               </li>
             </ol>
             <p className="text-[11px] text-amber-700 dark:text-amber-300">
               {isFr
-                ? 'Sécurité stricte : ne saisissez jamais votre mot de passe PayPal dans NEXUS ni dans aucun fichier source.'
-                : 'Strict security: never enter or store your PayPal login password anywhere in NEXUS.'}
+                ? 'Sécurité stricte : ne saisissez jamais votre mot de passe PayPal dans NEXUS ni dans aucun fichier source. Les identifiants Live et Sandbox restent strictement isolés.'
+                : 'Strict security: never enter or store your PayPal login password anywhere in NEXUS. Live and Sandbox credentials stay strictly isolated.'}
             </p>
           </div>
         )}
@@ -321,8 +321,8 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
               </li>
               <li>
                 {isFr
-                  ? 'Supprimez les secrets PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET et PAYPAL_WEBHOOK_ID sur Cloudflare (`npx wrangler secret delete ...`).'
-                  : 'Delete PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, and PAYPAL_WEBHOOK_ID from Cloudflare.'}
+                  ? 'Supprimez uniquement les secrets concernés sur Cloudflare (`PAYPAL_LIVE_*` pour couper Live sans toucher Sandbox, ou `PAYPAL_*` pour Sandbox).'
+                  : 'Delete only the relevant secrets on Cloudflare (`PAYPAL_LIVE_*` to disable Live without touching Sandbox).'}
               </li>
               <li>
                 {isFr
@@ -336,35 +336,57 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
           <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1A] p-4 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">{isFr ? 'Statut configuration' : 'Configuration Status'}</span>
+              <span className="text-slate-500">{isFr ? 'Mode actif' : 'Active Mode'}</span>
               <span
                 className={`font-mono font-semibold ${
-                  paypalStatus?.configured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                  paypalStatus?.configured
+                    ? paypalStatus.environment === 'live'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-blue-600 dark:text-blue-400'
+                    : 'text-amber-600 dark:text-amber-400'
                 }`}
               >
                 {paypalStatus?.configured
-                  ? isFr ? 'Actif et vérifié' : 'Configured'
+                  ? paypalStatus.environment === 'live'
+                    ? isFr ? 'LIVE (Production · api-m.paypal.com)' : 'LIVE (Production)'
+                    : isFr ? 'SANDBOX (Test · api-m.sandbox.paypal.com)' : 'SANDBOX (Test)'
                   : isFr ? 'En attente de configuration externe' : 'Awaiting External Secrets'}
               </span>
             </div>
-            <div>
-              <span className="text-slate-500">{isFr ? 'Environnement / Devise :' : 'Environment / Currency:'}</span>{' '}
-              <span className="font-mono font-semibold">
-                {paypalStatus?.environment ?? 'sandbox'} (Sandbox uniquement) · {paypalStatus?.currency ?? 'EUR'}
-              </span>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="rounded border border-slate-200 dark:border-slate-800 px-2.5 py-1.5">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Live (Production)</div>
+                <div className={`font-mono text-[11px] font-semibold ${paypalStatus?.liveConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                  {paypalStatus?.liveConfigured ? (isFr ? 'Clés présentes' : 'Keys set') : (isFr ? 'Clés absentes' : 'Missing')}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Webhook : {paypalStatus?.liveWebhookConfigured ? 'OK' : (isFr ? 'PAYPAL_LIVE_WEBHOOK_ID requis' : 'Missing')}
+                </div>
+              </div>
+              <div className="rounded border border-slate-200 dark:border-slate-800 px-2.5 py-1.5">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Sandbox (Test)</div>
+                <div className={`font-mono text-[11px] font-semibold ${paypalStatus?.sandboxConfigured ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500'}`}>
+                  {paypalStatus?.sandboxConfigured ? (isFr ? 'Clés présentes' : 'Keys set') : (isFr ? 'Clés absentes' : 'Missing')}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Webhook : {paypalStatus?.sandboxWebhookConfigured ? 'OK' : (isFr ? 'PAYPAL_WEBHOOK_ID optionnel' : 'Optional')}
+                </div>
+              </div>
             </div>
             <div>
-              <span className="text-slate-500">{isFr ? 'Webhook PayPal :' : 'PayPal Webhook:'}</span>{' '}
-              <span className="font-mono font-semibold">
-                {paypalStatus?.webhookIdConfigured
-                  ? isFr ? 'PAYPAL_WEBHOOK_ID configuré' : 'PAYPAL_WEBHOOK_ID configured'
-                  : isFr ? 'Optionnel (PAYPAL_WEBHOOK_ID non requis pour capture retour)' : 'Optional (not required for return capture)'}
-              </span>
+              <span className="text-slate-500">{isFr ? 'Devise par défaut :' : 'Default Currency:'}</span>{' '}
+              <span className="font-mono font-semibold">{paypalStatus?.currency ?? 'EUR'}</span>
             </div>
             <div>
-              <span className="text-slate-500">{isFr ? 'URL Webhook :' : 'Official Webhook URL:'}</span>{' '}
+              <span className="text-slate-500">{isFr ? 'Webhook Live :' : 'Live Webhook URL:'}</span>{' '}
               <span className="font-mono break-all text-blue-600 dark:text-blue-400">
-                {paypalStatus?.webhookUrl ?? '/api/payments/paypal/webhook'}
+                {paypalStatus?.liveWebhookUrl ?? '/api/payments/paypal/live/webhook'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500">{isFr ? 'Webhook Sandbox :' : 'Sandbox Webhook URL:'}</span>{' '}
+              <span className="font-mono break-all text-slate-600 dark:text-slate-300">
+                {paypalStatus?.sandboxWebhookUrl ?? '/api/payments/paypal/sandbox/webhook'}
               </span>
             </div>
             {paypalStatus && paypalStatus.missingKeys.length > 0 && (
@@ -387,18 +409,18 @@ export const PlansAndPayPalSection: React.FC<Props> = ({
             <ul className="space-y-1 text-slate-600 dark:text-slate-300 list-disc ps-4">
               <li>
                 {isFr
-                  ? 'API PayPal REST Sandbox activée exclusivement (api-m.sandbox.paypal.com) tant que les tests sont en cours.'
-                  : 'PayPal REST Sandbox API enabled exclusively (api-m.sandbox.paypal.com) for testing.'}
+                  ? 'Séparation stricte : Live appelle uniquement api-m.paypal.com avec PAYPAL_LIVE_CLIENT_ID / PAYPAL_LIVE_CLIENT_SECRET ; aucun repli vers Sandbox.'
+                  : 'Strict separation: Live only calls api-m.paypal.com with PAYPAL_LIVE_* secrets; never falls back to Sandbox.'}
               </li>
               <li>
                 {isFr
-                  ? 'Utilisez uniquement PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET via secrets Cloudflare (`wrangler secret put`), jamais côté client.'
-                  : 'Configure PayPal REST API secrets via `wrangler secret put`; never expose secrets to client code.'}
+                  ? 'Vérification cryptographique des webhooks PayPal et contrôle du domaine de certificat officielle avant toute activation.'
+                  : 'Cryptographic PayPal webhook verification with official certificate host validation before activation.'}
               </li>
               <li>
                 {isFr
-                  ? 'Chaque paiement PayPal n’active les abonnements qu’après capture et vérification réelle côté serveur auprès de PayPal.'
-                  : 'PayPal subscriptions activate only after verified server capture with PayPal.'}
+                  ? 'Chaque paiement PayPal n’active les abonnements qu’après capture, vérification du montant, de la devise et de la référence côté serveur.'
+                  : 'PayPal subscriptions activate only after verified server capture matching amount, currency, and order reference.'}
               </li>
             </ul>
           </div>

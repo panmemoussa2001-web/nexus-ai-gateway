@@ -49,6 +49,7 @@ import {
   redactSensitiveValues,
   refundPayPalCapture,
   resolvePayPalCheckoutCurrency,
+  resolvePayPalCredentials,
   resolveProviderForMethod,
   verifyPayPalWebhookSignature,
   type PaymentEnvConfig,
@@ -272,10 +273,17 @@ function mapPaymentRow(row: PaymentRow): PaymentRecord {
   const paymentMethod: PaymentMethodCode = isValidPaymentMethod(row.payment_method)
     ? row.payment_method
     : 'wave';
-  const meta = safeJsonParse<{ currencyCode?: string; expectedProviderAmount?: number }>(
-    row.metadata_json,
-    {}
-  );
+  const meta = safeJsonParse<{
+    currencyCode?: string;
+    expectedProviderAmount?: number;
+    environment?: string;
+  }>(row.metadata_json, {});
+  const paymentEnvironment: 'sandbox' | 'live' | undefined =
+    meta.environment === 'live'
+      ? 'live'
+      : meta.environment === 'sandbox'
+        ? 'sandbox'
+        : undefined;
   return {
     id: row.id,
     userId: row.user_id,
@@ -297,6 +305,7 @@ function mapPaymentRow(row: PaymentRow): PaymentRecord {
       typeof meta.expectedProviderAmount === 'number' && Number.isFinite(meta.expectedProviderAmount)
         ? meta.expectedProviderAmount
         : undefined,
+    paymentEnvironment,
     provider,
     paymentMethod,
     providerSessionId: row.provider_session_id,
@@ -926,15 +935,16 @@ export class NexusSaasService {
         providerError = res;
       }
     } else if (resolvedProvider === 'paypal') {
+      const pp = resolvePayPalCredentials(paymentEnv);
       const targetPayPalCurrency = resolvePayPalCheckoutCurrency(
         input.paypalCurrency,
-        paymentEnv.PAYPAL_CURRENCY
+        pp.currency
       );
       const res = await createPayPalOrder(
         {
-          clientId: paymentEnv.PAYPAL_CLIENT_ID || '',
-          clientSecret: paymentEnv.PAYPAL_CLIENT_SECRET || '',
-          envMode: paymentEnv.PAYPAL_ENV,
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          envMode: pp.environment,
           currency: targetPayPalCurrency,
         },
         {
@@ -953,6 +963,7 @@ export class NexusSaasService {
           currencyCode: res.currencyCode,
           expectedProviderAmount: res.amountValue,
           baseAmountFcfa: amountFcfa,
+          environment: pp.environment,
         };
       } else {
         providerError = res;
@@ -1195,10 +1206,11 @@ export class NexusSaasService {
         };
       }
 
-      const meta = safeJsonParse<{ currencyCode?: string; expectedProviderAmount?: number }>(
-        paymentRow.metadata_json,
-        {}
-      );
+      const meta = safeJsonParse<{
+        currencyCode?: string;
+        expectedProviderAmount?: number;
+        environment?: string;
+      }>(paymentRow.metadata_json, {});
       const expectedCurrency = (
         meta.currencyCode || resolvePayPalCheckoutCurrency(undefined, paymentEnv.PAYPAL_CURRENCY)
       )
@@ -1210,11 +1222,20 @@ export class NexusSaasService {
           ? meta.expectedProviderAmount
           : paymentRow.amount_fcfa;
 
+      const storedEnv: 'sandbox' | 'live' | undefined =
+        meta.environment === 'live'
+          ? 'live'
+          : meta.environment === 'sandbox'
+            ? 'sandbox'
+            : undefined;
+      const pp = resolvePayPalCredentials(paymentEnv, storedEnv);
+      const ppLabel = pp.environment === 'live' ? 'PayPal Live' : 'PayPal Sandbox';
+
       const orderRes = await getPayPalOrder(
         {
-          clientId: paymentEnv.PAYPAL_CLIENT_ID || '',
-          clientSecret: paymentEnv.PAYPAL_CLIENT_SECRET || '',
-          envMode: 'sandbox',
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          envMode: pp.environment,
         },
         paymentRow.provider_session_id,
         this.options.fetchFn
@@ -1229,28 +1250,45 @@ export class NexusSaasService {
       }
 
       if (
+        orderRes.referenceId &&
+        orderRes.referenceId !== paymentRow.order_reference
+      ) {
+        await this.markPaymentFailed(
+          paymentRow.id,
+          'failed',
+          `Référence ${ppLabel} incohérente (${orderRes.referenceId}).`
+        );
+        return {
+          ok: false,
+          status: 400,
+          code: 'PAYMENT_TAMPER_DETECTED',
+          error: `Incohérence de référence détectée sur la commande ${ppLabel}.`,
+        };
+      }
+
+      if (
         orderRes.currency !== expectedCurrency ||
         Math.abs(orderRes.amountValue - expectedProviderAmount) > 0.01
       ) {
         await this.markPaymentFailed(
           paymentRow.id,
           'failed',
-          `Montant ou devise PayPal incohérent (${orderRes.amountValue} ${orderRes.currency}).`
+          `Montant ou devise ${ppLabel} incohérent (${orderRes.amountValue} ${orderRes.currency}).`
         );
         return {
           ok: false,
           status: 400,
           code: 'PAYMENT_TAMPER_DETECTED',
-          error: 'Incohérence de montant ou devise détectée sur la commande PayPal.',
+          error: `Incohérence de montant ou devise détectée sur la commande ${ppLabel}.`,
         };
       }
 
       if (orderRes.status === 'APPROVED') {
         const capRes = await capturePayPalOrder(
           {
-            clientId: paymentEnv.PAYPAL_CLIENT_ID || '',
-            clientSecret: paymentEnv.PAYPAL_CLIENT_SECRET || '',
-            envMode: 'sandbox',
+            clientId: pp.clientId,
+            clientSecret: pp.clientSecret,
+            envMode: pp.environment,
           },
           paymentRow.provider_session_id,
           this.options.fetchFn
@@ -1264,19 +1302,35 @@ export class NexusSaasService {
           };
         }
         if (
+          capRes.referenceId &&
+          capRes.referenceId !== paymentRow.order_reference
+        ) {
+          await this.markPaymentFailed(
+            paymentRow.id,
+            'failed',
+            `Référence capture ${ppLabel} incohérente (${capRes.referenceId}).`
+          );
+          return {
+            ok: false,
+            status: 400,
+            code: 'PAYMENT_TAMPER_DETECTED',
+            error: `Incohérence de référence détectée après capture ${ppLabel}.`,
+          };
+        }
+        if (
           capRes.currency !== expectedCurrency ||
           Math.abs(capRes.amountValue - expectedProviderAmount) > 0.01
         ) {
           await this.markPaymentFailed(
             paymentRow.id,
             'failed',
-            `Capture PayPal incohérente (${capRes.amountValue} ${capRes.currency}).`
+            `Capture ${ppLabel} incohérente (${capRes.amountValue} ${capRes.currency}).`
           );
           return {
             ok: false,
             status: 400,
             code: 'PAYMENT_TAMPER_DETECTED',
-            error: 'Incohérence détectée après capture PayPal.',
+            error: `Incohérence détectée après capture ${ppLabel}.`,
           };
         }
         const captureCompleted =
@@ -1284,6 +1338,23 @@ export class NexusSaasService {
           (!capRes.captureStatus || capRes.captureStatus === 'COMPLETED') &&
           Boolean(capRes.captureId);
         if (captureCompleted) {
+          const dupCapture = await this.findDuplicatePayPalCapture(
+            capRes.captureId!,
+            paymentRow.id
+          );
+          if (dupCapture) {
+            await this.markPaymentFailed(
+              paymentRow.id,
+              'failed',
+              `Capture ${ppLabel} déjà utilisée par une autre commande (${dupCapture.order_reference}).`
+            );
+            return {
+              ok: false,
+              status: 409,
+              code: 'DUPLICATE_CAPTURE_DETECTED',
+              error: 'Cette transaction PayPal a déjà été rattachée à une autre commande.',
+            };
+          }
           const paidAtIso = capRes.createTime || this.nowIso();
           await this.recordPayPalCaptureDetails(paymentRow, {
             orderId: paymentRow.provider_session_id,
@@ -1291,21 +1362,21 @@ export class NexusSaasService {
             currencyCode: capRes.currency,
             amountValue: capRes.amountValue,
             paidAtIso,
+            environment: pp.environment,
           });
           const fulfilled = await this.fulfillSucceededPayment(paymentRow.id, paidAtIso);
           return {
             ok: true,
             payment: fulfilled,
             alreadyProcessed: false,
-            message:
-              'Paiement PayPal Sandbox vérifié et capturé avec succès. Votre abonnement est maintenant actif.',
+            message: `Paiement ${ppLabel} vérifié et capturé avec succès. Votre abonnement est maintenant actif.`,
           };
         }
         if (capRes.captureStatus === 'DECLINED' || capRes.captureStatus === 'FAILED') {
           const updated = await this.markPaymentFailed(
             paymentRow.id,
             'failed',
-            'Paiement PayPal Sandbox refusé lors de la capture.'
+            `Paiement ${ppLabel} refusé lors de la capture.`
           );
           return {
             ok: true,
@@ -1319,8 +1390,7 @@ export class NexusSaasService {
           ok: true,
           payment: mapPaymentRow(paymentRow),
           alreadyProcessed: false,
-          message:
-            'Capture PayPal Sandbox en attente de confirmation finale. L’abonnement sera activé dès validation complète.',
+          message: `Capture ${ppLabel} en attente de confirmation finale. L’abonnement sera activé dès validation complète.`,
         };
       }
 
@@ -1329,6 +1399,23 @@ export class NexusSaasService {
           (!orderRes.captureStatus || orderRes.captureStatus === 'COMPLETED') &&
           Boolean(orderRes.captureId);
         if (alreadyCapturedCleanly) {
+          const dupCapture = await this.findDuplicatePayPalCapture(
+            orderRes.captureId!,
+            paymentRow.id
+          );
+          if (dupCapture) {
+            await this.markPaymentFailed(
+              paymentRow.id,
+              'failed',
+              `Capture ${ppLabel} déjà utilisée par une autre commande (${dupCapture.order_reference}).`
+            );
+            return {
+              ok: false,
+              status: 409,
+              code: 'DUPLICATE_CAPTURE_DETECTED',
+              error: 'Cette transaction PayPal a déjà été rattachée à une autre commande.',
+            };
+          }
           const paidAtIso = orderRes.createTime || this.nowIso();
           await this.recordPayPalCaptureDetails(paymentRow, {
             orderId: paymentRow.provider_session_id,
@@ -1336,22 +1423,21 @@ export class NexusSaasService {
             currencyCode: orderRes.currency,
             amountValue: orderRes.amountValue,
             paidAtIso,
+            environment: pp.environment,
           });
           const fulfilled = await this.fulfillSucceededPayment(paymentRow.id, paidAtIso);
           return {
             ok: true,
             payment: fulfilled,
             alreadyProcessed: false,
-            message:
-              'Paiement PayPal Sandbox vérifié et confirmé. Votre abonnement est maintenant actif.',
+            message: `Paiement ${ppLabel} vérifié et confirmé. Votre abonnement est maintenant actif.`,
           };
         }
         return {
           ok: true,
           payment: mapPaymentRow(paymentRow),
           alreadyProcessed: false,
-          message:
-            'Commande PayPal en attente de capture complète côté serveur. Aucun abonnement activé.',
+          message: `Commande ${ppLabel} en attente de capture complète côté serveur. Aucun abonnement activé.`,
         };
       }
 
@@ -1359,7 +1445,7 @@ export class NexusSaasService {
         const updated = await this.markPaymentFailed(
           paymentRow.id,
           'failed',
-          'Paiement PayPal annulé (VOIDED).'
+          `Paiement ${ppLabel} annulé (VOIDED).`
         );
         return {
           ok: true,
@@ -1373,8 +1459,7 @@ export class NexusSaasService {
         ok: true,
         payment: mapPaymentRow(paymentRow),
         alreadyProcessed: false,
-        message:
-          'Paiement non encore approuvé sur PayPal Sandbox. Veuillez approuver le paiement sur PayPal avant de vérifier.',
+        message: `Paiement non encore approuvé sur ${ppLabel}. Veuillez approuver le paiement sur PayPal avant de vérifier.`,
       };
     }
 
@@ -1472,6 +1557,20 @@ export class NexusSaasService {
     return null;
   }
 
+  private async findDuplicatePayPalCapture(
+    captureId: string,
+    excludePaymentId: string
+  ): Promise<{ id: string; order_reference: string } | null> {
+    if (!captureId.trim()) return null;
+    return this.db.get<{ id: string; order_reference: string }>(
+      `SELECT id, order_reference FROM payments
+       WHERE provider = 'paypal' AND provider_capture_id = ? AND id != ?
+         AND status IN ('succeeded', 'refunded')
+       LIMIT 1`,
+      [captureId.trim(), excludePaymentId]
+    );
+  }
+
   private async recordPayPalCaptureDetails(
     paymentRow: PaymentRow,
     details: {
@@ -1480,6 +1579,7 @@ export class NexusSaasService {
       currencyCode: string;
       amountValue: number;
       paidAtIso: string;
+      environment: 'sandbox' | 'live';
     }
   ): Promise<void> {
     const existingMeta = safeJsonParse<Record<string, unknown>>(paymentRow.metadata_json, {});
@@ -1491,7 +1591,7 @@ export class NexusSaasService {
       paidAmount: details.amountValue,
       planCode: paymentRow.plan_code,
       paidAt: details.paidAtIso,
-      environment: 'sandbox',
+      environment: details.environment,
     };
     await this.db.run(
       `UPDATE payments
@@ -1588,12 +1688,20 @@ export class NexusSaasService {
     }
 
     const paymentEnv = this.getPaymentEnv();
-    if (paymentRow.provider_session_id && paymentEnv.PAYPAL_CLIENT_ID?.trim() && paymentEnv.PAYPAL_CLIENT_SECRET?.trim()) {
+    const cancelMeta = safeJsonParse<{ environment?: string }>(paymentRow.metadata_json, {});
+    const storedEnv: 'sandbox' | 'live' | undefined =
+      cancelMeta.environment === 'live'
+        ? 'live'
+        : cancelMeta.environment === 'sandbox'
+          ? 'sandbox'
+          : undefined;
+    const pp = resolvePayPalCredentials(paymentEnv, storedEnv);
+    if (paymentRow.provider_session_id && pp.configured) {
       const orderRes = await getPayPalOrder(
         {
-          clientId: paymentEnv.PAYPAL_CLIENT_ID,
-          clientSecret: paymentEnv.PAYPAL_CLIENT_SECRET,
-          envMode: 'sandbox',
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          envMode: pp.environment,
         },
         paymentRow.provider_session_id,
         this.options.fetchFn
@@ -1603,7 +1711,7 @@ export class NexusSaasService {
           ok: false,
           status: 409,
           code: 'PAYMENT_ALREADY_COMPLETED',
-          error: 'Ce paiement PayPal est déjà validé côté PayPal Sandbox.',
+          error: `Ce paiement PayPal est déjà validé côté PayPal ${pp.environment === 'live' ? 'Live' : 'Sandbox'}.`,
         };
       }
     }
@@ -1846,7 +1954,8 @@ export class NexusSaasService {
   async handleProviderWebhook(
     provider: PaymentProviderCode,
     rawBody: string,
-    headers: Record<string, string | undefined>
+    headers: Record<string, string | undefined>,
+    forcedPayPalEnv?: 'sandbox' | 'live'
   ): Promise<
     | { ok: true; duplicate?: boolean; status: PaymentStatus | 'ignored'; payment?: PaymentRecord }
     | ServiceFailure
@@ -2012,25 +2121,27 @@ export class NexusSaasService {
     }
 
     if (provider === 'paypal') {
-      const clientId = paymentEnv.PAYPAL_CLIENT_ID?.trim() || '';
-      const clientSecret = paymentEnv.PAYPAL_CLIENT_SECRET?.trim() || '';
-      const webhookId = paymentEnv.PAYPAL_WEBHOOK_ID?.trim() || '';
-      if (!clientId || !clientSecret || !webhookId) {
+      const pp = resolvePayPalCredentials(paymentEnv, forcedPayPalEnv);
+      const ppLabel = pp.environment === 'live' ? 'PayPal Live' : 'PayPal Sandbox';
+      if (!pp.configured || !pp.webhookId) {
+        const missingWebhook =
+          pp.environment === 'live' ? 'PAYPAL_LIVE_WEBHOOK_ID' : 'PAYPAL_WEBHOOK_ID';
+        const missing = [...pp.missingKeys, ...(pp.webhookId ? [] : [missingWebhook])];
         return {
           ok: false,
           status: 503,
           code: 'PAYPAL_NOT_CONFIGURED',
-          error: 'Configuration PayPal Business requise côté serveur.',
+          error: `Configuration ${ppLabel} requise côté serveur (${missing.join(', ')}).`,
         };
       }
 
       const eventType = String(payload.event_type || 'unknown');
       const sigValid = await verifyPayPalWebhookSignature(
         {
-          clientId,
-          clientSecret,
-          webhookId,
-          envMode: paymentEnv.PAYPAL_ENV,
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          webhookId: pp.webhookId,
+          envMode: pp.environment,
         },
         headers,
         payload,
@@ -2140,12 +2251,21 @@ export class NexusSaasService {
         [genShortId('EVT'), paymentRow.id, eventId, eventType, safeRawPayload, this.nowIso()]
       );
 
-      const meta = safeJsonParse<{ currencyCode?: string; expectedProviderAmount?: number }>(
-        paymentRow.metadata_json,
-        {}
-      );
+      const meta = safeJsonParse<{
+        currencyCode?: string;
+        expectedProviderAmount?: number;
+        environment?: string;
+      }>(paymentRow.metadata_json, {});
+      if (meta.environment && meta.environment !== pp.environment) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'PAYMENT_ENVIRONMENT_MISMATCH',
+          error: `Rejet sécurité : webhook ${ppLabel} reçu pour une commande créée en mode ${meta.environment}.`,
+        };
+      }
       const expectedCurrency = (
-        meta.currencyCode || resolvePayPalCheckoutCurrency(undefined, paymentEnv.PAYPAL_CURRENCY)
+        meta.currencyCode || resolvePayPalCheckoutCurrency(undefined, pp.currency)
       )
         .trim()
         .toUpperCase();
@@ -2157,7 +2277,7 @@ export class NexusSaasService {
 
       if (eventType === 'CHECKOUT.ORDER.APPROVED' && paymentRow.provider_session_id) {
         const capRes = await capturePayPalOrder(
-          { clientId, clientSecret, envMode: 'sandbox' },
+          { clientId: pp.clientId, clientSecret: pp.clientSecret, envMode: pp.environment },
           paymentRow.provider_session_id,
           this.options.fetchFn
         );
@@ -2170,19 +2290,35 @@ export class NexusSaasService {
           };
         }
         if (
+          capRes.referenceId &&
+          capRes.referenceId !== paymentRow.order_reference
+        ) {
+          await this.markPaymentFailed(
+            paymentRow.id,
+            'failed',
+            `Rejet sécurité ${ppLabel} : référence (${capRes.referenceId}) incohérente.`
+          );
+          return {
+            ok: false,
+            status: 400,
+            code: 'PAYMENT_TAMPER_DETECTED',
+            error: `Référence ${ppLabel} incohérente avec la commande serveur.`,
+          };
+        }
+        if (
           capRes.currency !== expectedCurrency ||
           Math.abs(capRes.amountValue - expectedProviderAmount) > 0.01
         ) {
           await this.markPaymentFailed(
             paymentRow.id,
             'failed',
-            `Rejet sécurité PayPal : montant (${capRes.amountValue} ${capRes.currency}) incohérent.`
+            `Rejet sécurité ${ppLabel} : montant (${capRes.amountValue} ${capRes.currency}) incohérent.`
           );
           return {
             ok: false,
             status: 400,
             code: 'PAYMENT_TAMPER_DETECTED',
-            error: 'Montant ou devise PayPal incohérent avec la commande serveur.',
+            error: `Montant ou devise ${ppLabel} incohérent avec la commande serveur.`,
           };
         }
         if (
@@ -2190,6 +2326,18 @@ export class NexusSaasService {
           (!capRes.captureStatus || capRes.captureStatus === 'COMPLETED') &&
           capRes.captureId
         ) {
+          const dupCapture = await this.findDuplicatePayPalCapture(
+            capRes.captureId,
+            paymentRow.id
+          );
+          if (dupCapture) {
+            return {
+              ok: false,
+              status: 409,
+              code: 'DUPLICATE_CAPTURE_DETECTED',
+              error: 'Capture PayPal déjà rattachée à une autre commande.',
+            };
+          }
           const paidAtIso = capRes.createTime || this.nowIso();
           await this.recordPayPalCaptureDetails(paymentRow, {
             orderId: paymentRow.provider_session_id,
@@ -2197,6 +2345,7 @@ export class NexusSaasService {
             currencyCode: capRes.currency,
             amountValue: capRes.amountValue,
             paidAtIso,
+            environment: pp.environment,
           });
           const fulfilled = await this.fulfillSucceededPayment(paymentRow.id, paidAtIso);
           return { ok: true, status: 'succeeded', payment: fulfilled };
@@ -2204,6 +2353,32 @@ export class NexusSaasService {
       }
 
       if (eventType === 'PAYMENT.CAPTURE.COMPLETED') {
+        const resourceStatus =
+          typeof resource.status === 'string' ? resource.status.toUpperCase() : '';
+        if (resourceStatus && resourceStatus !== 'COMPLETED') {
+          return { ok: true, status: paymentRow.status, payment: mapPaymentRow(paymentRow) };
+        }
+        if (!resourceCaptureId) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'INVALID_WEBHOOK_PAYLOAD',
+            error: `Identifiant de capture ${ppLabel} manquant.`,
+          };
+        }
+        if (customId && customId !== paymentRow.order_reference) {
+          await this.markPaymentFailed(
+            paymentRow.id,
+            'failed',
+            `Rejet sécurité ${ppLabel} : référence webhook (${customId}) incohérente.`
+          );
+          return {
+            ok: false,
+            status: 400,
+            code: 'PAYMENT_TAMPER_DETECTED',
+            error: `Référence ${ppLabel} incohérente avec la commande serveur.`,
+          };
+        }
         const amountObj = (resource.amount ?? {}) as Record<string, unknown>;
         const rawAmountVal = Number(amountObj.value ?? 0);
         const amountVal = Number.isFinite(rawAmountVal) ? Math.round(rawAmountVal * 100) / 100 : 0;
@@ -2215,13 +2390,25 @@ export class NexusSaasService {
           await this.markPaymentFailed(
             paymentRow.id,
             'failed',
-            `Rejet sécurité PayPal : capture (${amountVal} ${currencyVal}) différente de ${expectedProviderAmount} ${expectedCurrency}.`
+            `Rejet sécurité ${ppLabel} : capture (${amountVal} ${currencyVal}) différente de ${expectedProviderAmount} ${expectedCurrency}.`
           );
           return {
             ok: false,
             status: 400,
             code: 'PAYMENT_TAMPER_DETECTED',
-            error: 'Montant ou devise PayPal incohérent avec la commande serveur.',
+            error: `Montant ou devise ${ppLabel} incohérent avec la commande serveur.`,
+          };
+        }
+        const dupCapture = await this.findDuplicatePayPalCapture(
+          resourceCaptureId,
+          paymentRow.id
+        );
+        if (dupCapture) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'DUPLICATE_CAPTURE_DETECTED',
+            error: 'Capture PayPal déjà rattachée à une autre commande.',
           };
         }
         const paidAtIso =
@@ -2232,6 +2419,7 @@ export class NexusSaasService {
           currencyCode: currencyVal,
           amountValue: amountVal,
           paidAtIso,
+          environment: pp.environment,
         });
         const fulfilled = await this.fulfillSucceededPayment(paymentRow.id, paidAtIso);
         return { ok: true, status: 'succeeded', payment: fulfilled };
@@ -2273,7 +2461,7 @@ export class NexusSaasService {
   ): Promise<PaymentRecord> {
     const nowIso = this.nowIso();
     await this.db.run(
-      `UPDATE payments SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ? AND status != 'succeeded'`,
+      `UPDATE payments SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ? AND status NOT IN ('succeeded', 'refunded')`,
       [nextStatus, reason, nowIso, paymentId]
     );
     await this.db.run(
@@ -2289,7 +2477,7 @@ export class NexusSaasService {
     if (!payment) {
       throw new Error('Payment missing during fulfillment');
     }
-    if (payment.status === 'succeeded') {
+    if (payment.status === 'succeeded' || payment.status === 'refunded') {
       return mapPaymentRow(payment);
     }
 
@@ -2305,10 +2493,16 @@ export class NexusSaasService {
     const periodStart = nowIso;
     const periodEnd = addPeriodDaysIso(nowMs, isAnnual ? 365 : 30);
 
-    await this.db.run(
-      `UPDATE payments SET status = 'succeeded', paid_at = ?, failure_reason = NULL, updated_at = ? WHERE id = ?`,
+    // Atomic compare-and-swap prevents concurrent webhook + return URL double-fulfillment
+    const cas = await this.db.run(
+      `UPDATE payments SET status = 'succeeded', paid_at = ?, failure_reason = NULL, updated_at = ?
+       WHERE id = ? AND status NOT IN ('succeeded', 'refunded')`,
       [paidAtIso, nowIso, paymentId]
     );
+    if (!cas.changes) {
+      const current = await this.db.get<PaymentRow>('SELECT * FROM payments WHERE id = ?', [paymentId]);
+      return mapPaymentRow(current ?? payment);
+    }
     await this.db.run(
       `UPDATE invoices SET status = 'paid', paid_at = ? WHERE payment_id = ?`,
       [paidAtIso, paymentId]
@@ -2358,6 +2552,17 @@ export class NexusSaasService {
           Math.max(0, suspendedAgents.length - plan.includedAgents)
         );
         const nextMonthly = plan.monthlyPriceFcfa + requiredExtra * plan.extraAgentPriceFcfa;
+        const existingEndMs = subRow.current_period_end
+          ? Date.parse(subRow.current_period_end)
+          : NaN;
+        const extendFromExisting =
+          subRow.status === 'active' &&
+          Number.isFinite(existingEndMs) &&
+          existingEndMs > nowMs;
+        const renewalPeriodStart = extendFromExisting ? subRow.current_period_start : periodStart;
+        const renewalPeriodEnd = extendFromExisting
+          ? addPeriodDaysIso(existingEndMs, isAnnual ? 365 : 30)
+          : periodEnd;
         await this.db.run(
           `UPDATE subscriptions
            SET plan_code = ?, status = 'active', included_agents_quota = ?, extra_agents_quota = ?,
@@ -2368,8 +2573,8 @@ export class NexusSaasService {
             plan.includedAgents,
             requiredExtra,
             nextMonthly,
-            periodStart,
-            periodEnd,
+            renewalPeriodStart,
+            renewalPeriodEnd,
             nowIso,
             subRow.id,
           ]
@@ -2966,11 +3171,19 @@ export class NexusSaasService {
           error: 'Identifiant de capture PayPal absent pour ce paiement.',
         };
       }
+      const refundMeta = safeJsonParse<{ environment?: string }>(payment.metadata_json, {});
+      const storedEnv: 'sandbox' | 'live' | undefined =
+        refundMeta.environment === 'live'
+          ? 'live'
+          : refundMeta.environment === 'sandbox'
+            ? 'sandbox'
+            : undefined;
+      const pp = resolvePayPalCredentials(paymentEnv, storedEnv);
       const refundRes = await refundPayPalCapture(
         {
-          clientId: paymentEnv.PAYPAL_CLIENT_ID || '',
-          clientSecret: paymentEnv.PAYPAL_CLIENT_SECRET || '',
-          envMode: paymentEnv.PAYPAL_ENV,
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          envMode: pp.environment,
         },
         payment.provider_capture_id,
         { noteToPayer: cleanReason },
@@ -2990,7 +3203,7 @@ export class NexusSaasService {
         adminUserId,
         'PAYMENT_REFUND',
         payment.id,
-        `Remboursement PayPal (${payment.order_reference} · ${payment.amount_fcfa} FCFA · ref ${refundRes.refundId})`
+        `Remboursement PayPal ${pp.environment === 'live' ? 'Live' : 'Sandbox'} (${payment.order_reference} · ${payment.amount_fcfa} FCFA · ref ${refundRes.refundId})`
       );
       return { ok: true, payment: updated };
     }

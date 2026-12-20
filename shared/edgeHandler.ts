@@ -50,6 +50,9 @@ export interface EdgeEnv {
   PAYPAL_CLIENT_ID?: string;
   PAYPAL_CLIENT_SECRET?: string;
   PAYPAL_WEBHOOK_ID?: string;
+  PAYPAL_LIVE_CLIENT_ID?: string;
+  PAYPAL_LIVE_CLIENT_SECRET?: string;
+  PAYPAL_LIVE_WEBHOOK_ID?: string;
   PAYPAL_ENV?: string;
   PAYPAL_CURRENCY?: string;
   TWILIO_ACCOUNT_SID?: string;
@@ -203,7 +206,9 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   try {
   // CSRF validation for cookie-authenticated mutations (exempt signed payment provider webhooks)
   const pathname = url.pathname;
-  const isWebhookRoute = /^\/api\/payments\/(wave|orange_money|paypal)\/webhook$/.test(pathname);
+  const isWebhookRoute =
+    /^\/api\/payments\/(wave|orange_money|paypal)\/webhook$/.test(pathname) ||
+    /^\/api\/payments\/paypal\/(live|sandbox)\/webhook$/.test(pathname);
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
   const hasBearer = Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
   const hasApiKey = Boolean(request.headers.get('x-nexus-api-key'));
@@ -282,6 +287,9 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
     PAYPAL_CLIENT_ID: env.PAYPAL_CLIENT_ID,
     PAYPAL_CLIENT_SECRET: env.PAYPAL_CLIENT_SECRET,
     PAYPAL_WEBHOOK_ID: env.PAYPAL_WEBHOOK_ID,
+    PAYPAL_LIVE_CLIENT_ID: env.PAYPAL_LIVE_CLIENT_ID,
+    PAYPAL_LIVE_CLIENT_SECRET: env.PAYPAL_LIVE_CLIENT_SECRET,
+    PAYPAL_LIVE_WEBHOOK_ID: env.PAYPAL_LIVE_WEBHOOK_ID,
     PAYPAL_ENV: env.PAYPAL_ENV,
     PAYPAL_CURRENCY: env.PAYPAL_CURRENCY,
   };
@@ -308,19 +316,30 @@ export async function handleEdgeApiRequest(request: Request, env: EdgeEnv): Prom
   const requestOrigin = url.origin;
 
   // Payment provider webhooks MUST read exact raw payload before any parsing
+  const paypalEnvWebhookMatch = pathname.match(/^\/api\/payments\/paypal\/(live|sandbox)\/webhook$/);
   const webhookMatch = pathname.match(/^\/api\/payments\/(wave|orange_money|paypal)\/webhook$/);
-  if (webhookMatch && request.method === 'POST') {
-    const provider = webhookMatch[1] as PaymentProviderCode;
+  if ((webhookMatch || paypalEnvWebhookMatch) && request.method === 'POST') {
+    const provider: PaymentProviderCode = paypalEnvWebhookMatch
+      ? 'paypal'
+      : (webhookMatch![1] as PaymentProviderCode);
+    const forcedPayPalEnv = paypalEnvWebhookMatch
+      ? (paypalEnvWebhookMatch[1] as 'live' | 'sandbox')
+      : undefined;
     const rawBody = await request.text();
-    const res = await saasService.handleProviderWebhook(provider, rawBody, {
-      'wave-signature': request.headers.get('wave-signature') ?? undefined,
-      'paypal-auth-algo': request.headers.get('paypal-auth-algo') ?? undefined,
-      'paypal-cert-url': request.headers.get('paypal-cert-url') ?? undefined,
-      'paypal-transmission-id': request.headers.get('paypal-transmission-id') ?? undefined,
-      'paypal-transmission-sig': request.headers.get('paypal-transmission-sig') ?? undefined,
-      'paypal-transmission-time': request.headers.get('paypal-transmission-time') ?? undefined,
-      'content-type': request.headers.get('content-type') ?? undefined,
-    });
+    const res = await saasService.handleProviderWebhook(
+      provider,
+      rawBody,
+      {
+        'wave-signature': request.headers.get('wave-signature') ?? undefined,
+        'paypal-auth-algo': request.headers.get('paypal-auth-algo') ?? undefined,
+        'paypal-cert-url': request.headers.get('paypal-cert-url') ?? undefined,
+        'paypal-transmission-id': request.headers.get('paypal-transmission-id') ?? undefined,
+        'paypal-transmission-sig': request.headers.get('paypal-transmission-sig') ?? undefined,
+        'paypal-transmission-time': request.headers.get('paypal-transmission-time') ?? undefined,
+        'content-type': request.headers.get('content-type') ?? undefined,
+      },
+      forcedPayPalEnv
+    );
     if (!res.ok) {
       return jsonResponse({ error: res.error, code: res.code }, res.status);
     }

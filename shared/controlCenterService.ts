@@ -7,6 +7,7 @@ import {
   maskPhoneNumber,
   redactSensitiveValues,
   resolvePayPalCheckoutCurrency,
+  resolvePayPalCredentials,
   type PaymentEnvConfig,
 } from './paymentProviders';
 import type { FetchLike } from './waveService';
@@ -1891,6 +1892,15 @@ export class NexusControlCenterService {
 
     const mp = getMultiProviderReadiness(this.paymentEnv, originUrl);
     const pp = mp.providers.paypal;
+    const resolved = resolvePayPalCredentials(this.paymentEnv);
+    const base = (this.paymentEnv.APP_URL?.trim() || originUrl || '').replace(/\/+$/, '');
+    const liveWebhookUrl = base
+      ? `${base}/api/payments/paypal/live/webhook`
+      : '/api/payments/paypal/live/webhook';
+    const sandboxWebhookUrl = base
+      ? `${base}/api/payments/paypal/sandbox/webhook`
+      : '/api/payments/paypal/sandbox/webhook';
+
     const recentPayments = await this.db.all<{
       id: string;
       order_reference: string;
@@ -1908,17 +1918,27 @@ export class NexusControlCenterService {
     return {
       ok: true,
       paypal: {
-        configured: pp.configured,
-        environment: 'sandbox',
-        currency: resolvePayPalCheckoutCurrency(undefined, this.paymentEnv.PAYPAL_CURRENCY),
-        missingKeys: pp.missingKeys,
+        configured: resolved.configured,
+        environment: resolved.environment,
+        currency: resolved.currency,
+        missingKeys: resolved.missingKeys,
         webhookUrl: pp.webhookUrl,
-        webhookIdConfigured: Boolean(this.paymentEnv.PAYPAL_WEBHOOK_ID?.trim()),
-        clientIdPresent: Boolean(this.paymentEnv.PAYPAL_CLIENT_ID?.trim()),
-        clientSecretPresent: Boolean(this.paymentEnv.PAYPAL_CLIENT_SECRET?.trim()),
+        liveWebhookUrl,
+        sandboxWebhookUrl,
+        webhookIdConfigured: resolved.webhookConfigured,
+        sandboxConfigured: resolved.sandboxConfigured,
+        liveConfigured: resolved.liveConfigured,
+        sandboxWebhookConfigured: resolved.sandboxWebhookConfigured,
+        liveWebhookConfigured: resolved.liveWebhookConfigured,
+        clientIdPresent: Boolean(resolved.clientId),
+        clientSecretPresent: Boolean(resolved.clientSecret),
         recentTransactionsCount: recentPayments.length,
         recentTransactions: recentPayments.map((r) => {
-          let meta: { currencyCode?: string; expectedProviderAmount?: number } = {};
+          let meta: {
+            currencyCode?: string;
+            expectedProviderAmount?: number;
+            environment?: string;
+          } = {};
           try {
             meta = JSON.parse(r.metadata_json || '{}') as typeof meta;
           } catch {
@@ -1933,6 +1953,12 @@ export class NexusControlCenterService {
             providerCaptureId: r.provider_capture_id ?? null,
             providerCurrency: meta.currencyCode,
             providerAmount: meta.expectedProviderAmount,
+            paymentEnvironment:
+              meta.environment === 'live'
+                ? 'live'
+                : meta.environment === 'sandbox'
+                  ? 'sandbox'
+                  : undefined,
             createdAt: r.created_at,
           };
         }),
@@ -1953,22 +1979,29 @@ export class NexusControlCenterService {
     const statusRes = await this.getOwnerPayPalStatus(ownerUserId, originUrl);
     if (!statusRes.ok) return statusRes;
 
-    const clientId = this.paymentEnv.PAYPAL_CLIENT_ID?.trim() || '';
-    const clientSecret = this.paymentEnv.PAYPAL_CLIENT_SECRET?.trim() || '';
-    if (!clientId || !clientSecret) {
+    const resolved = resolvePayPalCredentials(this.paymentEnv);
+    const isLive = resolved.environment === 'live';
+    const label = isLive ? 'PayPal Live (Production)' : 'PayPal Sandbox';
+    const requiredVars = isLive
+      ? 'PAYPAL_LIVE_CLIENT_ID et PAYPAL_LIVE_CLIENT_SECRET'
+      : 'PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET';
+    const webhookVar = isLive ? 'PAYPAL_LIVE_WEBHOOK_ID' : 'PAYPAL_WEBHOOK_ID';
+    const host = isLive ? 'api-m.paypal.com' : 'api-m.sandbox.paypal.com';
+
+    if (!resolved.configured) {
       return {
         ok: false,
         status: 503,
         code: 'PAYPAL_NOT_CONFIGURED',
-        error: `Identifiants API PayPal Sandbox absents (${statusRes.paypal.missingKeys.join(', ')}). Configurez PAYPAL_CLIENT_ID et PAYPAL_CLIENT_SECRET dans les variables serveur/Cloudflare.`,
+        error: `Identifiants API ${label} absents (${resolved.missingKeys.join(', ')}). Configurez ${requiredVars} dans les variables Cloudflare Workers.`,
       };
     }
 
     const tokenRes = await getPayPalAccessToken(
       {
-        clientId,
-        clientSecret,
-        envMode: 'sandbox',
+        clientId: resolved.clientId,
+        clientSecret: resolved.clientSecret,
+        envMode: resolved.environment,
       },
       this.fetchFn
     );
@@ -1983,10 +2016,10 @@ export class NexusControlCenterService {
 
     return {
       ok: true,
-      environment: 'sandbox',
-      detail: statusRes.paypal.webhookIdConfigured
-        ? 'Connexion OAuth PayPal Sandbox (api-m.sandbox.paypal.com) vérifiée avec succès et PAYPAL_WEBHOOK_ID présent.'
-        : 'Connexion OAuth PayPal Sandbox (api-m.sandbox.paypal.com) vérifiée avec succès : paiement et capture serveur opérationnels (PAYPAL_WEBHOOK_ID reste optionnel pour les webhooks automatiques).',
+      environment: resolved.environment,
+      detail: resolved.webhookConfigured
+        ? `Connexion OAuth ${label} (${host}) vérifiée avec succès et ${webhookVar} présent.`
+        : `Connexion OAuth ${label} (${host}) vérifiée avec succès : création et capture serveur actives (${webhookVar} requis pour les webhooks automatiques).`,
       paypal: statusRes.paypal,
     };
   }

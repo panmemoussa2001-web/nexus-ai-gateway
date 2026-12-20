@@ -2,18 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_PAYMENT_METHODS,
+  PAYPAL_LIVE_API_BASE,
   PAYPAL_SANDBOX_API_BASE,
   buildAdminPayoutSummary,
   convertFcfaForPayPal,
   formatPayPalAmountValue,
   getMultiProviderReadiness,
   isPayPalSupportedCurrency,
+  isTrustedPayPalCertUrl,
   isTrustedProviderCheckoutUrl,
   isValidPaymentMethod,
   maskPhoneNumber,
   redactSensitiveValues,
   resolvePayPalApiBase,
   resolvePayPalCheckoutCurrency,
+  resolvePayPalCredentials,
   resolveProviderForMethod,
 } from './paymentProviders.ts';
 
@@ -124,10 +127,79 @@ test('getMultiProviderReadiness and resolveProviderForMethod enable each configu
     null
   );
 
-  // Strictly locked to PayPal REST Sandbox even if envMode='live'
+  // Strictly separates Sandbox and Live PayPal API bases
   assert.equal(resolvePayPalApiBase(), PAYPAL_SANDBOX_API_BASE);
   assert.equal(resolvePayPalApiBase('sandbox'), PAYPAL_SANDBOX_API_BASE);
-  assert.equal(resolvePayPalApiBase('live'), PAYPAL_SANDBOX_API_BASE);
+  assert.equal(resolvePayPalApiBase('live'), PAYPAL_LIVE_API_BASE);
+});
+
+test('resolvePayPalCredentials strictly separates Live and Sandbox secrets without ever mixing or falling back', () => {
+  const allFourEnv = {
+    PAYPAL_CLIENT_ID: 'sb_id',
+    PAYPAL_CLIENT_SECRET: 'sb_secret',
+    PAYPAL_WEBHOOK_ID: 'sb_wh',
+    PAYPAL_LIVE_CLIENT_ID: 'live_id',
+    PAYPAL_LIVE_CLIENT_SECRET: 'live_secret',
+    PAYPAL_LIVE_WEBHOOK_ID: 'live_wh',
+  };
+
+  // No explicit PAYPAL_ENV: selects Live when both Live credentials exist
+  const autoLive = resolvePayPalCredentials(allFourEnv);
+  assert.equal(autoLive.environment, 'live');
+  assert.equal(autoLive.apiBase, PAYPAL_LIVE_API_BASE);
+  assert.equal(autoLive.clientId, 'live_id');
+  assert.equal(autoLive.clientSecret, 'live_secret');
+  assert.equal(autoLive.webhookId, 'live_wh');
+  assert.equal(autoLive.configured, true);
+  assert.equal(autoLive.sandboxConfigured, true);
+  assert.equal(autoLive.liveConfigured, true);
+
+  // Explicit PAYPAL_ENV='sandbox': uses Sandbox only
+  const forcedSandbox = resolvePayPalCredentials({ ...allFourEnv, PAYPAL_ENV: 'sandbox' });
+  assert.equal(forcedSandbox.environment, 'sandbox');
+  assert.equal(forcedSandbox.apiBase, PAYPAL_SANDBOX_API_BASE);
+  assert.equal(forcedSandbox.clientId, 'sb_id');
+  assert.equal(forcedSandbox.clientSecret, 'sb_secret');
+  assert.equal(forcedSandbox.webhookId, 'sb_wh');
+
+  // Explicit PAYPAL_ENV='live' with ONLY Sandbox creds: MUST stay unconfigured (never fall back!)
+  const liveMissingCreds = resolvePayPalCredentials({
+    PAYPAL_ENV: 'live',
+    PAYPAL_CLIENT_ID: 'sb_id',
+    PAYPAL_CLIENT_SECRET: 'sb_secret',
+  });
+  assert.equal(liveMissingCreds.environment, 'live');
+  assert.equal(liveMissingCreds.apiBase, PAYPAL_LIVE_API_BASE);
+  assert.equal(liveMissingCreds.configured, false);
+  assert.equal(liveMissingCreds.clientId, '');
+  assert.deepEqual(liveMissingCreds.missingKeys, ['PAYPAL_LIVE_CLIENT_ID', 'PAYPAL_LIVE_CLIENT_SECRET']);
+
+  // Certificate URL validation strictly blocks wrong host or cross-environment certs
+  assert.equal(
+    isTrustedPayPalCertUrl('https://api.paypal.com/v1/notifications/certs/CERT-1', 'live'),
+    true
+  );
+  assert.equal(
+    isTrustedPayPalCertUrl('https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1', 'live'),
+    false
+  );
+  assert.equal(
+    isTrustedPayPalCertUrl('https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1', 'sandbox'),
+    true
+  );
+  assert.equal(
+    isTrustedPayPalCertUrl('https://api.paypal.com/v1/notifications/certs/CERT-1', 'sandbox'),
+    false
+  );
+  assert.equal(
+    isTrustedPayPalCertUrl('https://evil.example/v1/notifications/certs/CERT-1', 'live'),
+    false
+  );
+
+  // Redaction covers Live secrets too
+  const redacted = redactSensitiveValues('Error with live_secret and sb_secret', allFourEnv);
+  assert.equal(redacted.includes('live_secret'), false);
+  assert.equal(redacted.includes('sb_secret'), false);
 });
 
 test('isTrustedProviderCheckoutUrl permits only official Wave, Orange Money, and PayPal HTTPS hosts', () => {

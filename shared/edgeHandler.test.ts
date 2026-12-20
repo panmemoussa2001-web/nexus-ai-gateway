@@ -930,7 +930,7 @@ test('Worker PayPal Sandbox lifecycle: readiness, checkout order, unapproved cap
       MAIL_FROM: 'NEXUS AI GATEWAY <auth@example.com>',
       PAYPAL_CLIENT_ID: 'pp-worker-sandbox-client-id',
       PAYPAL_CLIENT_SECRET: paypalSecret,
-      PAYPAL_ENV: 'live', // Must still call api-m.sandbox.paypal.com exclusively
+      PAYPAL_ENV: 'sandbox',
       PAYPAL_CURRENCY: 'EUR',
       APP_URL: 'https://nexus-ai-gateway.example.workers.dev',
       ASSETS: { fetch: async () => new Response('ok') },
@@ -1110,6 +1110,111 @@ test('Worker PayPal Sandbox lifecycle: readiness, checkout order, unapproved cap
     const cancelJson = (await cancelRes.json()) as { payment: { status: string }; message: string };
     assert.equal(cancelJson.payment.status, 'failed');
     assert.match(cancelJson.message, /annulé/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rawDb.close();
+  }
+});
+
+test('Worker PayPal Live Production mode: uses PAYPAL_LIVE_* on api-m.paypal.com, separates live/sandbox webhooks, zero secret leak', async () => {
+  const { d1, rawDb } = createSqliteD1Mock(true);
+  const originalFetch = globalThis.fetch;
+  const liveSecret = 'pp-worker-LIVE-secret-never-leak-2026';
+  const sandboxSecret = 'pp-worker-SB-secret-never-use-in-live-2026';
+  const calledHosts: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    calledHosts.push(new URL(url).hostname);
+    if (url === 'https://api-m.paypal.com/v1/oauth2/token' && method === 'POST') {
+      const authHeader = new Headers(init?.headers).get('authorization') ?? '';
+      assert.equal(
+        authHeader,
+        `Basic ${Buffer.from(`pp-live-id:${liveSecret}`).toString('base64')}`
+      );
+      return new Response(JSON.stringify({ access_token: 'pp_live_tok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { webhook_id?: string; transmission_sig?: string };
+      const ok = body.webhook_id === 'WH-LIVE-2026' && body.transmission_sig === 'sig-live-ok';
+      return new Response(JSON.stringify({ verification_status: ok ? 'SUCCESS' : 'FAILURE' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ message: `Unexpected ${url}` }), { status: 500 });
+  }) as typeof fetch;
+
+  try {
+    const origin = 'https://nexus-ai-gateway.example.workers.dev';
+    const env: EdgeEnv & { ASSETS: { fetch(request: Request): Promise<Response> } } = {
+      DB: d1,
+      SESSION_SECRET: TEST_SECRET,
+      PAYPAL_CLIENT_ID: 'pp-sb-id',
+      PAYPAL_CLIENT_SECRET: sandboxSecret,
+      PAYPAL_LIVE_CLIENT_ID: 'pp-live-id',
+      PAYPAL_LIVE_CLIENT_SECRET: liveSecret,
+      PAYPAL_LIVE_WEBHOOK_ID: 'WH-LIVE-2026',
+      PAYPAL_ENV: 'live',
+      PAYPAL_CURRENCY: 'EUR',
+      APP_URL: origin,
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // Sandbox webhook route rejects cleanly when PAYPAL_WEBHOOK_ID is missing (never borrows Live webhook ID!)
+    const sbWhRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/sandbox/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'EVT-SB-1', event_type: 'PAYMENT.CAPTURE.COMPLETED' }),
+      }),
+      env
+    );
+    assert.equal(sbWhRes.status, 503);
+
+    // Live webhook rejects cross-environment Sandbox cert URL
+    const forgedCertRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/live/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'paypal-auth-algo': 'SHA256withRSA',
+          'paypal-cert-url': 'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1',
+          'paypal-transmission-id': 'tx-1',
+          'paypal-transmission-sig': 'sig-live-ok',
+          'paypal-transmission-time': '2026-05-01T12:00:00Z',
+        },
+        body: JSON.stringify({ id: 'EVT-FORGED', event_type: 'PAYMENT.CAPTURE.COMPLETED' }),
+      }),
+      env
+    );
+    assert.equal(forgedCertRes.status, 401);
+
+    // Live webhook with valid Live cert URL & signature passes (unmatched event safely ignored)
+    const validLiveWhRes = await worker.fetch(
+      new Request(`${origin}/api/payments/paypal/live/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'paypal-auth-algo': 'SHA256withRSA',
+          'paypal-cert-url': 'https://api.paypal.com/v1/notifications/certs/CERT-LIVE',
+          'paypal-transmission-id': 'tx-live-1',
+          'paypal-transmission-sig': 'sig-live-ok',
+          'paypal-transmission-time': '2026-05-01T12:00:00Z',
+        },
+        body: JSON.stringify({ id: 'EVT-LIVE-OK', event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: { id: 'CAP-NONE' } }),
+      }),
+      env
+    );
+    assert.equal(validLiveWhRes.status, 200);
+    const validLiveText = await validLiveWhRes.text();
+    assert.equal(validLiveText.includes(liveSecret), false);
+    assert.equal(validLiveText.includes(sandboxSecret), false);
+    assert.equal(calledHosts.every((h) => h === 'api-m.paypal.com'), true);
   } finally {
     globalThis.fetch = originalFetch;
     rawDb.close();

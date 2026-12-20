@@ -318,6 +318,7 @@ export interface PaymentRecord {
   providerSessionId: string | null;
   providerCaptureId?: string | null;
   checkoutUrl: string | null;
+  paymentEnvironment?: 'sandbox' | 'live';
   status: PaymentStatus;
   failureReason: string | null;
   refundReference?: string | null;
@@ -365,6 +366,8 @@ export interface PaymentProviderStatus {
   webhookUrl: string;
   webhookConfigured?: boolean;
   environment?: 'sandbox' | 'live';
+  sandboxConfigured?: boolean;
+  liveConfigured?: boolean;
   supportedMethods: PaymentMethodCode[];
   enabledMethods: PaymentMethodCode[];
   contractNoteFr: string;
@@ -975,7 +978,13 @@ export interface OwnerPayPalStatus {
   currency: string;
   missingKeys: string[];
   webhookUrl: string;
+  liveWebhookUrl?: string;
+  sandboxWebhookUrl?: string;
   webhookIdConfigured: boolean;
+  sandboxConfigured?: boolean;
+  liveConfigured?: boolean;
+  sandboxWebhookConfigured?: boolean;
+  liveWebhookConfigured?: boolean;
   clientIdPresent: boolean;
   clientSecretPresent: boolean;
   recentTransactionsCount: number;
@@ -988,6 +997,7 @@ export interface OwnerPayPalStatus {
     providerCaptureId?: string | null;
     providerCurrency?: string;
     providerAmount?: number;
+    paymentEnvironment?: 'sandbox' | 'live';
     createdAt: string;
   }>;
 }

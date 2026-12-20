@@ -217,7 +217,9 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
               {item.enabled && item.activeProvider ? (
                 <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                   {copy.configuredBadge} · {formatProviderLabel(item.activeProvider)}{' '}
-                  {item.method === 'paypal' ? '(Sandbox · EUR / USD)' : '(FCFA)'}
+                  {item.method === 'paypal'
+                    ? `(${readiness?.providers?.paypal?.environment === 'live' ? 'Live' : 'Sandbox'} · EUR / USD)`
+                    : '(FCFA)'}
                 </div>
               ) : (
                 <div className="space-y-1">

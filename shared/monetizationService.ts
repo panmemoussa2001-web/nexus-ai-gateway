@@ -7,6 +7,7 @@ import {
   PAYMENT_METHOD_CATALOG,
   redactSensitiveValues,
   resolvePayPalCheckoutCurrency,
+  resolvePayPalCredentials,
   resolveProviderForMethod,
   type PaymentEnvConfig,
 } from './paymentProviders';
@@ -357,15 +358,16 @@ export class NexusMonetizationService {
         errStatus = res.status;
       }
     } else {
+      const pp = resolvePayPalCredentials(this.paymentEnv);
       const targetPayPalCurrency = resolvePayPalCheckoutCurrency(
         input.paypalCurrency,
-        this.paymentEnv.PAYPAL_CURRENCY
+        pp.currency
       );
       const res = await createPayPalOrder(
         {
-          clientId: this.paymentEnv.PAYPAL_CLIENT_ID || '',
-          clientSecret: this.paymentEnv.PAYPAL_CLIENT_SECRET || '',
-          envMode: this.paymentEnv.PAYPAL_ENV,
+          clientId: pp.clientId,
+          clientSecret: pp.clientSecret,
+          envMode: pp.environment,
           currency: targetPayPalCurrency,
         },
         { amountFcfa, orderReference, description: label, returnUrl: successUrl, cancelUrl },
@@ -378,6 +380,7 @@ export class NexusMonetizationService {
           currencyCode: res.currencyCode,
           expectedProviderAmount: res.amountValue,
           baseAmountFcfa: amountFcfa,
+          environment: pp.environment,
         };
       } else {
         errMsg = res.error;

@@ -53,6 +53,7 @@ interface MockDirectProviderState {
       refunded: boolean;
     }
   >;
+  paypalCalls: Array<{ method: string; url: string; authHeader: string }>;
   seq: number;
 }
 
@@ -70,6 +71,7 @@ function createSaasHarness(options?: {
   const directMock: MockDirectProviderState = {
     orangeMoneyOrders: {},
     paypalOrders: {},
+    paypalCalls: [],
     seq: 0,
   };
   const webhookSecret = 'whsec_test_nexus_wave_secret_2026';
@@ -166,6 +168,8 @@ function createSaasHarness(options?: {
 
     // PayPal OAuth token
     if (url.endsWith('/v1/oauth2/token') && method === 'POST') {
+      const authHeader = new Headers(init?.headers).get('authorization') ?? '';
+      directMock.paypalCalls.push({ method, url, authHeader });
       return new Response(JSON.stringify({ access_token: 'paypal_test_access_token' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -174,6 +178,7 @@ function createSaasHarness(options?: {
 
     // PayPal Orders v2 create
     if (url.endsWith('/v2/checkout/orders') && method === 'POST') {
+      directMock.paypalCalls.push({ method, url, authHeader: '' });
       const reqBody = JSON.parse(String(init?.body || '{}')) as {
         purchase_units: Array<{
           reference_id: string;
@@ -183,6 +188,7 @@ function createSaasHarness(options?: {
       directMock.seq += 1;
       const orderId = `PP-ORDER-${directMock.seq}`;
       const unit = reqBody.purchase_units[0];
+      const isLiveUrl = url.startsWith('https://api-m.paypal.com/');
       directMock.paypalOrders[orderId] = {
         orderId,
         referenceId: unit.reference_id,
@@ -199,7 +205,9 @@ function createSaasHarness(options?: {
           links: [
             {
               rel: 'payer-action',
-              href: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}`,
+              href: isLiveUrl
+                ? `https://www.paypal.com/checkoutnow?token=${orderId}`
+                : `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}`,
             },
           ],
         }),
@@ -1100,7 +1108,7 @@ test('PayPal Sandbox Checkout + Capture Lifecycle (no PAYPAL_WEBHOOK_ID): tamper
       APP_URL: 'https://nexus-gateway.test',
       PAYPAL_CLIENT_ID: 'pp_sandbox_client_id_2026',
       PAYPAL_CLIENT_SECRET: secretToken,
-      PAYPAL_ENV: 'live', // Must still lock to api-m.sandbox.paypal.com
+      PAYPAL_ENV: 'sandbox',
       PAYPAL_CURRENCY: 'EUR',
     },
   });
@@ -1270,6 +1278,201 @@ test('PayPal Sandbox Checkout + Capture Lifecycle (no PAYPAL_WEBHOOK_ID): tamper
       Date.parse(annualOverview.subscription!.currentPeriodEnd ?? '') -
       Date.parse(annualOverview.subscription!.currentPeriodStart ?? '');
     assert.ok(periodMs >= 364 * 86_400_000);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('PayPal Live Production lifecycle: strict Live credentials, reference tamper guard, duplicate capture block, renewal extension, Live webhook, refund', async () => {
+  const liveClientId = 'pp_live_client_id_prod_2026';
+  const liveSecret = 'pp_live_secret_NEVER_EXPOSE_2026';
+  const sandboxSecret = 'pp_sandbox_secret_NEVER_USE_IN_LIVE_2026';
+  const h = createSaasHarness({
+    paymentEnv: {
+      APP_URL: 'https://nexus-gateway.test',
+      PAYPAL_CLIENT_ID: 'pp_sandbox_client_id_2026',
+      PAYPAL_CLIENT_SECRET: sandboxSecret,
+      PAYPAL_LIVE_CLIENT_ID: liveClientId,
+      PAYPAL_LIVE_CLIENT_SECRET: liveSecret,
+      PAYPAL_LIVE_WEBHOOK_ID: 'WH-LIVE-NEXUS-2026',
+      PAYPAL_ENV: 'live',
+      PAYPAL_CURRENCY: 'EUR',
+    },
+  });
+
+  try {
+    const admin = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
+      fullName: 'Admin Owner',
+      email: 'owner-live@nexus-test.sn',
+      password: 'Password2026!',
+    });
+    await h.adapter.run(`UPDATE users SET role = 'admin' WHERE id = ?`, [admin.id]);
+    const buyer = await registerVerifiedUser(h.authService, h.capturedVerificationCodes, {
+      fullName: 'Amadou Ndiaye',
+      email: 'amadou-live@nexus-test.sn',
+      password: 'Password2026!',
+    });
+
+    // 1. Create Live STARTER order (EUR) — calls api-m.paypal.com with PAYPAL_LIVE_* ONLY
+    const orderRes = await h.saasService.createCheckoutOrder(buyer.id, {
+      kind: 'subscription',
+      planCode: 'STARTER',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'EUR',
+    });
+    assert.equal(orderRes.ok, true);
+    if (!orderRes.ok) return;
+    assert.equal(orderRes.payment.paymentEnvironment, 'live');
+    assert.match(orderRes.payment.checkoutUrl ?? '', /^https:\/\/www\.paypal\.com\//);
+    assert.equal(JSON.stringify(orderRes).includes(liveSecret), false);
+    assert.equal(JSON.stringify(orderRes).includes(sandboxSecret), false);
+    assert.equal(
+      h.directMock.paypalCalls.every((c) => c.url.startsWith('https://api-m.paypal.com/')),
+      true
+    );
+    const expectedLiveBasic = `Basic ${Buffer.from(`${liveClientId}:${liveSecret}`).toString('base64')}`;
+    assert.equal(
+      h.directMock.paypalCalls.some((c) => c.authHeader === expectedLiveBasic),
+      true
+    );
+
+    // 2. Tampered reference_id MUST be rejected before activation
+    const tamperOrder = await h.saasService.createCheckoutOrder(buyer.id, {
+      kind: 'subscription',
+      planCode: 'PRO',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'USD',
+    });
+    assert.equal(tamperOrder.ok, true);
+    if (!tamperOrder.ok) return;
+    h.directMock.paypalOrders[tamperOrder.payment.providerSessionId!].status = 'APPROVED';
+    h.directMock.paypalOrders[tamperOrder.payment.providerSessionId!].referenceId = 'NX-FAKE-REF';
+    const tampered = await h.saasService.capturePayPalPaymentForUser(buyer.id, {
+      paymentId: tamperOrder.payment.id,
+    });
+    assert.equal(tampered.ok, false);
+    if (!tampered.ok) assert.equal(tampered.code, 'PAYMENT_TAMPER_DETECTED');
+
+    // 3. Approve valid Live order -> capture server-side -> activate STARTER
+    const ppOrderId = orderRes.payment.providerSessionId!;
+    h.directMock.paypalOrders[ppOrderId].status = 'APPROVED';
+    const capRes = await h.saasService.capturePayPalPaymentForUser(buyer.id, {
+      paymentId: orderRes.payment.id,
+    });
+    assert.equal(capRes.ok, true);
+    if (!capRes.ok) return;
+    assert.equal(capRes.payment.status, 'succeeded');
+    assert.equal(capRes.payment.paymentEnvironment, 'live');
+    assert.ok(capRes.payment.providerCaptureId);
+
+    const subAfterFirst = (await h.saasService.getBillingOverview(buyer.id)).subscription!;
+    assert.equal(subAfterFirst.status, 'active');
+    const firstPeriodEndMs = Date.parse(subAfterFirst.currentPeriodEnd!);
+
+    // 4. Duplicate capture replay on a second order MUST be blocked
+    const dupOrder = await h.saasService.createCheckoutOrder(buyer.id, {
+      kind: 'renewal',
+      planCode: 'STARTER',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'EUR',
+    });
+    assert.equal(dupOrder.ok, true);
+    if (!dupOrder.ok) return;
+    const dupPpOrderId = dupOrder.payment.providerSessionId!;
+    h.directMock.paypalOrders[dupPpOrderId].status = 'COMPLETED';
+    h.directMock.paypalOrders[dupPpOrderId].captureId = capRes.payment.providerCaptureId!;
+    h.directMock.paypalOrders[dupPpOrderId].captureStatus = 'COMPLETED';
+    const dupAttempt = await h.saasService.capturePayPalPaymentForUser(buyer.id, {
+      paymentId: dupOrder.payment.id,
+    });
+    assert.equal(dupAttempt.ok, false);
+    if (!dupAttempt.ok) assert.equal(dupAttempt.code, 'DUPLICATE_CAPTURE_DETECTED');
+
+    // 5. Valid early renewal via Live webhook extends existing future period_end (+30 days)
+    const renewOrder = await h.saasService.createCheckoutOrder(buyer.id, {
+      kind: 'renewal',
+      planCode: 'STARTER',
+      paymentMethod: 'paypal',
+      paypalCurrency: 'EUR',
+    });
+    assert.equal(renewOrder.ok, true);
+    if (!renewOrder.ok) return;
+    const renewPayload = JSON.stringify({
+      id: 'EVT-LIVE-RENEW-1',
+      event_type: 'PAYMENT.CAPTURE.COMPLETED',
+      resource: {
+        id: 'CAP-LIVE-RENEW-1',
+        status: 'COMPLETED',
+        custom_id: renewOrder.payment.orderReference,
+        amount: { currency_code: 'EUR', value: renewOrder.payment.providerAmount!.toFixed(2) },
+        supplementary_data: {
+          related_ids: { order_id: renewOrder.payment.providerSessionId },
+        },
+      },
+    });
+    // Cross-env webhook (sandbox route) MUST be rejected for a Live order
+    const wrongEnvWh = await h.saasService.handleProviderWebhook(
+      'paypal',
+      renewPayload,
+      {
+        'paypal-auth-algo': 'SHA256withRSA',
+        'paypal-cert-url': 'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-SB',
+        'paypal-transmission-id': 'tx-wrong',
+        'paypal-transmission-sig': 'valid_paypal_sig_2026',
+        'paypal-transmission-time': '2026-05-01T12:00:00Z',
+      },
+      'sandbox'
+    );
+    assert.equal(wrongEnvWh.ok, false);
+
+    // Valid Live webhook completes renewal & extends period
+    const validLiveWh = await h.saasService.handleProviderWebhook(
+      'paypal',
+      renewPayload,
+      {
+        'paypal-auth-algo': 'SHA256withRSA',
+        'paypal-cert-url': 'https://api.paypal.com/v1/notifications/certs/CERT-LIVE',
+        'paypal-transmission-id': 'tx-live-renew',
+        'paypal-transmission-sig': 'valid_paypal_sig_2026',
+        'paypal-transmission-time': '2026-05-01T12:00:00Z',
+      },
+      'live'
+    );
+    assert.equal(validLiveWh.ok, true);
+    if (!validLiveWh.ok) return;
+    assert.equal(validLiveWh.status, 'succeeded');
+
+    // Replay same webhook event ID -> idempotent duplicate
+    const replayLiveWh = await h.saasService.handleProviderWebhook(
+      'paypal',
+      renewPayload,
+      {
+        'paypal-auth-algo': 'SHA256withRSA',
+        'paypal-cert-url': 'https://api.paypal.com/v1/notifications/certs/CERT-LIVE',
+        'paypal-transmission-id': 'tx-live-renew',
+        'paypal-transmission-sig': 'valid_paypal_sig_2026',
+        'paypal-transmission-time': '2026-05-01T12:00:00Z',
+      },
+      'live'
+    );
+    assert.equal(replayLiveWh.ok, true);
+    if (replayLiveWh.ok) assert.equal(replayLiveWh.duplicate, true);
+
+    const subAfterRenew = (await h.saasService.getBillingOverview(buyer.id)).subscription!;
+    const renewedEndMs = Date.parse(subAfterRenew.currentPeriodEnd!);
+    assert.ok(renewedEndMs - firstPeriodEndMs >= 29 * 86_400_000);
+
+    // 6. Admin refund of the Live capture works on api-m.paypal.com
+    const refundRes = await h.saasService.refundPaymentByAdmin(
+      admin.id,
+      orderRes.payment.id,
+      'Remboursement test Live mock'
+    );
+    assert.equal(refundRes.ok, true);
+    if (refundRes.ok) {
+      assert.equal(refundRes.payment.status, 'refunded');
+      assert.ok(refundRes.payment.refundReference);
+    }
   } finally {
     h.cleanup();
   }

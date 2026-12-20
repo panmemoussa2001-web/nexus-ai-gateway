@@ -520,8 +520,8 @@ export const SubscriptionsPage: React.FC = () => {
                   <span>
                     {annualOrderNotice.provider === 'paypal'
                       ? isFr
-                        ? 'Approuver sur PayPal Sandbox'
-                        : 'Approve on PayPal Sandbox'
+                        ? 'Approuver sur PayPal'
+                        : 'Approve on PayPal'
                       : t.saas.wavePayBtn}
                   </span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -572,7 +572,12 @@ export const SubscriptionsPage: React.FC = () => {
                 {createdOrder.payment.orderReference} · {createdOrder.invoice.invoiceNumber} ·{' '}
                 {formatPaymentMethodLabel(createdOrder.payment.paymentMethod)} (
                 {formatProviderLabel(createdOrder.payment.provider)}
-                {createdOrder.payment.provider === 'paypal' ? ' · Sandbox' : ''})
+                {createdOrder.payment.provider === 'paypal'
+                  ? createdOrder.payment.paymentEnvironment === 'live'
+                    ? ' · Live'
+                    : ' · Sandbox'
+                  : ''}
+                )
               </div>
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                 {isFr
@@ -615,9 +620,13 @@ export const SubscriptionsPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl">
                 {createdOrder.payment.provider === 'paypal'
-                  ? isFr
-                    ? 'Mode Test PayPal Sandbox : approuvez le paiement dans la fenêtre PayPal puis revenez ou cliquez sur « Vérifier et capturer via PayPal » pour activer votre abonnement côté serveur.'
-                    : 'PayPal Sandbox Test Mode: approve payment in PayPal, then verify & capture server-side.'
+                  ? createdOrder.payment.paymentEnvironment === 'live'
+                    ? isFr
+                      ? 'Paiement réel PayPal Live : approuvez le paiement dans la fenêtre PayPal puis revenez ou cliquez sur « Vérifier et capturer via PayPal » pour activer votre abonnement côté serveur.'
+                      : 'PayPal Live payment: approve payment in PayPal, then verify & capture server-side.'
+                    : isFr
+                      ? 'Mode Test PayPal Sandbox : approuvez le paiement dans la fenêtre PayPal puis revenez ou cliquez sur « Vérifier et capturer via PayPal » pour activer votre abonnement côté serveur.'
+                      : 'PayPal Sandbox Test Mode: approve payment in PayPal, then verify & capture server-side.'
                   : t.saas.wavePendingNotice}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -630,9 +639,13 @@ export const SubscriptionsPage: React.FC = () => {
                 >
                   <span>
                     {createdOrder.payment.provider === 'paypal'
-                      ? isFr
-                        ? 'Approuver sur PayPal Sandbox'
-                        : 'Approve on PayPal Sandbox'
+                      ? createdOrder.payment.paymentEnvironment === 'live'
+                        ? isFr
+                          ? 'Payer sur PayPal'
+                          : 'Pay on PayPal'
+                        : isFr
+                          ? 'Approuver sur PayPal Sandbox'
+                          : 'Approve on PayPal Sandbox'
                       : `${t.saas.wavePayBtn} (${formatPaymentMethodLabel(createdOrder.payment.paymentMethod)})`}
                   </span>
                   <ExternalLink className="h-4 w-4" aria-hidden="true" />

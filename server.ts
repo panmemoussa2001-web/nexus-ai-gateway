@@ -292,7 +292,9 @@ async function startServer() {
     }
 
     // CSRF protection for cookie-authenticated mutations (exempt signed payment provider webhooks)
-    const isWebhookRoute = /^\/payments\/(wave|orange_money|paypal)\/webhook$/.test(req.path);
+    const isWebhookRoute =
+      /^\/payments\/(wave|orange_money|paypal)\/webhook$/.test(req.path) ||
+      /^\/payments\/paypal\/(live|sandbox)\/webhook$/.test(req.path);
     const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
     const usesBearer =
       typeof req.headers.authorization === 'string' &&
@@ -955,13 +957,17 @@ async function startServer() {
     res.json({ invoice: result.invoice });
   });
 
-  app.post('/api/payments/:provider/webhook', async (req, res) => {
-    const providerParam = String(req.params.provider || '').toLowerCase();
+  const dispatchPaymentWebhook = async (
+    req: RequestWithRawBody,
+    res: express.Response,
+    providerParam: string,
+    forcedPayPalEnv?: 'live' | 'sandbox'
+  ) => {
     if (!['wave', 'orange_money', 'paypal'].includes(providerParam)) {
       res.status(404).json({ error: 'Prestataire de paiement inconnu.', code: 'UNKNOWN_PROVIDER' });
       return;
     }
-    const rawBody = (req as RequestWithRawBody).rawBody ?? JSON.stringify(req.body ?? {});
+    const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
     const headers: Record<string, string | undefined> = {
       'wave-signature':
         typeof req.headers['wave-signature'] === 'string' ? req.headers['wave-signature'] : undefined,
@@ -987,7 +993,8 @@ async function startServer() {
     const result = await saasService.handleProviderWebhook(
       providerParam as PaymentProviderCode,
       rawBody,
-      headers
+      headers,
+      forcedPayPalEnv
     );
     if (!result.ok) {
       res.status(result.status).json({ error: result.error, code: result.code });
@@ -1020,6 +1027,19 @@ async function startServer() {
       status: result.status,
       ...(result.payment ? { payment: result.payment } : {}),
     });
+  };
+
+  app.post('/api/payments/paypal/live/webhook', async (req, res) => {
+    await dispatchPaymentWebhook(req as RequestWithRawBody, res, 'paypal', 'live');
+  });
+
+  app.post('/api/payments/paypal/sandbox/webhook', async (req, res) => {
+    await dispatchPaymentWebhook(req as RequestWithRawBody, res, 'paypal', 'sandbox');
+  });
+
+  app.post('/api/payments/:provider/webhook', async (req, res) => {
+    const providerParam = String(req.params.provider || '').toLowerCase();
+    await dispatchPaymentWebhook(req as RequestWithRawBody, res, providerParam);
   });
 
   app.get('/api/client/agents', async (req, res) => {

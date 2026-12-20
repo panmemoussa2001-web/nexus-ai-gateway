@@ -140,7 +140,7 @@ export const BillingPage: React.FC = () => {
 
     setPaypalReturnLoading(true);
     setActionMsg(
-      'Vérification et capture du paiement PayPal Sandbox en cours côté serveur...'
+      'Vérification et capture du paiement PayPal en cours côté serveur...'
     );
     void (async () => {
       const res = await capturePayPalPayment({
@@ -158,9 +158,10 @@ export const BillingPage: React.FC = () => {
       }
       const p = res.payment;
       if (p?.status === 'succeeded') {
+        const envLabel = p.paymentEnvironment === 'live' ? 'Live' : 'Sandbox';
         setActionError(null);
         setActionMsg(
-          `Paiement PayPal Sandbox confirmé et capturé (${p.providerCaptureId || p.orderReference}). Abonnement ${p.planCode} activé.`
+          `Paiement PayPal ${envLabel} confirmé et capturé (${p.providerCaptureId || p.orderReference}). Abonnement ${p.planCode} activé.`
         );
       } else if (p?.status === 'failed' || p?.status === 'expired') {
         setActionMsg(null);
@@ -454,7 +455,7 @@ export const BillingPage: React.FC = () => {
           data-testid="paypal-return-loading"
           className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3 text-xs sm:text-sm text-blue-800 dark:text-blue-200"
         >
-          Vérification sécurisée de la transaction PayPal Sandbox auprès des serveurs PayPal...
+          Vérification sécurisée de la transaction PayPal auprès des serveurs PayPal...
         </div>
       )}
       {actionError && (
@@ -774,7 +775,11 @@ export const BillingPage: React.FC = () => {
                       <span className="text-slate-500 dark:text-slate-400">
                         {' '}
                         · {formatProviderLabel(pay.provider)}
-                        {pay.provider === 'paypal' ? ' (Sandbox)' : ''}
+                        {pay.provider === 'paypal'
+                          ? pay.paymentEnvironment === 'live'
+                            ? ' (Live)'
+                            : ' (Sandbox)'
+                          : ''}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold tabular-nums whitespace-nowrap">
