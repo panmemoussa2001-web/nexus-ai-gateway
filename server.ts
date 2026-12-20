@@ -11,6 +11,8 @@ import { NexusOwnerSecurityService, type SmsEnvConfig } from './shared/ownerSecu
 import { getMultiProviderReadiness } from './shared/paymentProviders.ts';
 import { handlePlatformApiRoute } from './shared/platformRouter.ts';
 import { createTransactionalSmsHooks, resolveClientSmsProvider } from './shared/smsService.ts';
+import { mountMoneyflowRoutes } from './shared/moneyflowRouter.ts';
+import { MoneyflowService } from './shared/moneyflowService.ts';
 import { getWaveReadiness } from './shared/waveService.ts';
 import type {
   AgentCategory,
@@ -125,6 +127,8 @@ const ownerSecurityService = new NexusOwnerSecurityService(adapter, {
   sessionSecret: SESSION_SECRET,
   smsEnv,
 });
+
+const moneyflowService = new MoneyflowService(adapter);
 
 function buildAllowedOrigins(): Set<string> {
   const origins = new Set<string>();
@@ -1194,6 +1198,13 @@ async function startServer() {
       return;
     }
     res.json({ payment: result.payment });
+  });
+
+  // MONEYFLOW GLOBAL API routes (/api/mf/*)
+  mountMoneyflowRoutes(app, {
+    authService: service,
+    moneyflowService,
+    extractSessionToken,
   });
 
   // Enterprise Multi-Tenant, Governance, Connectors, API v1, Owner Space & Monetization Router

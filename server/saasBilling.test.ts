@@ -1070,6 +1070,7 @@ test('D1/SQLite non-destructive migrations 0001..0010 execute cleanly in order',
       '0012_client_profile_security_history.sql',
       '0013_phone_verification_and_agent_keys.sql',
       '0014_user_language_and_locale.sql',
+      '0015_moneyflow_global.sql',
     ]);
     for (const f of files) {
       const sql = fs.readFileSync(path.join(migDir, f), 'utf8');

@@ -1022,6 +1022,11 @@ export class NodeSqliteAdapter implements SqlDatabase {
       this.db.exec(`ALTER TABLE user_profiles ADD COLUMN preferred_currency TEXT NOT NULL DEFAULT 'XOF'`);
     }
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_user_profiles_language ON user_profiles (preferred_language)`);
+    const mfMigrationPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'migrations', '0015_moneyflow_global.sql');
+    if (fs.existsSync(mfMigrationPath)) {
+      const mfSql = fs.readFileSync(mfMigrationPath, 'utf8');
+      this.db.exec(mfSql);
+    }
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {

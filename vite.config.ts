@@ -14,12 +14,12 @@ export default defineConfig(() => {
         includeAssets: ['favicon-32x32.png', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'NEXUS AI GATEWAY',
-          short_name: 'NEXUS',
+          name: 'MONEYFLOW GLOBAL',
+          short_name: 'MoneyFlow',
           description:
-            'Enterprise AI agent governance, deterministic security policy authorization, per-agent SDK keys, and multi-tenant SaaS control plane.',
-          theme_color: '#070D1A',
-          background_color: '#070D1A',
+            'Your Skills. Your Opportunities. Your Income. Plateforme SaaS internationale de services, missions et produits numériques.',
+          theme_color: '#101B35',
+          background_color: '#101B35',
           display: 'standalone',
           start_url: '/',
           scope: '/',

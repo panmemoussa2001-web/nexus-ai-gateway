@@ -1,34 +1,23 @@
-<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="nxMaskBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F1B33" />
-      <stop offset="100%" stop-color="#070D1A" />
+    <linearGradient id="mfBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#132245"/>
+      <stop offset="100%" stop-color="#0B1428"/>
     </linearGradient>
-    <linearGradient id="nxMaskAccent" x1="120" y1="110" x2="392" y2="402" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" />
-      <stop offset="50%" stop-color="#2563EB" />
-      <stop offset="100%" stop-color="#7C3AED" />
-    </linearGradient>
-    <linearGradient id="nxMaskShield" x1="150" y1="130" x2="362" y2="382" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34" />
-      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.22" />
+    <linearGradient id="mfFlow" x1="140" y1="330" x2="372" y2="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#16C7B2"/>
+      <stop offset="65%" stop-color="#2CE0CA"/>
+      <stop offset="100%" stop-color="#D9AD57"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" fill="url(#nxMaskBg)" />
-  <path
-    d="M256 122L364 176V264C364 328 316 376 256 392C196 376 148 328 148 264V176L256 122Z"
-    fill="url(#nxMaskShield)"
-    stroke="url(#nxMaskAccent)"
-    stroke-width="20"
-    stroke-linejoin="round"
-  />
-  <path
-    d="M204 312V200L308 312V200"
-    stroke="#FFFFFF"
-    stroke-width="30"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <circle cx="204" cy="200" r="17" fill="#38BDF8" />
-  <circle cx="308" cy="312" r="17" fill="#A78BFA" />
+  <rect width="512" height="512" fill="url(#mfBg)"/>
+  <g transform="translate(256, 256) scale(0.68) translate(-256, -256)">
+    <path d="M126 196C150 132 214 96 286 108C346 118 390 162 402 218" stroke="#D9AD57" stroke-opacity="0.85" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="332" cy="119" r="15" fill="#D9AD57"/>
+    <path d="M116 364V198C116 176 142 165 158 180L256 274L344 188" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M256 274L374 158" stroke="url(#mfFlow)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M312 152H382V222" stroke="#D9AD57" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M396 266V364" stroke="#16C7B2" stroke-width="40" stroke-linecap="round"/>
+    <rect x="116" y="394" width="280" height="18" rx="9" fill="#16C7B2" fill-opacity="0.32"/>
+  </g>
 </svg>
